@@ -16,7 +16,7 @@ namespace CX.Services.Camera;
 public static unsafe class SceneRay
 {
     private static SceneHitCheckFn _hitCheck;
-    /// <summary>Resolved once: a cast runs per creature per frame and up to 15 times per spring arm.</summary>
+    /// <summary>Resolved once: a cast runs per creature per frame.</summary>
     private static HitInfoResetFn _reset;
     private static IntPtr* _scene;
     private static int* _statics;
@@ -44,7 +44,7 @@ public static unsafe class SceneRay
     {
         if (CX.Alloy.Renderer.On) return DbWorldShell();
         IntPtr s = _scene == null ? IntPtr.Zero : *_scene;
-        return s == IntPtr.Zero || new Scene(s).BspRoot == IntPtr.Zero ? IntPtr.Zero : s;
+        return s == IntPtr.Zero || !new Scene(s).IsWorld ? IntPtr.Zero : s;
     }
 
     /// <summary>DB mode's world scene, as the facade the game holds for it.</summary>
@@ -56,8 +56,8 @@ public static unsafe class SceneRay
 
     /// <summary>Nearest hit on <paramref name="from"/>-&gt;<paramref name="to"/>, skipping <paramref name="ignore"/>
     /// (the followed gob). <paramref name="gob"/> is the gob hit, zero for a tile part or a static placeable.
-    /// <paramref name="statics"/> also tests static placeables (a boardwalk, a rug), as the engine's own
-    /// footstep cast does -- a no-op on a client where the switch did not resolve.</summary>
+    /// <paramref name="statics"/> also tests static placeables (a boardwalk, a rug), as the engine's own footstep cast
+    /// does -- a no-op on a client where the switch did not resolve. Alloy's cast goes through water.</summary>
     public static bool Cast(IntPtr scene, Vector3 from, Vector3 to, IntPtr ignore, out Vector3 hit, out IntPtr gob, bool statics = false)
     {
         if (CX.Alloy.Renderer.On) return DbCast(scene, from, to, ignore, out hit, out gob, statics);
@@ -82,29 +82,29 @@ public static unsafe class SceneRay
     }
 
     /// <summary>The ignore list, one slot, allocated once: a <see cref="HitQuery"/> carries it by reference and
-    /// the spring arm casts fifteen times a frame.</summary>
+    /// a cast runs per creature per frame.</summary>
     private static readonly DbId[] _dbIgnore = new DbId[1];
 
-    /// <inheritdoc cref="Cast"/>
-    private static bool DbCast(IntPtr scene, Vector3 from, Vector3 to, IntPtr ignore,
-                              out Vector3 hit, out IntPtr gob, bool statics)
+    /// <inheritdoc cref="Cast(IntPtr, Vector3, Vector3, IntPtr, out Vector3, out IntPtr, bool)"/>
+    internal static bool DbCast(IntPtr scene, Vector3 from, Vector3 to, IntPtr ignore,
+                               out Vector3 hit, out IntPtr gob, bool statics)
     {
-        hit = default; gob = IntPtr.Zero;
-        DbId s = Facade.SceneId(scene);
+        hit = default;
+        gob = IntPtr.Zero;
+        DbId s = Facade.SceneId(scene), skip = Facade.ObjectId(ignore);
         if (s.IsNull) return false;
         HitQuery q = HitQuery.Ray(s, from, to, statics);
-        _dbIgnore[0] = Facade.ObjectId(ignore);
-        if (!_dbIgnore[0].IsNull) { q.Ignore = _dbIgnore; q.IgnoreCount = 1; }
+        q.PassWater = true;
+        _dbIgnore[0] = skip;
+        if (!skip.IsNull) { q.Ignore = _dbIgnore; q.IgnoreCount = 1; }
         if (!HitTest.Cast(q, out HitResult r)) return false;
         hit = r.Point;
-        // The callers speak in facade pointers (IsCreature / IsPlaceable read the shell's mirrored
+        // The callers speak in facade pointers (IsPlaceable reads the shell's mirrored
         // Gob+externalType), so the hit object goes back out as its shell, as a static hit goes back as zero.
         gob = r.Obj.IsNull ? IntPtr.Zero : (IntPtr)Facade.ObjectShell(r.Obj);
         return true;
     }
 
-    /// <summary>True when <paramref name="gob"/> is a creature's (never a camera obstacle, like the engine).</summary>
-    public static bool IsCreature(IntPtr gob) => gob != IntPtr.Zero && new Gob(gob).ExternalType == GobKindCreature;
     public static bool IsPlaceable(IntPtr gob) => gob != IntPtr.Zero && new Gob(gob).ExternalType == GobKindPlaceable;
 
     /// <summary>Is the hit object tile geometry -- ground, for a floor cast? The engine answers it with the

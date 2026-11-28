@@ -53,21 +53,24 @@ internal static class ItemMenuService
     {
         _s.Log = log;
         ItemMenuPolicy.Init();
-        _s.Window = new Window(0, 0, 0, 0)
-        {
-            Layer = UiLayer.AboveNui,
-            Focusable = false,
-            CapturesPointer = true,
-            DrawContent = Draw,
-            OnMouseButton = OnMouseButton,
-            OnMouseMotion = OnMouseMotion,
-            OnMouseWheel = OnMouseWheel,
-            OnKey = OnKey,
-            HitTestOverride = (px, py) => Menu.Open && Menu.Contains(px, py),
-        };
+        _s.Window = NewWindow();
         Capabilities.Register("menu", 1, static () => On);
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
     }
+
+    /// <summary>The menu's window, registered with the UI host on creation; the self-checks build one of their own.</summary>
+    internal static Window NewWindow() => new(0, 0, 0, 0)
+    {
+        Layer = UiLayer.Popup,
+        Focusable = false,
+        CapturesPointer = true,
+        DrawContent = Draw,
+        OnMouseButton = OnMouseButton,
+        OnMouseMotion = OnMouseMotion,
+        OnMouseWheel = OnMouseWheel,
+        OnKey = OnKey,
+        HitTestOverride = (px, py) => Menu.Open && Menu.Contains(px, py),
+    };
 
     /// <summary>Per frame: open, re-open or close the cascade to match what the server declared, then draw it as the server's
     /// own NUI menu looks: the NUI skin's font, the server's colours and row height, no frame art and no fade.</summary>
@@ -85,10 +88,20 @@ internal static class ItemMenuService
         VertexBatch b = _s.Batch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
         b.Reset(atlas.SolidU, atlas.SolidV);
         _s.Style = Look(Environment.TickCount64, m.Look);
-        Menu.Draw(b, atlas, atlas.Ascent, in _s.Style);
-        TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
-        foreach (IconQuad q in Menu.Icons)
-            if (q.Resref.Length != 0) TextRig.DrawIcon(q.Resref, q.X, q.Y, q.Size, q.Size, q.Alpha);
+        var paint = new LevelPainter();
+        Menu.Render(ref paint, b, atlas, atlas.Ascent, in _s.Style);
+    }
+
+    /// <summary>One cascade level onto the screen: its fills and text, then its icons.</summary>
+    private readonly struct LevelPainter : ICascadeSink
+    {
+        public void Begin() { }
+        public void Paint(VertexBatch b, ReadOnlySpan<IconQuad> icons)
+        {
+            TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
+            foreach (IconQuad q in icons)
+                if (q.Resref.Length != 0) TextRig.DrawIcon(q.Resref, q.X, q.Y, q.Size, q.Size, q.Alpha);
+        }
     }
 
     /// <summary>The menu's look at <paramref name="nowMs"/>: it stands in for the server's NUI Item menu, so it takes the stock NUI
@@ -146,6 +159,9 @@ internal static class ItemMenuService
         return TextRig.Face(NuiSkinFontLoad.FaceName, px) ?? TextRig.Atlas;
     }
 
+    /// <summary>The window the menu draws and takes input in, for a self-check that runs it against no other window.</summary>
+    internal static Window? MenuWindow => _s.Window;
+
     /// <summary>True while the menu is on screen.</summary>
     internal static bool IsOpen => Menu.Open;
 
@@ -176,7 +192,7 @@ internal static class ItemMenuService
         _log?.Info($"[itemmenu] open at {_s.OpenX},{_s.OpenY} with {rows.Length} row(s)");
     }
 
-    /// <summary>The menu goes; the window stops taking every press and key.</summary>
+    /// <summary>The menu goes; the window stops taking every press and its keys.</summary>
     private static void Close()
     {
         Menu.Close();
@@ -185,8 +201,8 @@ internal static class ItemMenuService
         Modal(false);
     }
 
-    /// <summary>While the menu is open its window takes every press and key ahead of NUI and the game, so a click away and
-    /// Escape close it rather than reach the window under it.</summary>
+    /// <summary>While the menu is open its window takes every press, and its own keys, ahead of NUI and the game, so a click
+    /// away and Escape close it rather than reach the window under it.</summary>
     private static void Modal(bool open)
     {
         if (_s.Window != null) _s.Window.SuppressChords = open;
@@ -223,10 +239,11 @@ internal static class ItemMenuService
         return true;
     }
 
-    /// <summary>Every key is eaten while the menu is open, so Escape closes it instead of reaching the engine's own menu.</summary>
+    /// <summary>While the menu is open it keeps Enter and Escape, so Escape closes it instead of reaching the engine's own
+    /// menu; every other key goes on to the game.</summary>
     private static bool OnKey(uint sdlKey, int mods)
     {
-        if (!Menu.Open) return false;
+        if (!Menu.Open || !CascadeMenu.Takes(sdlKey)) return false;
         CascadeAction a = Menu.Key(sdlKey);
         if (a.Kind == CascadeActionKind.CloseAll) { Dismiss(); return true; }
         Act(a);

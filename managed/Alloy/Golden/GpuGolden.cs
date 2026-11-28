@@ -18,6 +18,7 @@ internal static partial class GpuGolden
     /// <summary>The goldens on a device made and disposed here: a shell whose Vulkan loader has a driver behind
     /// it runs them with no game. In a session Alloy owns the one device and a player's first frame does not
     /// wait on them, so this skips.</summary>
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
     internal static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "GpuGolden.SelfCheck");
@@ -35,9 +36,34 @@ internal static partial class GpuGolden
         log.Info(check.Ok ? "GpuGolden.SelfCheck: passed" : "GpuGolden.SelfCheck: FAILED");
     }
 
+    /// <summary>Frames a golden asks FSR for before it gives up on a size settling.</summary>
+    private const int FsrSettleFrames = 64;
+
+    /// <summary><see cref="VkBackend.FsrReady"/> asked frame after frame until a new size has held, as the game's frames ask it.</summary>
+    private static string? FsrReadyHeld(VkBackend vk, int rw, int rh, int dw, int dh)
+    {
+        string? why = vk.FsrReady(rw, rh, dw, dh);
+        for (int f = 0; f < FsrSettleFrames && why == VkBackend.Settling; f++) why = vk.FsrReady(rw, rh, dw, dh);
+        return why;
+    }
+
+    /// <summary>The bake's VRAM examples and found tests, reported under a name of their own so one can be judged
+    /// apart from the suite; a failure fails the suite too.</summary>
+    private static void VramSelfCheck(VkBackend vk, Checker suite, ExtenderLog log)
+    {
+        var check = new Checker(log, "LightmapBake.Vram.SelfCheck");
+        LightmapBake.VramGoldens(vk, check, log);
+        LightmapBake.VramFound(vk, check, log);
+        if (!check.Ok) suite.Ok = false;
+        log.Info(check.Ok ? "LightmapBake.Vram.SelfCheck: passed" : "LightmapBake.Vram.SelfCheck: FAILED");
+    }
+
     /// <summary>Every golden on <paramref name="vk"/>, each cleaning up after itself.</summary>
     private static void Run(VkBackend vk, Checker check, ExtenderLog log)
     {
+        vk.ResizeHoldsTodaySelfCheck(check);
+        vk.ResizeApprovedExamplesSelfCheck(check);
+        vk.ResizeWobbleSelfCheck(check);
         ParallaxSelfCheck(vk, check, log);
         GbufSelfCheck(vk, check, log);
         SsrJoinSelfCheck(vk, check, log);
@@ -53,15 +79,21 @@ internal static partial class GpuGolden
         TransferRefill(vk, check);
         VmaSelfCheck(vk, check, log);
         VmaMoreSelfCheck(vk, check, log);
+        VramCapApprovedSelfCheck(vk, log);
+        VramSelfCheck(vk, check, log);
+        SystemRamSelfCheck(check, log);
+        SystemRamFound(check, log);
         StaleNamedSelfCheck(vk, check, log);
         CopyFlagSelfCheck(vk, check, log);
         DestroyedBufferSelfCheck(vk, check, log);
+        IndirectRangeSelfCheck(vk, check, log);
         AlloyRenderer.VkComputeModuleSelfCheck(vk, check, log);
         WhenDoneSelfCheck(vk, check, log);
         ReversedZSelfCheck(vk, check, log);
         ContentClipSelfCheck(vk, check, log);
         ContentLanesSelfCheck(vk, check, log);
         GuiTwinSelfCheck(vk, check, log);
+        GuiTwinSpecSelfCheck(vk, check, log);
         FsrSelfCheck(vk, check, log);
         FsrResolveApprovedSelfCheck(vk, check, log);
         FsrSkyRegressionSelfCheck(vk, check, log);
@@ -90,7 +122,10 @@ internal static partial class GpuGolden
         RainMeshApprovedSelfCheck(vk, check, log);
         NearTierSelfCheck(vk, check, log);
         ShadingParitySelfCheck(vk, check, log);
+        NegativeLightSelfCheck(vk, check, log);
         FaceNormalApprovedSelfCheck(vk, check, log);
+        ParticleLightSelfCheck(vk, check, log);
+        GlowLayerSelfCheck(vk, check, log);
         ReflShadeSelfCheck(vk, check, log);
         AmbientClassApprovedSelfCheck(vk, check, log);
         SofteningApprovedSelfCheck(vk, check, log);
@@ -106,13 +141,18 @@ internal static partial class GpuGolden
         CasterGatherVk.GoldenCheck(vk, check, log);
         ContentSolidSelfCheck(vk, check, log);
         ContentTintSelfCheck(vk, check, log);
+        ResidencyApprovedSelfCheck(vk, check, log);
+        MoveBackFoundSelfCheck(vk, check, log);
+        EvictFoundSelfCheck(vk, check, log);
         ContentTintApprovedSelfCheck(vk, check, log);
+        ContentSelfIllumSelfCheck(vk, check, log);
         RainRingSelfCheck(vk, check, log);
         AoMapApprovedSelfCheck(vk, check, log);
         UnseenSilhouetteApprovedSelfCheck(vk, check, log);
         UnseenFadeApprovedSelfCheck(vk, check, log);
         UnseenServerLookApprovedSelfCheck(vk, check, log);
         UnseenLookEdgesSelfCheck(vk, check, log);
+        HostedMainApprovedSelfCheck(vk, check, log);
         vk.PresentDeviceCheck(check, log);
         vk.PresentHoldCheck(check, log);
         vk.UploadApprovedExamples(check);
@@ -165,15 +205,19 @@ internal static partial class GpuGolden
         return got;
     }
 
-    /// <summary>The body of the one function <paramref name="signature"/> opens, from <paramref name="src"/>:
-    /// through the first brace alone on a line, which is how every function in these libraries ends. Empty when
-    /// the library no longer declares it, which each golden reports rather than passing.</summary>
+    /// <summary>The one function <paramref name="signature"/> opens, from <paramref name="src"/>, through the brace
+    /// that closes its body, so a one-line function brings nothing after it. Empty when the library no longer
+    /// declares it, which each golden reports rather than passing.</summary>
     private static string Function(string src, string signature)
     {
         int at = src.IndexOf(signature, StringComparison.Ordinal);
-        if (at < 0) return "";
-        int end = src.IndexOf("\n}\n", at, StringComparison.Ordinal);
-        return end < 0 ? "" : src[at..(end + 3)];
+        int open = at < 0 ? -1 : src.IndexOf('{', at);
+        for (int i = open, depth = 0; i >= 0 && i < src.Length; i++)
+        {
+            depth += src[i] == '{' ? 1 : src[i] == '}' ? -1 : 0;
+            if (depth == 0) return src[at..(i + 1)] + "\n";
+        }
+        return "";
     }
 
     /// <summary>The whole line declaring <paramref name="name"/> in <paramref name="src"/>, empty when there is

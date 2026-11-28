@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Chat;
@@ -69,7 +68,7 @@ public sealed unsafe partial class QuickbarService
     /// <summary>SDL_Keymod bits: Ctrl and Shift either side, Alt the left one only (right Alt is AltGr).</summary>
     private const int KmodShift = 0x0003, KmodCtrl = 0x00C0, KmodLAlt = 0x0100;  // not-an-offset: SDL key/event code
     /// <summary>SDL keycodes the bind mode reads: Esc finishes, Backspace / Delete clear; the modifier keys alone bind nothing.</summary>
-    private const int SdlkEscape = 27, SdlkBackspace = 8, SdlkDelete = 127, SdlkLCtrl = 0x400000E0, SdlkRGui = 0x400000E7;  // not-an-offset: SDL key/event code
+    private const int SdlkEscape = 27, SdlkBackspace = 8, SdlkDelete = 127;  // not-an-offset: SDL key/event code
     private const string BindHelp = "Hover a button and press a key to bind it  -  Backspace clears  -  Esc or a click elsewhere finishes";
     /// <summary>The bar's own skin parts, after <see cref="NativeChrome"/>'s common chrome.</summary>
     private const int KSlot = NativeChrome.Count, KGrip = KSlot + 1;
@@ -107,24 +106,17 @@ public sealed unsafe partial class QuickbarService
         if (bad > 0) Notice.Show(_log, $"quickbar: {bad} key(s) in the key rows are not SDL key names and stay unbound");
     }
 
-    private static int KeyOf(string name)
-    {
-        if (EngineFn.SdlGetKeyFromName == null) return 0;
-        // A key event's sym is the LOWER-case letter, while SDL names a one-character key in upper case.
-        if (name.Length == 1) name = name.ToLowerInvariant();
-        byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(name + "\0");
-        fixed (byte* p = utf8) return EngineFn.SdlGetKeyFromName(p);
-    }
+    /// <summary>A key row's key: no mouse button, which the bar's chords never fire.</summary>
+    private static int KeyOf(string name) => Math.Max(KeyNames.Code(name), 0);
 
-    private static void InitCx(ExtenderLog log, HookService hooks)
+    /// <summary>The CX quickbar's window, registered at the back of the UI host on creation; the self-checks build one
+    /// of their own.</summary>
+    internal static Window NewWindow()
     {
-        if (!QuickbarNative.Attach(log, hooks)) return;
-        RadialIcons.Init(log);
-        KeysChanged();
-        UiHost.AddChordConsumer(new Chords());
-        _cx.Window = new Window(0, 0, 0, 0)
+        var w = new Window(0, 0, 0, 0)
         {
             Focusable = false,
+            RaiseAboveNui = static () => QuickbarKnobs.AboveNui.V,
             CapturesPointer = true,
             DrawContent = DrawBar,
             DrawOver = DrawOverBar,
@@ -133,7 +125,17 @@ public sealed unsafe partial class QuickbarService
             OnKey = BindKey,
             HitTestOverride = (px, py) => CxShowing && _cx.Layout.Contains(px, py),
         };
-        UiHost.SendToBack(_cx.Window);   // a HUD element: every other CX window, and what it drags, paints over it
+        UiHost.SendToBack(w);   // a HUD element: every other CX window, and what it drags, paints over it
+        return w;
+    }
+
+    private static void InitCx(ExtenderLog log, HookService hooks)
+    {
+        if (!QuickbarNative.Attach(log, hooks)) return;
+        RadialIcons.Init(log);
+        KeysChanged();
+        UiHost.AddChordConsumer(new Chords());
+        _cx.Window = NewWindow();
         FrameRegistry.Global.Register(FramePhase.Start, 51, BuildModels, "Quickbar.models", log);
         _cx.Armed = true;
         log.Info($"QuickbarService: CX quickbar armed ({(QuickbarKnobs.Cx ? "drawing the quickbar" : "off -- quickbar.replace")})");
@@ -143,10 +145,13 @@ public sealed unsafe partial class QuickbarService
 
     /// <summary>The engine button under SDL point (<paramref name="x"/>, <paramref name="y"/>) when the CX bar is the topmost
     /// thing there, else -1: a NUI window, another CX window over the bar or an engine modal keeps the point.</summary>
-    internal static int SlotAt(int x, int y)
+    internal static int SlotAt(int x, int y) => _cx.Layout.Contains(x, y) ? SlotAt(x, y, UiInputService.NuiCovers(x, y)) : -1;
+
+    /// <summary><see cref="SlotAt(int, int)"/> where <paramref name="nuiCovers"/> says whether a NUI window covers the point.</summary>
+    internal static int SlotAt(int x, int y, bool nuiCovers)
     {
         QuickbarLayout l = _cx.Layout;
-        if (_cx.Binding || !l.Contains(x, y) || UiInputService.NuiCovers(x, y) || Native.ModalPanelUp()) return -1;
+        if (_cx.Binding || !l.Contains(x, y) || _cx.Window == null || _cx.Window.CoveredByNui(nuiCovers) || Native.ModalPanelUp()) return -1;
         if (l.GripAt(x, y) && !QuickbarNative.EngineDragging()) return -1;   // the grip's press is the bar's own, a drop on it a button's
         if (UiHost.HitTest(x, y) != _cx.Window) return -1;
         return l.SlotAt(x, y, _cx.Held);
@@ -223,7 +228,7 @@ public sealed unsafe partial class QuickbarService
     {
         if (!_cx.Binding) return false;
         if (key == SdlkEscape) { StopBinding(); return true; }
-        if (key >= SdlkLCtrl && key <= SdlkRGui) return true;
+        if (KeyNames.IsModifier(key)) return true;
         int mx = -1, my = -1;
         if (EngineFn.SdlGetMouseState != null) EngineFn.SdlGetMouseState(&mx, &my);
         int b = _cx.Layout.SlotAt(mx, my, 0);
@@ -231,7 +236,7 @@ public sealed unsafe partial class QuickbarService
         if (key == SdlkBackspace || key == SdlkDelete) _cx.Keys.Clear(b);
         else
         {
-            string name = KeyName((int)key);
+            string name = KeyNames.Name((int)key);
             if (name.Length == 0) return true;
             _cx.Keys.Bind(b, (int)key, ModsOf(sdlMods), name);
         }
@@ -244,13 +249,6 @@ public sealed unsafe partial class QuickbarService
 
     private static int ModsOf(int sdlMods) => ((sdlMods & KmodCtrl) != 0 ? QuickbarKeys.Ctrl : 0) | ((sdlMods & KmodShift) != 0 ? QuickbarKeys.Shift : 0)
                                             | ((sdlMods & KmodLAlt) != 0 ? QuickbarKeys.Alt : 0);
-
-    private static string KeyName(int key)
-    {
-        if (EngineFn.SdlGetKeyName == null) return "";
-        byte* p = EngineFn.SdlGetKeyName(key);
-        return p == null ? "" : Marshal.PtrToStringUTF8((IntPtr)p) ?? "";
-    }
 
     /// <summary>The settings row's press: every set back to the game's F1..F12. Cold.</summary>
     internal static void ResetKeys()
@@ -369,11 +367,7 @@ public sealed unsafe partial class QuickbarService
             l.SlotRect(i, out float x0, out float y0, out float x1, out float y1);
             float alpha = q.Disabled || (_cx.SlotDrag && l.ButtonOf(i, _cx.Held) == _cx.SlotFrom) ? GhostAlpha : 1f, inset = 2f * s;
             if (q.Type == QuickbarNative.TypeItem) DrawItem(q.Item, x0 + inset, y0 + inset, x1 - inset, y1 - inset, alpha);
-            else
-            {
-                TextRig.DrawIcon(q.Icon, x0 + inset, y0 + inset, x1 - x0 - 2f * inset, y1 - y0 - 2f * inset, alpha);
-                TextRig.DrawIcon(q.Overlay, x0 + inset, y0 + inset, x1 - x0 - 2f * inset, y1 - y0 - 2f * inset, alpha);
-            }
+            else TextRig.DrawIcon(q.Icon, x0 + inset, y0 + inset, x1 - x0 - 2f * inset, y1 - y0 - 2f * inset, alpha);
         }
         TextRig.DrawBatch(over.AsSpan(), over.VertexCount);
         DrawEngineDrag(mx, my);
@@ -443,11 +437,7 @@ public sealed unsafe partial class QuickbarService
         QuickSlot q = QuickbarNative.Read(QuickbarNative.Panel(), _cx.SlotFrom);
         float half = QuickbarLayout.CellPx * _cx.Layout.S / 2f;
         if (q.Type == QuickbarNative.TypeItem) DrawItem(q.Item, mx - half, my - half, mx + half, my + half, 1f);
-        else
-        {
-            TextRig.DrawIcon(q.Icon, mx - half, my - half, 2f * half, 2f * half, 1f);
-            TextRig.DrawIcon(q.Overlay, mx - half, my - half, 2f * half, 2f * half, 1f);
-        }
+        else TextRig.DrawIcon(q.Icon, mx - half, my - half, 2f * half, 2f * half, 1f);
     }
 
     /// <summary>The engine's dragged icon again, over the bar: the engine draws it in its GUI scene, under every CX window.

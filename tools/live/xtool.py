@@ -7,6 +7,7 @@ Xwayland server gamescope nests for the client:
     xtool.py shot  :N out.png        one screenshot of the client window (root as a fallback)
     xtool.py keys  :N "<script>"     XTEST input, ';'-separated steps:
                                        key:<keysym> | hold:<keysym>:<ms> | type:<text> | sleep:<ms>
+                                       keydown:<keysym> | keyup:<keysym> (a HELD key, so two can be down at once)
                                        waitlog:<regex>:<timeout ms> (block until a line of $XTOOL_LOG after the last match matches; a timeout ends
                                                      the script with exit 1, so no later step acts on a state that never came)
                                        click:<x>,<y> | move:<x>,<y> (pointer only, for hover)
@@ -32,6 +33,9 @@ import struct
 from Xlib import X, display, XK
 from Xlib.ext import xtest
 from Xlib.protocol import event
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from keymap import char_key  # noqa: E402
 
 
 def client_window(dpy):
@@ -169,6 +173,10 @@ def cmd_keys(dpy, script):
             time.sleep(int(ms or 300) / 1000.0)
             xtest.fake_input(dpy, X.KeyRelease, code)
             dpy.sync()
+        elif kind in ("keydown", "keyup"):
+            # Press and release as SEPARATE steps, so two keys can be held at once (a diagonal run).
+            code = dpy.keysym_to_keycode(XK.string_to_keysym(arg))
+            xtest.fake_input(dpy, X.KeyPress if kind == "keydown" else X.KeyRelease, code)
         elif kind == "click":
             x, y = (int(v) for v in arg.split(","))
             xtest.fake_input(dpy, X.MotionNotify, x=x, y=y)
@@ -205,6 +213,24 @@ def cmd_keys(dpy, script):
             dpy.sync()
             time.sleep(0.05)
             xtest.fake_input(dpy, X.ButtonPress if kind == "down" else X.ButtonRelease, 1)
+        elif kind == "btn":
+            # A press and release of button N where the pointer already is: no motion first, which under a
+            # captured (relative-mode) drag would itself be a jump.
+            n = int(arg)
+            xtest.fake_input(dpy, X.ButtonPress, n)
+            dpy.sync()
+            time.sleep(0.05)
+            xtest.fake_input(dpy, X.ButtonRelease, n)
+        elif kind in ("bdown", "bup"):
+            # Button N held or let go where the pointer already is, as separate steps (a middle-drag orbit).
+            xtest.fake_input(dpy, X.ButtonPress if kind == "bdown" else X.ButtonRelease, int(arg))
+        elif kind == "rel":
+            # rel:dx,dy,n,ms -- n RELATIVE pointer steps of (dx, dy), ms apart: what a mouse sends while dragging.
+            dx, dy, n, ms = (int(v) for v in arg.split(","))
+            for _ in range(n):
+                xtest.fake_input(dpy, X.MotionNotify, detail=1, x=dx, y=dy)
+                dpy.sync()
+                time.sleep(ms / 1000.0)
         elif kind == "move":
             # Pointer motion with no button: what makes the engine run its cursor hit-check over
             # whatever is under it, which is the "hovered a creature" half of a pick.
@@ -222,7 +248,8 @@ def cmd_keys(dpy, script):
             print(cursor_line(dpy, arg), flush=True)
         elif kind == "type":
             for ch in arg:
-                tap(dpy, char_keysym(ch), shift=ch.isupper())
+                code, shift = char_key(ch, dpy.keysym_to_keycodes)
+                tap_code(dpy, code, shift)
                 time.sleep(0.03)
         else:
             raise SystemExit(f"xtool keys: unknown step {step!r}")
@@ -240,27 +267,17 @@ def cursor_line(dpy, tag):
     return f"cursor {tag}: {c.width}x{c.height} hot={c.xhot},{c.yhot} opaque={opaque} crc={digest:08x}"
 
 
-SHIFTED = {"/": "slash", "?": ("slash", True), " ": "space", ".": "period", ",": "comma",
-           "-": "minus", "_": ("minus", True), "=": "equal", "+": ("plus", False),
-           ":": ("colon", False), "'": "apostrophe", '"': ("quotedbl", False)}
-
-
-def char_keysym(ch):
-    if ch in SHIFTED:
-        v = SHIFTED[ch]
-        return v[0] if isinstance(v, tuple) else v
-    if ch.isalnum():
-        return ch.lower() if ch.isalpha() else ch
-    return XK.keysym_to_string(ord(ch)) or ch
-
-
-def tap(dpy, keysym_name, shift=False):
+def tap(dpy, keysym_name):
     ks = XK.string_to_keysym(keysym_name)
     if ks == 0 and len(keysym_name) == 1:
         ks = ord(keysym_name)
     code = dpy.keysym_to_keycode(ks)
     if code == 0:
         raise SystemExit(f"xtool keys: no keycode for {keysym_name!r}")
+    tap_code(dpy, code)
+
+
+def tap_code(dpy, code, shift=False):
     shift_code = dpy.keysym_to_keycode(XK.string_to_keysym("Shift_L"))
     if shift:
         xtest.fake_input(dpy, X.KeyPress, shift_code)

@@ -206,6 +206,7 @@ public static unsafe partial class DbFeed
             SceneDb.PartFade[p1] = 0.25f;
             SceneDb.PartAlpha[p1] = 0.5f;
             SceneDb.PartLitAnim[p1] = 0xff;
+            SceneDb.PartDetonate[p1] = 1;
             SceneDb.PartLitMul[p1] = 0f;
             SceneDb.ObjCrossScene[oi] = SceneDb.ObjScene[oi];
             SceneDb.ObjSceneKinds[oi] = Seam.SeamShell.InGui;
@@ -231,6 +232,8 @@ public static unsafe partial class DbFeed
                          "a recycled part starts EXPLORED, unfaded and opaque -- not on the last tenant's");
             check.Expect(DbAnim.LitMul1(p1, 1f) == 1f,
                          "a recycled light reads its own rest multiplier -- not the last tenant's animated 0");
+            check.Expect(SceneDb.PartDetonate[p1] == 0,
+                         "a recycled part holds no burst request -- the last tenant's detonate would fire the new one's emitter");
             int before = Recycled;
             TakeFrame();
             check.Expect(Recycled > before, "the fold noticed a record recycled inside one frame");
@@ -492,9 +495,8 @@ public static unsafe partial class DbFeed
         DrawRecipe.Forget(b);
         DrawRecipe.Forget(c);
 
-        // the fixture's own eviction-in-use is on purpose: kept off the log and the period line
+        // the fixture's own eviction-in-use is on purpose: kept off the log
         var log = DrawRecipe.Log;
-        int inUse = DrawRecipe.RetiredInUse;
         DrawRecipe.Log = null;
         ModelDef d = OneMeshModel("cx_selfcheck_rd"), e = OneMeshModel("cx_selfcheck_re"), f = OneMeshModel("cx_selfcheck_rf");
         DbId h = SceneDb.Parts.Alloc();
@@ -511,7 +513,6 @@ public static unsafe partial class DbFeed
         SceneDb.Parts.Free(h);
         DrawRecipe.Forget(e); DrawRecipe.Forget(f);
         DrawRecipe.Log = log;
-        DrawRecipe.RetiredInUse = inUse;
 
         ModelDef g = OneMeshModel("cx_selfcheck_rg"), k = OneMeshModel("cx_selfcheck_rk");
         int range = MeshArena.AcquireDynamic(g.Nodes[1].Mesh!, 0x5E1F_C4EC_0000_0001UL);

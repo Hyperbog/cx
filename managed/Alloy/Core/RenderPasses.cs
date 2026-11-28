@@ -68,7 +68,7 @@ internal static class RenderPasses
             Name = "lightmap",
             Attach = LightmapBake.Attach,
             Install = LightmapBake.Install,
-            SelfCheck = l => { LightmapBake.SelfCheck(l); LightmapBake.HoldSelfCheck(l); LightmapBake.AreaSelfCheck(l); BakeCache.SelfCheck(l); },
+            SelfCheck = l => { LightmapBake.SelfCheck(l); LightmapBake.HoldSelfCheck(l); LightmapBake.DriftSelfCheck(l); LightmapBake.AreaSelfCheck(l); BakeCache.SelfCheck(l); },
             Revoke = LightmapBake.Revoke,
             ContextLost = LightmapBake.ContextLost,
             Stats = LightmapBake.Stats,
@@ -171,8 +171,8 @@ internal static class RenderPasses
         r.Register(new PassLifecycle
         {
             Name = "weather",
-            // No Revoke: the area's soak, map and prints reset on the engine's own per-area SetWeather/StartWeather
-            // call (Weather.Enter), and the shelter cache goes with the caster cover bake it was baked from.
+            // No Revoke: the area's soak, map and prints reset on the engine's own area load (Weather.OnLoadArea),
+            // and the shelter cache goes with the caster cover bake it was baked from.
             Install = Weather.Install,
             SelfCheck = Weather.SelfCheck,
             ContextLost = Weather.ContextLost,
@@ -387,7 +387,7 @@ internal static class RenderPasses
         {
             Name = "mesharena",
             Attach = l => { CX.Alloy.Db.MeshArena.Attach(l); CX.Alloy.Db.PartTree.Attach(l); },
-            SelfCheck = l => CX.Alloy.Db.DbSelfCheck.Run(l),
+            SelfCheck = l => CX.Alloy.Db.DbSelfCheck.Suite(l),
             ContextLost = CX.Alloy.Db.MeshArena.ContextLost,
             // the live comparison is per AREA, so the world edge re-arms it
             Revoke = () => { CX.Alloy.Db.PartTree.AreaEdge(); },
@@ -414,7 +414,7 @@ internal static class RenderPasses
         {
             Name = "texreg",
             Attach = l => { Db.TexRegistry.Attach(l); Db.PltColors.Attach(l); Db.PltVerify.Attach(l); Db.ContentTable.Attach(l); },
-            SelfCheck = l => { Db.TexRegistry.SelfCheck(l); Seam.TexSeam.SelfCheck(l); Db.ContentTable.SelfCheck(l); },
+            SelfCheck = l => { Db.TexRegistry.SelfCheck(l); Seam.TexSeam.SelfCheck(l); Seam.TexSeam.TxiResetApprovedExamplesSelfCheck(l); Db.ContentTable.SelfCheck(l); },
             // No Revoke: every slot is keyed on CONTENT (a resref, a kind, a cell), so a world edge
             // invalidates nothing in it -- which is the whole point of the registry replacing the engine's
             // per-area CAurTexture population.
@@ -446,8 +446,8 @@ internal static class RenderPasses
         {
             Name = "modelcache",
             Attach = l => { ModelFeed.Attach(l); ModelVerify.Attach(l); MtrFeed.Attach(l); },
-            SelfCheck = l => CX.Alloy.Mdl.ModelCache.SelfCheck(l),
-            Revoke = CX.Alloy.Mdl.ModelCache.AreaEdge,
+            SelfCheck = l => { CX.Alloy.Mdl.ModelCache.SelfCheck(l); CX.Alloy.Mdl.ModelCache.IdleModelsSelfCheck(l); CX.Alloy.Mdl.ModelCache.IdleModelsFoundSelfCheck(l); },
+            Revoke = CX.Alloy.Db.DrawRecipe.AreaEdge,
             Stats = f => Join(Join(CX.Alloy.Mdl.ModelCache.Stats(f), ModelFeed.Note()), MtrFeed.Stats()),
         }, log);
 

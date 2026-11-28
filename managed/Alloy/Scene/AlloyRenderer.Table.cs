@@ -70,7 +70,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The material's Aurora blend pair, translated to GL at bind time. Only the blending
     /// classes read it.</summary>
     private static readonly byte[] _oSrc = new byte[MaxOwned], _oDst = new byte[MaxOwned];
-    /// <summary>A wash (<see cref="DbWashMode"/>): a see-through sheet laid over a surface, drawn under a polygon offset so it
+    /// <summary>A wash (<see cref="DbWashMode"/>): a see-through sheet laid over a surface, drawn pulled toward the eye so it
     /// cannot z-fight the surface it lies on; <see cref="WashSplit"/> draws its solid interior apart. Batch key term.
     /// Its DEPTH is the class's own -- see <c>BlendLaysDepth</c>.</summary>
     internal static readonly byte[] _oWash = new byte[MaxOwned], _gWash = new byte[MaxOwned];
@@ -395,6 +395,17 @@ public sealed unsafe partial class AlloyRenderer
                 HandlesZeroed++;
             }
     }
+    /// <summary>Every owned texture name a live record's handle block holds, marked drawn this frame: a record resolves its
+    /// indices only when it is staged, so the textures it draws are not idle however long ago that was. Cold: an eviction's.</summary>
+    internal static void HoldRecordTextures()
+    {
+        for (int j = 0; j < _ownCount; j++)
+        {
+            if (_oTri[j] == IntPtr.Zero) continue;
+            for (int s = 0; s < TexHandles.MaterialSlots; s++)
+                if (_dTexH[j][s] != 0) VkTextures.Held(_dTexH[j][s]);
+        }
+    }
     /// <summary>Handle table entries zeroed under a dying handle (the hazard count), and bakes that found
     /// handle changes the colour bracket had not uploaded yet (the window count). Both on the [casters] line.</summary>
     internal static long HandlesZeroed, BakeHandleUploads;
@@ -552,4 +563,7 @@ public sealed unsafe partial class AlloyRenderer
         _skinning = on;
         return was;
     }
+
+    /// <summary>A sphere this large is never culled.</summary>
+    internal static bool Uncullable(float radius) => radius >= NeverCull;
 }

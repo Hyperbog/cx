@@ -37,7 +37,7 @@ seam-feed streams install the hooks and the vtable slots.
 | `Scene::ReplaceTileTexture(Vector const&, char const*, char const*)` @0x45f090 (slot 10; Win 9) | `_ZN5Scene18ReplaceTileTextureERK6VectorPKcS4_` | `?ReplaceTileTexture@Scene@@UEAAXAEBVVector@@PEBD1@Z` | `TexRegistry.Swap` over the tile's parts (owner: the tiles stream, CX-116) |
 | `AurTextureRefreshAll()` @0x48f050 | `_Z20AurTextureRefreshAllv` | `?AurTextureRefreshAll@@YAXXZ` | no-op: a registry slot is content-keyed and never stale |
 | `AurTextureSuspendUpdates()` @0x486af0 / `AurTextureResumeUpdates()` @0x486b00 | `_Z24AurTextureSuspendUpdatesv` / `_Z23AurTextureResumeUpdatesv` | `?AurTextureSuspendUpdates@@YAXXZ` / `?AurTextureResumeUpdates@@YAXXZ` | no-op: the registry has no update list to suspend |
-| `AurResetTexture(char const*)` @0x48fa90 | `_Z15AurResetTexturePKc` | `?AurResetTexture@@YAXPEBD@Z` | no-op (the engine's rebuild; a registry slot is immutable, a change is a new slot) |
+| `AurResetTexture(char const*)` @0x48fa90 | `_Z15AurResetTexturePKc` | `?AurResetTexture@@YAXPEBD@Z` | After the stock reset, retire idle copies of the named texture and reload its live registry slots from the current resource table. The name's `.mtr` and `.txi` are read again too (`OverrideReset`), and every recipe, part and particle emitter drawing that material works its material out again in place, as `SharedMaterial::RefreshSharedMaterial` does for the engine. |
 
 ### Registry API the renderer and the seam use
 
@@ -135,7 +135,10 @@ on, because a renderer that keeps both warm is what ADR 0018's restart-only rule
    texture has no alpha to read, so a PLT part casts its full silhouette. The engine-mode path marked PLT
    composites opaque by hand for the same reason.
 7. **A texture lives for the session, not the area.** ADR 0023's decision without the engine's delete funnel:
-   a slot with no references goes Idle and is evicted oldest-first off an LRU, only past `texcache_mb`.
+   a slot with no references goes Idle and is evicted oldest-first off an LRU, only past the period's texture
+   budget (`alloy.texcache`, or by default nine tenths of the device-local heap's budget less Alloy's other
+   allocations, worked out again at each frame line). Still past it, the least recently used idle model goes
+   with the textures only it held.
 8. **A second mip level is never blended past LOD 4** (`CX_PLT_LOD_CUT`): four taps instead of eight where the
    levels are a few texels wide and their colours are within a rounding of each other. No dither, no temporal
    term, so it holds with TAA off.

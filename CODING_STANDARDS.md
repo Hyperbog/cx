@@ -1,7 +1,7 @@
 # Coding standards
 
 The rules every change to `managed/` follows. A rule the compiler can check is a build error (ADR 0031), and the
-rest are checked in review. `CLAUDE.md` holds the workflow, the comment rule, the engine-memory rule, the Windows
+rest are checked in review. `CLAUDE.md` holds the workflow, the hard rules and the Windows
 rule and the gates.
 
 ## A bad pattern fails the build
@@ -36,6 +36,15 @@ rule and the gates.
 - **A push-constant block is a named struct (CX0007).** `CommandList.PushConstants` staged from a span of ints,
   floats or bytes -- a collection expression, or `MemoryMarshal.AsBytes` of a primitive span -- is refused: declare
   the block's members and push `MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in x))`.
+- **A range is tested by `Bounds`, never by a sum (CX0010).** Under `managed/Graphics/` and `managed/Rhi/`, an
+  integer sum on either side of `<`, `<=`, `>` or `>=`, or a local declared as one, is refused: an offset near the
+  top of its type wraps `at + n > size` back inside and the device reads past the buffer. Use
+  `Bounds.Inside(at, n, size)`, or `Bounds.InWords` for a Vulkan buffer range, which also asks for whole words.
+  A sum tested against zero is a sign test and passes; self-checks are exempt.
+- **A pass's buffer grows through `HeldBuffer`, each to its own size (CX0011).** A method outside `HeldBuffer` that
+  takes a `ref BufferId` and calls `CreateBuffer` is refused, and so is a `HeldBuffer` call whose size field another
+  buffer in the method shares, or a buffer array's element held to anything but the same element of a size array. A
+  grow flag or a shared capacity remakes a late buffer at the size another was given, and the GPU reads past it.
 - **A Framework container holds layout, not logic.** No Framework method takes a layout offset, a stride or a
   header size as a parameter: the offset comes from the type (a field, `sizeof(T)`, a view row). An offset the
   memory itself stores, such as nuklear's command `next`, is data and may be passed.
@@ -69,9 +78,29 @@ rule and the gates.
   the general global ones `Opaques` does not answer for. A self-check pinning a line of CX's OWN embedded stage
   text with `Contains` is a different act and is not refused: there the oracle is the text this repo ships, so the
   shapes a content override may use never arise, and a rename that breaks the bind breaks the pin with it.
+- **A cache file is read and written through `CacheFile` (CX0009).** It checks each file's length and hash on read and
+  writes through a temporary name, so a damaged or half-written file is a miss, never geometry. Under
+  `managed/Alloy/` and `managed/Graphics/`, a binary file read whole and any file opened to write (`File` and
+  `FileInfo` writes, a `FileStream` or `File.Open` with no `FileAccess.Read`, `RandomAccess.Write`) are refused
+  outside `CacheFile` and the frame snapshot CX0009's `Allowed` names; self-checks are exempt. CX's own folders
+  come from `UserFolders`, and `Native.DefaultUserDirectory` is banned outside the two that need the pre-main answer.
 - **A render target's alias lane is an `AliasLanes` member.** Two targets share one allocation when their
   `Alias` strings are equal, so a lane is declared once, in frame order, and never spelled at the call site;
   `tools/gates/alias-lanes.sh` refuses a literal, the goldens excepted.
 - **A thread blocks through `BlockingWait.Sleep(ms, why)`.** The game's main thread never blocks.
 - **No tasks.** The extender has no async path, so the `Task` and `ValueTask` types are banned.
 - **The environment is read through `HostEnv`.** A setting is a knob, never an environment variable (ADR 0025).
+
+## Comments and file size
+
+
+Every declaration that needs explaining gets a concise XML `<summary>` (one--three
+lines). No prose banners. Inside method bodies, no comments EXCEPT a single terse
+line where omitting it is a footgun -- a magic offset/opcode, a non-obvious ABI
+requirement, or an ordering hazard. Prefer promoting a magic number to a named
+`const` with an XML doc over an inline comment. `ponytail:` markers are allowed and
+name a known ceiling + its upgrade path. A doc comment states the current contract, never its
+history or a ticket number; `tools/gates/comments.sh` refuses a `///` block over 4 text lines or citing a ticket.
+
+Past 1,500 lines a `.cs` file is split by responsibility -- `partial` files or sibling
+classes, one job each, the way `AlloyRenderer`'s are; `tools/gates/file-size.sh` refuses otherwise.

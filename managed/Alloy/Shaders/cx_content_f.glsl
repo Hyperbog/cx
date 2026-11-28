@@ -170,7 +170,7 @@ void CxConFillLights()
         uint li = uClIdx[cl * CX_CLUSTER_CAP + k];
         vec4 pr = uLights[li * 2u], cs = uLights[li * 2u + 1u];
         cxConLightPos[k] = vec4(pr.xyz - uEyePos, 1.0);
-        cxConLightCol[k] = vec4(CxLinear(cs.rgb), (CxLightSlot(int(cs.w)) == -2 ? -1.0 : 1.0) * pr.w * pr.w);
+        cxConLightCol[k] = vec4(CxLightLinear(cs.rgb), (CxLightSlot(int(cs.w)) == -2 ? -1.0 : 1.0) * pr.w * pr.w);
         cxConLightAmb[k] = vec4(0.0);
         cxConLightAtt[k] = 0.0;
     }
@@ -227,6 +227,11 @@ void CxConFillLights()
 vec2 cxConUV;
 float fEnvMapLevel;
 float fOcclusion;
+// CX's own, no stock name: LINEAR light a stage sets under #ifdef CX_SELFILLUM ahead of its ApplyStandardShader(). The
+// host zeroes it first, and the lit stage adds it where the self-illumination map lands, forward, deferred and GUI.
+vec3 cxSelfIllum = vec3(0.0);
+// the capability content tests for the term: an older build defines CX_ALLOY without it
+#define CX_SELFILLUM 1
 
 // ---- helpers the macros above use
 int CxConBound(int bit) { return (int(uDraw[vDraw].pbr.w) & bit) != 0 ? 1 : 0; }

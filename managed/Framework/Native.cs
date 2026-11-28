@@ -95,28 +95,47 @@ public static unsafe class Native
         return ((IntPtr)q, (uint)*(ulong*)(s + 8), q == s + 0x10 ? IntPtr.Zero : (IntPtr)q);
     }
 
-    /// <summary>Longest engine string <see cref="ReadExo"/> and <see cref="Chars"/> trust; a length past this is
-    /// a stale or foreign pointer.</summary>
-    private const uint MaxExoLen = 4096;
+    /// <summary>Longest engine string <see cref="ReadExo"/> and <see cref="Chars"/> return, 10 MiB: past any text a
+    /// player reads, and a bound on what a wild length makes them allocate. Longer text is cut to it.</summary>
+    private const int MaxExoLen = 10 * 1024 * 1024;
 
-    /// <summary>A NUL-terminated engine string as the codepage bytes a reader works in -- the distance to the
-    /// NUL measured here rather than by each caller, a null pointer read as empty, and the walk stopped at
-    /// <see cref="MaxExoLen"/> so a stale or foreign pointer costs a truncated span and not a walk off the
-    /// mapping. No transcode: the engine's text is a single-byte codepage and the span is read, not stored.</summary>
+    /// <summary>Where the readers' lines go, and whether the cut line has been spent: replaced whole by
+    /// <see cref="Attach"/>.</summary>
+    private sealed class NativeLogState
+    {
+        public ExtenderLog? Log;
+        public int CutLogged;
+    }
+
+    private static NativeLogState _logState = new();
+
+    /// <summary>Send this class's lines to <paramref name="log"/> and arm the cut line again. From the host at boot,
+    /// and from a self-check that listens.</summary>
+    internal static void Attach(ExtenderLog log) => _logState = new NativeLogState { Log = log };
+
+    /// <summary>The once-per-attach line that an engine string was cut to <see cref="MaxExoLen"/>.</summary>
+    private static void LogCut(string what)
+    {
+        var s = _logState;
+        if (Interlocked.Exchange(ref s.CutLogged, 1) == 0)
+            s.Log?.Info($"native: {what} was cut to {MaxExoLen} bytes; later cuts are not logged");
+    }
+
+    /// <summary>A NUL-terminated engine string as the codepage bytes a reader works in -- the distance to the NUL
+    /// measured here, a null pointer read as empty, the walk stopped and logged as a cut at <see cref="MaxExoLen"/>.
+    /// Trusts the engine's NUL: an unterminated pointer can fault before the cap. Read, not stored.</summary>
     public static ReadOnlySpan<byte> Chars(byte* text)
     {
         if (text == null) return default;
         int n = 0;
         while (n < MaxExoLen && text[n] != 0) n++;
+        if (n == MaxExoLen) LogCut("an engine text with no NUL in its first 10 MiB");
         return new ReadOnlySpan<byte>(text, n);
     }
 
     /// <inheritdoc cref="Chars(byte*)"/>
     public static ReadOnlySpan<byte> Chars(nint text) => Chars((byte*)text);
 
-    /// <summary>Decode a <c>CExoString</c> {char* buf@0; uint len@8} to a string: Latin1 keeps colour bytes intact.
-    /// Copies out immediately, never holds the engine char*. Allocates, so COLD paths only. A Win64 by-value arg
-    /// must be read BEFORE forwarding -- the callee destroys it.</summary>
     /// <summary>A fixed-width engine char field (a CResRef, a GFF label) as text: Latin1, up to its first NUL.</summary>
     public static string FixedText(ReadOnlySpan<byte> field)
     {
@@ -124,12 +143,28 @@ public static unsafe class Native
         return Encoding.Latin1.GetString(n < 0 ? field : field[..n]);
     }
 
+    /// <summary>Decode a <c>CExoString</c> {char* buf@0; uint len@8} to a string: Latin1 keeps colour bytes intact,
+    /// past <see cref="MaxExoLen"/> cut and logged. Copies out at once, never holds the engine char*. Allocates, so
+    /// COLD paths only. A Win64 by-value arg must be read BEFORE forwarding -- the callee destroys it.</summary>
     public static string ReadExo(IntPtr exo)
     {
         if (exo == IntPtr.Zero) return "";
         byte* buf = *(byte**)exo;
         uint len = *(uint*)(exo + 8);
-        return buf == null || len == 0 || len > MaxExoLen ? "" : Encoding.Latin1.GetString(buf, (int)len);
+        if (buf == null || len == 0) return "";
+        if (len > MaxExoLen) { LogCut($"an engine string of {len} bytes"); len = MaxExoLen; }
+        return Encoding.Latin1.GetString(buf, (int)len);
+    }
+
+    /// <summary>The codepoint a codepage byte stands for, through the engine's own
+    /// <c>Encoding::SingleCharToUTF8(c, 0)</c> so the client's locale and a module's <c>encoding.2da</c>
+    /// override both apply. Without the export the byte is its own codepoint (Latin-1).</summary>
+    public static int Codepoint(byte b)
+    {
+#pragma warning disable RS0030 // Native.Codepoint is the one codepage map
+        var fn = EngineFn.EncodingSingleCharToUtf8;
+#pragma warning restore RS0030
+        return fn == null ? b : fn(b, 0);
     }
 
     /// <summary>Engine text read byte-per-char (<see cref="ReadExo"/>) as Unicode for DISPLAY: each 0x80..0xff char
@@ -137,14 +172,12 @@ public static unsafe class Native
     /// codepage). Run it after colour parsing (tag bytes are raw); keep the byte-space string for anything sent back.</summary>
     public static string EngineText(string s)
     {
-        var fn = EngineFn.EncodingSingleCharToUtf8;
-        if (fn == null) return s;
         int i = 0;
         while (i < s.Length && (s[i] < 0x80 || s[i] > 0xff)) i++;
         if (i == s.Length) return s;
         char[] r = s.ToCharArray();
         for (; i < r.Length; i++)
-            if (r[i] is >= (char)0x80 and <= (char)0xff) r[i] = (char)fn((byte)r[i], 0);
+            if (r[i] is >= (char)0x80 and <= (char)0xff) r[i] = (char)Codepoint((byte)r[i]);
         return new string(r);
     }
 
@@ -207,6 +240,7 @@ public static unsafe class Native
     }
 
     /// <summary>The std::string and CExoString readers against hand-built layouts -- the stub host has no engine to call.</summary>
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
     public static void SelfCheck(ExtenderLog log)
     {
         byte* s = stackalloc byte[32];
@@ -214,8 +248,7 @@ public static unsafe class Native
         byte* text = stackalloc byte[3]; text[0] = (byte)'a'; text[1] = 0xC7; text[2] = (byte)'z';
         *(byte**)s = text; *(uint*)(s + 8) = 3;
         check.Expect(ReadExo((IntPtr)s) == "a\u00C7z", "exo latin1 byte-for-byte");
-        *(uint*)(s + 8) = MaxExoLen + 1;
-        check.Expect(ReadExo((IntPtr)s) == "" && ReadExo(IntPtr.Zero) == "", "exo over-cap and null read empty");
+        check.Expect(ReadExo(IntPtr.Zero) == "", "exo null reads empty");
         if (OperatingSystem.IsWindows())
         {
             s[0] = (byte)'a'; s[1] = (byte)'b'; *(ulong*)(s + 0x10) = 2; *(ulong*)(s + 0x18) = 15;
@@ -268,6 +301,11 @@ public static unsafe class Native
     private static readonly IntPtr _exoBaseSym = Sym(SymbolMap.ExoBase);
     private static string? _userDir;
 
+    /// <summary>The live <c>CExoBase*</c> (g_pExoBase's value), or zero pre-main, headless, or on a build whose layout
+    /// rows CX does not know.</summary>
+    private static IntPtr ExoBase() =>
+        _exoBaseSym == IntPtr.Zero || !EngineLayout.KeyOk ? IntPtr.Zero : *(IntPtr*)_exoBaseSym;
+
     /// <summary>
     /// The client's own resolved user directory -- whatever <c>SetUpUserDirectory</c> produced, so it honours
     /// <c>-userdirectory</c>, per-OS rules and the <c>.N</c> instance suffix for free. Read live from
@@ -277,9 +315,8 @@ public static unsafe class Native
     public static string? UserDirectory()
     {
         if (_userDir != null) return _userDir;
-        if (_exoBaseSym == IntPtr.Zero) return null;
-        IntPtr exoBase = *(IntPtr*)_exoBaseSym;             // g_pExoBase's value: the CExoBase*
-        if (exoBase == IntPtr.Zero || !EngineLayout.KeyOk) return null;   // pre-main, or an unknown build's rows are 0
+        IntPtr exoBase = ExoBase();
+        if (exoBase == IntPtr.Zero) return null;
         byte* p = (byte*)new CExoBase(exoBase).UserDir;
         string s = p == null ? "" : Marshal.PtrToStringUTF8((IntPtr)p) ?? "";
         if (s.Length == 0) return null;
@@ -287,48 +324,25 @@ public static unsafe class Native
         return s;
     }
 
-    /// <summary>
-    /// Absolute path for a CX config file in the client's user directory (next to nwn.ini/settings.tml).
-    /// Falls back to <see cref="DefaultUserDirectory"/> when the engine dir is unresolvable -- pre-main, or
-    /// headless under run-demo.
-    /// </summary>
-    public static string ConfigPath(string fileName) =>
-        System.IO.Path.Combine(UserDirectory() ?? DefaultUserDirectory(), fileName);
-
-    /// <summary>
-    /// Where the client would put its user directory with no <c>-userdirectory</c> override: SDL's pref path,
-    /// <c>$XDG_DATA_HOME</c> or <c>~/.local/share</c>, plus the app name -- read off the client's own SDL block
-    /// rather than assumed, so it agrees with <see cref="UserDirectory"/>. This is the PRE-MAIN answer every boot
-    /// knob is read through, and the launch line is askable there, so <c>-userdirectory</c> still wins.
-    /// </summary>
-    public static string DefaultUserDirectory()
+    /// <summary>The path the engine's alias <paramref name="aliasName"/> (no colon) maps to, as its own
+    /// <c>GetAliasPath</c> answers it -- <c>nwn.ini</c>'s <c>[Alias]</c> included -- or null before the engine has
+    /// loaded its aliases, on an unknown build, or for an unknown alias. MAIN THREAD.</summary>
+    public static string? AliasPath(string aliasName)
     {
-        string? launched = LaunchUserDirectory();
-        if (launched != null) return launched;
-        if (OperatingSystem.IsWindows())
-            return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Neverwinter Nights");
-        return System.IO.Path.Combine(HostEnv.DataHome, "Neverwinter Nights");
+        if (EngineFn.AliasGetPath == null || aliasName.Length is 0 or > ResRef.Chars) return null;
+        IntPtr exoBase = ExoBase();
+        if (exoBase == IntPtr.Zero) return null;
+        IntPtr aliases = new CExoBase(exoBase).AliasList.Ptr;
+        if (aliases == IntPtr.Zero) return null;
+        Span<byte> name = stackalloc byte[ResRef.Bytes];
+        int n = Encoding.ASCII.GetBytes(aliasName, name);
+        name[n] = 0;
+        fixed (byte* buf = name)
+        {
+            // A CExoString is {char* buf; int len; int cap}; GetAliasPath only reads it, so a forged shell serves.
+            ExoStringRec shell = new() { Buf = buf, Len = (uint)n };
+            var path = (ExoStringRec*)new CExoAliasList(aliases).AliasGetPath((IntPtr)(&shell), 0);
+            return path == null || path->Buf == null || path->Len == 0 ? null : path->Text;
+        }
     }
-
-    /// <summary>The <c>-userdirectory</c> the client was launched with, or null. Read from the command line, the one
-    /// thing available before the engine has resolved anything: without it a client launched with the switch reads
-    /// its BOOT knobs from the default directory while the engine uses the one it was given. Case-insensitive and
-    /// LAST occurrence wins, as the engine's own <c>SetUpUserDirectory</c> parse is; a valueless switch is ignored.</summary>
-    private static string? LaunchUserDirectory()
-    {
-        if (_launchDirTried) return _launchDir;
-        _launchDirTried = true;
-        string[] args;
-        try { args = Environment.GetCommandLineArgs(); } catch { return null; }
-        for (int i = args.Length - 2; i >= 0; i--)
-            if (string.Equals(args[i], "-userdirectory", StringComparison.OrdinalIgnoreCase)
-                && args[i + 1].Length > 0)
-            { _launchDir = args[i + 1]; break; }
-        return _launchDir;
-    }
-
-    /// <inheritdoc cref="LaunchUserDirectory"/>
-    private static string? _launchDir;
-    /// <inheritdoc cref="LaunchUserDirectory"/>
-    private static bool _launchDirTried;
 }

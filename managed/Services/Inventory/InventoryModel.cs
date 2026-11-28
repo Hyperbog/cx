@@ -18,8 +18,10 @@ internal struct InvItem
     /// <summary>A move is in flight, awaiting the server's confirm (the engine's ghost flag).</summary>
     public bool Ghost;
     public bool Stackable;
-    /// <summary>Double-click means <c>UseObject</c> (<c>CNWBaseItem+0x80</c>).</summary>
-    public bool Usable;
+    /// <summary>The base item is a bag (<c>baseitems.2da</c> Container, <c>CNWBaseItem+0x80</c>): a double-click opens it.</summary>
+    public bool Container;
+    /// <summary>The item carries a cast-spell property: a double-click raises that spell's target cursor.</summary>
+    public bool CastSpell;
 }
 
 /// <summary>One equip slot of the vanilla panel: its policy id, label (the TLK's word at <c>StrRef</c>, else
@@ -208,6 +210,22 @@ internal sealed class InventoryModel : ItemGrid
     public InventoryModel() : base(Cols, Rows, MaxItems, Pages)
     {
         for (int i = 0; i < Equipped.Length; i++) Equipped[i].Oid = Invalid;
+    }
+
+    /// <summary>Gold, carried weight and the worn ids as last read, odd once read; zero before the first read.</summary>
+    private long _backpackSig;
+
+    /// <summary>Whether the server changed the backpack since the last call: gold, weight or a worn item moved. It may have
+    /// changed a page it does not stream (a script's stack, a bought item, an item taken off), so the caller stales them.
+    /// The first call only records.</summary>
+    public bool BackpackChanged()
+    {
+        long sig = Gold * 1_000_003L + WeightTenths;
+        for (int i = 0; i < Equipped.Length; i++) sig = sig * 31 + Equipped[i].Oid;
+        sig |= 1L;
+        bool changed = _backpackSig != 0 && sig != _backpackSig;
+        _backpackSig = sig;
+        return changed;
     }
 
     /// <summary><see cref="ItemGrid.Fits"/> within all six pages.</summary>

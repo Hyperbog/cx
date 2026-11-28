@@ -145,14 +145,14 @@ public sealed unsafe partial class ChatService
     private static void Open(bool draft = true)
     {
         if (_layout == null || !GameGate.InGame) return;
-        ChatWindow target = _layout.Focused;
-        if (!target.HasSendable)
+        int ti = _layout.TypingWindow();
+        if (ti < 0) return;
+        if (ti != _layout.FocusedIndex)
         {
-            target = _layout.Main;
-            _layout.FocusedIndex = 0;
+            _layout.FocusedIndex = ti;
             if (_settings.Open) _settings.Reset();
         }
-        if (!target.HasSendable) return;
+        ChatWindow target = _layout.Focused;
         if (!UiInputService.AppFocused || Hidden(target))
         {
             _log?.Info($"[chat] open refused: focused={UiInputService.AppFocused} nuiOver={Hidden(target)}");
@@ -193,7 +193,11 @@ public sealed unsafe partial class ChatService
     }
 
     /// <summary>True when a NUI window covers the box's centre, so the line would be typed unseen.</summary>
-    internal static bool Hidden(ChatWindow w) => UiInputService.NuiCovers(w.X + w.W * 0.5f, w.Y + w.H * 0.5f);
+    internal static bool Hidden(ChatWindow w) => HiddenAt(w, UiInputService.NuiCovers(w.X + w.W * 0.5f, w.Y + w.H * 0.5f));
+
+    /// <summary>Whether <paramref name="w"/>'s typed line would be unseen: a NUI window covers its centre and the
+    /// window draws under NUI.</summary>
+    internal static bool HiddenAt(ChatWindow w, bool nuiCovers) => nuiCovers && !w.AboveNui;
 
     /// <summary>
     /// Release the keyboard. <paramref name="submit"/> recalls the line into history; either way the
@@ -238,6 +242,7 @@ public sealed unsafe partial class ChatService
         else { ParkDraft(); Edit.Clear(); }
         _typingTab = null;
         IsTyping = false;
+        if (_layout != null) foreach (ChatWindow w in _layout.Windows) w.ChannelListOpen = false;
         // After the send, like vanilla's HandleEnter (ParseChatString, then the unfocus event). Cancel
         // paths (Esc, focus loss, a window losing its sendable channel) all funnel here too, so the
         // server never keeps a stuck "typing" state -- the same three cases vanilla covers.
@@ -297,10 +302,15 @@ public sealed unsafe partial class ChatService
     /// The arbiter routes here first via the keyboard-owner path when <see cref="WantsKey"/> is set.</summary>
     private static bool OnChatKey(uint key, int mods)
     {
-        if (!WantsKey) return false;
+        if (!TakesKey(key, IsTyping, _settings)) return false;
         RouteKey(key, mods);
         return true;
     }
+
+    /// <summary>Whether chat's window takes <paramref name="key"/>: while chat owns the keyboard, as <see cref="WantsKey"/>
+    /// says with <paramref name="typing"/> and the gear panel <paramref name="settings"/>, and Esc while that panel is open.</summary>
+    internal static bool TakesKey(uint key, bool typing, SettingsWindow settings)
+        => Owns(typing, settings) || (key == KeyEsc && settings.Open);
 
     /// <summary>Dispatch a control/nav key to the edit line while the box owns the keyboard.</summary>
     public static void RouteKey(uint key, int mods)
@@ -321,6 +331,11 @@ public sealed unsafe partial class ChatService
             SyncFieldKeyboard(); Rebuild();
             return;
         }
+        if (!IsTyping && _settings.Open)
+        {
+            if (key == KeyEsc) { if (_settings.Panel.Drop.Open) _settings.Panel.Drop.Close(); else _settings.Reset(); Rebuild(); }
+            return;
+        }
         bool shift = (mods & KmodShift) != 0;
         bool ctrl  = (mods & KmodCtrl) != 0;
         if (key != KeyTab) _completer.Reset();
@@ -336,6 +351,7 @@ public sealed unsafe partial class ChatService
                 Rebuild(); return;
             }
         }
+        if (key == KeyEsc && _focused is { ChannelListOpen: true } open) { open.ChannelListOpen = false; Rebuild(); return; }
         bool words = ctrl && ChatKnobs.DelWord.V;
         switch (key)
         {
@@ -347,22 +363,19 @@ public sealed unsafe partial class ChatService
             case KeyRight:     if (ctrl) Edit.MoveWordRight(shift); else Edit.MoveRight(shift); break;
             case KeyHome:      Edit.Home(shift); break;
             case KeyEnd:       Edit.End(shift); break;
-            case KeyUp:        if (!RowMove(-1, shift)) Edit.HistoryPrev(ChatKnobs.HistSearch.V); break;
-            case KeyDown:      if (!RowMove(1, shift)) Edit.HistoryNext(); break;
+            case KeyUp:        ArrowKey(Edit, -1); break;
+            case KeyDown:      ArrowKey(Edit, 1); break;
             case KeyTab:       if (ChatKnobs.Complete.V) Complete(shift); break;
         }
         Rebuild();   // caret move / edit / history recall all change the footer
     }
 
-    /// <summary>Up / Down inside a wrapped line (<c>chat.rows</c>): true when the caret moved to the row above
-    /// (<paramref name="dir"/> -1) or below; false on the first / last row, where the arrows walk history.</summary>
-    private static bool RowMove(int dir, bool shift)
+    /// <summary>Up (<paramref name="dir"/> -1) or Down on the line in <paramref name="edit"/>: the line is one row,
+    /// so the arrows always walk the sent history.</summary>
+    internal static void ArrowKey(EditBuffer edit, int dir)
     {
-        if (!ChatKnobs.Rows.V || _layout == null || TextRig.Atlas is not GlyphAtlas atlas) return false;
-        int to = InputStripLayout.VerticalMove(_layout.Focused, atlas, Edit.Text, Edit.Cursor, dir);
-        if (to < 0) return false;
-        Edit.SetCaret(to, shift);
-        return true;
+        if (dir < 0) edit.HistoryPrev(ChatKnobs.HistSearch.V);
+        else edit.HistoryNext();
     }
 
     private static void Copy()

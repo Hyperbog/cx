@@ -226,8 +226,11 @@ public sealed unsafe partial class AlloyRenderer
                 if (env) _dbEnv++;
             }
             // main only: the route is shared, and a slot that is or was a PLT never stages on a worker (refused above)
-            byte slotCls = main ? DbClsOf(part, recipe, _oWash[i] != 0, _oDecal[i] != 0) : _oCls[i];
+            byte slotCls = main ? DbClsOf(part, recipe, WashPulls(_oWash[i]), _oDecal[i] != 0) : _oCls[i];
             if (slotCls != _oCls[i]) { _oCls[i] = slotCls; UnstampRecord(i); DbSetGen++; }
+            // ...and a palette part's split with it, which rides the class and not the recipe's wash
+            byte slotWash = main && !WashPulls(_oWash[i]) ? DbWashOf(part, recipe, false, _oCls[i], _oDecal[i] != 0) : _oWash[i];
+            if (slotWash != _oWash[i]) { _oWash[i] = slotWash; UnstampRecord(i); DbSetGen++; }
             // the owned name, not the registry id: `tid` is the batch sort key AND what the bind path binds
             TexRegistry.TryDrawable(diffuse, out uint diffuseName, out _);
             tid = (int)diffuseName;
@@ -379,7 +382,12 @@ public sealed unsafe partial class AlloyRenderer
         _oFading[i] = SceneDb.PartFade[part] < 1f;
         // ...and never a hidden .lod alternate: a swap restages the WHOLE range, the hidden tree included, and
         // its shadow over the shown one is two silhouettes fighting in the cascades
-        bool castOk = mayCast && !_oFading[i] && tint.W > 0f && !SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o]) && (_oCls[i] <= (byte)AlloyClass.Cutout
+        // the object's own fade (setalpha, where invisibility lands) and its silhouette, without the tile ramp above:
+        // a creature the game has faded out casts nothing, one faded part way casts dithered at its alpha
+        float castAlpha = SceneDb.PartAlpha[part] * Unseen.Alpha(o, tint.W, lit);
+        bool faded = castAlpha < 1f && _oCls[i] <= (byte)AlloyClass.Cutout;
+        if (faded != _castFaded[i]) { _castFaded[i] = faded; c.CastChanged = true; }
+        bool castOk = mayCast && !_oFading[i] && tint.W > 0f && castAlpha > 0f && !SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o]) && (_oCls[i] <= (byte)AlloyClass.Cutout
                                       || (_oCls[i] == (byte)AlloyClass.Blended && _oBone[i] < 0));
         if (castOk != _castOk[i]) System.Threading.Interlocked.Increment(ref castOk ? ref _dbCastOn : ref _dbCastOff);
         SetCastOk(i, castOk, ref c);

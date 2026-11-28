@@ -104,6 +104,21 @@ public static partial class DbFeed
         FrameZones.Add(FrameZones.Zone.DbDirty, tDirty);
     }
 
+    /// <summary>The colour writes and palette loads the slot classes were last asked against: a palette part
+    /// blends or cuts by the rows it wears (<see cref="AlloyRenderer.PltClass"/>), so either moving re-asks them.</summary>
+    private sealed class PltClassState { public long Writes = -1, Loads = -1; }
+    private static readonly PltClassState _pltClass = new();
+
+    /// <summary>Did a colour or a palette move since the last ask? Once per frame at most, and a still frame asks
+    /// nothing.</summary>
+    private static bool PltClassMoved()
+    {
+        long w = PltColors.ColourWrites, l = PltPalettes.Loads;
+        if (w == _pltClass.Writes && l == _pltClass.Loads) return false;
+        (_pltClass.Writes, _pltClass.Loads) = (w, l);
+        return true;
+    }
+
     /// <summary>The fold's three pumps, each bracketed: a still frame writes ~15 records yet the fold reads
     /// 0,7 ms, and one zone holding the record walk AND three drains cannot say which of them that is. Nested
     /// in <see cref="FrameZones.Zone.DbDirty"/> and not subtracted from it, so the period line carries both
@@ -123,10 +138,7 @@ public static partial class DbFeed
         FrameZones.Add(FrameZones.Zone.ChartDrip, t);
         t = FrameZones.Now;
         DrawRecipe.Pump();
-        if (DrawRecipe.Reclassify() > 0) AlloyRenderer.DbReclassified();
-        // ...and the part columns the same material seeds, off the same landing edge. Ahead of the dirty
-        // fold, so a part whose .mtr landed re-stages in THIS frame rather than the next.
-        PartTree.ReseedMaterials();
+        if (DrawRecipe.Reclassify() > 0 | PltClassMoved()) AlloyRenderer.DbReclassified();
         FrameZones.Add(FrameZones.Zone.RecipePump, t);
     }
 
@@ -212,9 +224,10 @@ public static partial class DbFeed
         => $"dbfeed: frames {_frames} rec-writes {_lastRecWrites} visible {LastVisible} retry {Retrying} "
          + $"recipes {DrawRecipe.Count} (diffuse {DrawRecipe.DiffuseCensus().resolved}/{DrawRecipe.DiffuseCensus().named} resolved, {DrawRecipe.DiffuseCensus().standIn} stand-in) grid {DbGrid.Filed}/{DbGrid.Movers}/{DbGrid.Unboxed} {DrawRecipe.WaterNote()}"
          + (DbGrid.Refused > 0 ? $" GRID REFUSED {DbGrid.Refused}" : "")
-         + (DrawRecipe.Spilled > 0 ? $" RECIPES SPILLED {DrawRecipe.Spilled}" : "")
-         + (DrawRecipe.RetiredInUse > 0 ? $" RECIPES EVICTED IN USE {DrawRecipe.RetiredInUse}" : "")
-         + (DrawRecipe.DoubleRetire > 0 ? $" RECIPES RETIRED TWICE {DrawRecipe.DoubleRetire}" : "")
+         + (DrawRecipe.Spilled > 0 ? $" {DrawRecipe.SpilledKey} {DrawRecipe.Spilled}" : "")
+         + (DrawRecipe.RoomEvicted > 0 ? $" {DrawRecipe.EvictedKey} {DrawRecipe.RoomEvicted}" : "")
+         + (DrawRecipe.RetiredInUse > 0 ? $" {DrawRecipe.InUseKey} {DrawRecipe.RetiredInUse}" : "")
+         + (DrawRecipe.DoubleRetire > 0 ? $" {DrawRecipe.TwiceKey} {DrawRecipe.DoubleRetire}" : "")
          + (DrawRecipe.TwinRefused > 0 ? $" twin-shadowed {DrawRecipe.TwinRefused}" : "")
          + (DrawRecipe.BoxGrown > 0 ? $" box-grown {DrawRecipe.BoxGrown} (first {DrawRecipe.BoxGrownFirst})" : "")
          + (DrawRecipe.Retired > 0 ? $" retired {DrawRecipe.Retired}" : "")
@@ -245,5 +258,17 @@ public static partial class DbFeed
     {
         _viewN = 0; _viewRefused = 0; _frames = 0; _lastRecWrites = 0;
         _saidNoDraw = false;
+    }
+
+    /// <summary>After the boot self-checks: every count the period lines report starts from zero, so the session's
+    /// lines carry no suite's spills, evictions, retirements or leaks, and no once-per-cause line a suite already said.</summary>
+    internal static void SessionBegins()
+    {
+        ResetForSelfCheck();
+        NoRecipe = 0; RetryOverflow = 0; Recycled = 0; BadRange = 0; LeakedJoins = 0;
+        StaticFolds = 0; StaticFoldBits = Dirty.None; StaticParts = 0; StaticPartBits = Dirty.None;
+        DrawRecipe.SessionBegins();
+        DbAnim.SessionBegins();
+        TexRegistry.SessionBegins();
     }
 }

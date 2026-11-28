@@ -256,7 +256,9 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // session the engine is going to render is not a wasted hook, it is a broken world. Restart-only
         // (ADR 0018's amendment to ADR 0010) is exactly what buys the two worlds never being warm at once.
         if (AlloyGate.OptedOut)
-        { log.Info("AlloyRenderer: stood down (alloy.enabled=0) -- the engine owns every resource this session"); return; }
+        { log.Info("AlloyRenderer: stood down (alloy.enabled=0, or Vulkan cannot start) -- the engine owns every resource this session"); return; }
+        if (!Renderer.On)
+        { log.Info("AlloyRenderer: stood down (the scene seam did not install) -- the engine owns every resource this session"); return; }
         // CX-120: ahead of every stand-down below, because the feed's own refusals have to have a log to be loud
         // in even in a session that arms nothing.
         DbFeed.Attach(log);
@@ -327,10 +329,10 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // #571: the stock-settings reader forges a std::string for the engine; a header packed wrong is a
         // crash on the first world frame, not a misrender, so it joins the gating chain.
         StockConfig.Attach(log);
-        if (!CutCensusSelfCheck(log) || !CasterBoundSelfCheck(log) || !SortSelfCheck(log) || !OitOrderSelfCheck(log) || !BatchMergeSelfCheck(log) || !CullSortSelfCheck(log) || !SplitSelfCheck(log) || !MotionSelfCheck(log) || !Highlight.SelfCheck(log) || !MtrParams.SelfCheck(log) || !Db.MapGateApprovedExamples.SelfCheck(log) || !PeriodLineSelfCheck(log) || !PassBlockSelfCheck(log) || !PassBlockEdgesSelfCheck(log) || !LooseStagingSelfCheck(log) || !ChaseSelfCheck(log) || !KeyholeBoxSelfCheck(log) || !SphereRectSelfCheck(log)
+        if (!CutCensusSelfCheck(log) || !CasterBoundSelfCheck(log) || !SortSelfCheck(log) || !OitOrderSelfCheck(log) || !BatchMergeSelfCheck(log) || !CullSortSelfCheck(log) || !SplitSelfCheck(log) || !GradedPltSelfCheck(log) || !MotionSelfCheck(log) || !Highlight.SelfCheck(log) || !MtrParams.SelfCheck(log) || !Db.MapGateApprovedExamples.SelfCheck(log) || !PeriodLineSelfCheck(log) || !PassBlockSelfCheck(log) || !PassBlockEdgesSelfCheck(log) || !LooseStagingSelfCheck(log) || !ChaseSelfCheck(log) || !KeyholeBoxSelfCheck(log) || !SphereRectSelfCheck(log)
             || !AreaGrid.SelfCheck(log)
             || !DbSelfChecks(log)
-            || !ShaderContract.SelfCheck(log)
+            || !RendererContract.SelfCheck(log)
             || !StockConfig.SelfCheck(log)) return;
         // NOT in the chain above: those two guard what reaches the screen, and this one guards a debug dump.
         // A regression in the canonicaliser should cost /alloy framedump, not drop every user back to vanilla.
@@ -347,6 +349,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // whole Alloy path down.
         if (!DoorFade.SelfCheck(log)) return;
         if (PlaceableHold.SelfCheck(log)) PlaceableHold.Install(log, hooks);   // failed: placeables fade as vanilla
+        log.Info(Db.DrawRecipe.FaultKeysLine);
         _primTable = (uint*)Native.Sym(SymbolMap.PrimTypeTranslationTable);
         _mtxStacks = (byte*)Native.Sym(SymbolMap.MAurMtxStack);
         _runtime = (byte*)Native.Sym(SymbolMap.GlShaderRuntimeData);
@@ -388,7 +391,6 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // DbAnim's, checked by its own self-check.
         _skinning = Renderer.OwnSkin.Boot;
         _isEnabled = EngineFn.RiIsEnabled;
-        OccludeInit(log);   // #537
         // Hook install is its own walk, and it stays HERE rather than joining Attach above: a pass that hooks
         // the engine on a client where the Alloy renderer cannot arm would be suppressing draws nothing
         // replaces. Everything above this line has already returned in that case.
@@ -520,6 +522,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         Weather.ResetPeriod();
         Particles.ResetPeriod();
         EmitterSim.ResetPeriod();
+        DrawRecipe.ResetPeriod();
         Counters._skipNoLight = Counters._skipIdentity = Counters._skipNoMdl = Counters._skipTex = Counters._skipRange = Counters._skipVao = 0; Counters._skipLod = 0;
         Counters._skipForeignScene = 0;
         ResetChasePeriod();

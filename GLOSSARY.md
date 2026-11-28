@@ -24,11 +24,20 @@ detail, no decisions (those live in the Plane tracker and `docs/adr/`). Terms cr
 - **ChatWindow** — a movable/resizable chat window: a `rect`, an ordered **list** of
   tabs, an active tab, and a **lock**. Several can exist at once (a small cap); every
   draw/input path takes a window, so the set is a list + a loop.
-- **Main window** — the first window (index 0). Undeletable, always has ≥1 tab, and is
-  the fallback keyboard owner when no other window is focused.
+- **Main window** — the first window (index 0). Undeletable, always has ≥1 tab, never
+  **click-through**, and where the chat-open key opens the **input strip** whenever its tab can send.
 - **Focused window** — the one window that owns the keyboard and shows the input strip
-  + send dropdown. Clicking a window focuses it; the chat-open key focuses the
-  last-focused window (the **Main window** if none).
+  + send dropdown. Clicking a window focuses it; the chat-open key focuses the **Main window**
+  (the last-focused window only when Main's tab can't send and that window is not click-through).
+- **Input strip** — the one-row line the player types in, inside the focused window along its
+  bottom edge (with *Input on top*, under the tab bar, or in its place while it hides); it scrolls
+  sideways rather than wrap.
+  Players call it the **typing bar**.
+- **Click-through** — a per-window setting: presses, the wheel and hover pass through the window
+  to the game and reveal nothing on it. Set on the window's own gear; cleared by picking the window
+  in another window's settings through its **window list**.
+- **Window list** — the dropdown in a chat window's settings header that switches the panel (and
+  the focus) to another chat window; shown only when there is more than one.
 - **Tab** — a *receive* view inside a window: a `label`, a channel-mask **filter**, an
   optional **player pin**, and a scroll offset. A window always has ≥1 tab; tabs can be
   added, removed, reordered, and dragged between windows.
@@ -146,6 +155,14 @@ detail, no decisions (those live in the Plane tracker and `docs/adr/`). Terms cr
   (1) the focused Window's content, (2) registered **input consumers** (chords),
   (3) engine gameplay keybinds. Each layer consumes the event or passes it down. A global
   hotkey fires only when no window wants the key.
+- **Band** — one layer of the UI stack, bottom to top: under the GUI (world-anchored windows such as
+  nameplates), **native panels**, below NUI, NUI, above NUI, the **popup band**, then the game's overlay and
+  cursor. A window draws, takes clicks and answers Esc by its band (`Window.Band`); within a band, by z-order.
+  A window's home band is its `Layer`; the "Draw above NUI" setting raises it to above NUI.
+- **Popup band** — the band over every CX window and NUI, for menus and lists that open on top: the radial,
+  the item menu, tooltips, and any window while its list is open (`Window.PopupOpen`).
+- **Native panel** — a panel the engine's own GUI draws (`CGuiMan`): the character sheet, the stock quickbar,
+  the Examine window. Not a NUI window, which the server builds, nor a CX **Window**.
 - **Input consumer** — a service that registers to receive input at a defined priority
   *without* owning a Window (e.g. the Hotkeys service's chords). A Window, by contrast,
   receives input by being focused or hit-tested.
@@ -156,6 +173,19 @@ detail, no decisions (those live in the Plane tracker and `docs/adr/`). Terms cr
   default on) that let one Window type cover docked bars and read-only panels without a
   second abstraction. A non-focusable Window is skipped by focus hit-testing but still
   drawn and still drives the cursor. Not a **capability** (see Server NUI primitives).
+
+## Controls
+
+- **Interact** — the key, and the feature behind it, that does the next non-combat thing within
+  reach with one press: the first **Interact rule**, in their fixed order, that finds a target runs
+  that object's own default action, the one a click gives. With the action camera on or a
+  tab-target lock held, it acts on that target only. Avoid: use key, action key.
+- **Interact rule** — one filter, one range and one key of its own: Transition (2m), Loot, Pick up,
+  Door and Talk (10m each). Inside a rule the nearest candidate in line of sight wins, and the rule
+  ends in the object's default action. A rule never fights.
+- **Feedback line** — the one red line at the top centre of the screen that says an Interact press
+  found nothing it may act on, one wording per key. It holds a moment, then fades; a repeat press
+  restarts the hold rather than stacking a line.
 
 ## Settings
 
@@ -223,7 +253,7 @@ detail, no decisions (those live in the Plane tracker and `docs/adr/`). Terms cr
   timestamps, lock): edited on the window's own gear, never a panel row. Hidden-tier settings.
 - **Camera mode group** — one knob group per engine camera mode (chase, top-down, stiff chase),
   identical rows with per-mode values, each with its own master: off means the stock camera runs
-  untouched in that mode. Tuning shared by the modes (recenter, drive, walls) is its own group,
+  untouched in that mode. Tuning shared by the modes (recenter, drive) is its own group,
   never a mode's.
 - **Action row** — a panel row that does something when pressed instead of holding a value (enter
   the free camera, revoke every approved hotkey). Never persisted; the reset leaves it alone; and it
@@ -395,7 +425,7 @@ What a server can ask the client to draw in and beside its NUI windows. The cont
   or bloom — those plug in later, at the same point.
 - **Ambient occlusion pass** — screen-space visibility (GTAO) computed from the depth prepass BEFORE the
   colour pass and read by the lit stage as a scale on its ambient and direct terms; the material's AO map
-  scales ambient alone (ADR 0056, #379). It also carries a view-angle grey, so an open surface seen at an angle dims. A lighting input, not a post stage: vanilla's SSAO darkens the finished frame.
+  scales ambient alone (ADR 0061, #379). It also carries a view-angle grey, so an open surface seen at an angle dims. A lighting input, not a post stage: vanilla's SSAO darkens the finished frame.
 - **World depth** — the depth the world's passes draw into and read: Alloy's own float target, *reversed*
   (near 1, far 0, cleared to 0, a nearer fragment tests GREATER) under a projection folded to match, so a stored
   value is the NDC z. Shadow cascades, caster maps and the GUI keep GL's depth (near 0, far 1) and are not world

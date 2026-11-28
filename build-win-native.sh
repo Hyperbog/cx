@@ -25,6 +25,10 @@ echo ">> compiling the version.dll proxy half (native/bootstrap_win.c -> .obj)..
 # Dash flags: Git Bash rewrites /nologo-style args into C:/Program Files/Git/nologo paths.
 cl -nologo -c -O2 -GS- native/bootstrap_win.c -Fobuild/bootstrap_win.obj
 cl -nologo -c -O2 -MT -GS- native/cxthunk.c -Fobuild/cxthunk_win.obj   # the throwing-function wrappers (see build.sh)
+# The release-notice verifier (see build.sh).
+cl -nologo -c -O2 -MT -GS- -Ithird_party/monocypher third_party/monocypher/monocypher.c -Fobuild/monocypher_win.obj
+cl -nologo -c -O2 -MT -GS- -Ithird_party/monocypher third_party/monocypher/monocypher-ed25519.c -Fobuild/monocypher-ed25519_win.obj
+lib -nologo -out:build/cxsig.lib build/monocypher_win.obj build/monocypher-ed25519_win.obj
 # #673: xatlas for version.dll (see build.sh for the flags' reasons); /MT to match NativeAOT's static CRT.
 if [ ! -f build/cxatlas.lib ] || [ native/xatlas/xatlas.cpp -nt build/cxatlas.lib ] || [ native/cxatlas.cpp -nt build/cxatlas.lib ]; then
   echo ">> building xatlas (cxatlas.lib, MSVC)..."
@@ -65,7 +69,7 @@ fi
 echo ">> skipping the symbol check (no nwmain.exe here; build-win.sh runs it on the dev box)" >&2
 
 echo ">> building cx_managed.dll (NativeAOT win-x64, MSVC link)..."
-CX_VERSION=$(git describe --tags --always 2>/dev/null || echo dev)
+CX_VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
 if ! dotnet publish managed/cx_managed.csproj -c Release -r win-x64 -o build/win \
      -p:InformationalVersion="$CX_VERSION" > build-managed-win.log 2>&1; then
   echo ">> managed win build FAILED:"; grep -E "error" build-managed-win.log | head -20; exit 1

@@ -24,18 +24,22 @@ public sealed unsafe partial class InventoryService
     private static void InitGold()
     {
         _gold.Confirm = n => { _carry = n; _carryText = n.ToString("N0", CultureInfo.CurrentCulture) + " gp"; SyncGoldModal(); };
-        _goldWin = new Window(0, 0, 0, 0)
-        {
-            Focusable = false,
-            CapturesPointer = true,
-            DrawContent = DrawGold,
-            OnMouseButton = GoldMouseButton,
-            OnMouseMotion = (x, y) => _gold.Open ? _gold.MouseMove(x, y) : false,
-            OnMouseWheel = dy => _gold.Open && _gold.MouseWheel(dy),
-            OnKey = GoldKey,
-            HitTestOverride = (px, py) => _gold.Contains(px, py),
-        };
+        _goldWin = NewGoldWindow();
     }
+
+    /// <summary>The framework Window the gold prompt draws in, made after the inventory's so it paints over it.</summary>
+    internal static Window NewGoldWindow() => new(0, 0, 0, 0)
+    {
+        Focusable = false,
+        CapturesPointer = true,
+        RaiseAboveNui = static () => InventoryKnobs.AboveNui.V,
+        DrawContent = DrawGold,
+        OnMouseButton = GoldMouseButton,
+        OnMouseMotion = (x, y) => _gold.Open ? _gold.MouseMove(x, y) : false,
+        OnMouseWheel = dy => _gold.Open && _gold.MouseWheel(dy),
+        OnKey = GoldKey,
+        HitTestOverride = (px, py) => _gold.Contains(px, py),
+    };
 
     /// <summary>The gold window withholds chords (and wins presses ahead of the engine GUI) exactly while the prompt is up
     /// or gold is on the cursor.</summary>
@@ -82,14 +86,14 @@ public sealed unsafe partial class InventoryService
         if (UiHost.HitTest(x, y) != null) return;
         WorldHit w = InventoryNative.PickWorld(x, y);
         if (!InventoryNative.GoldTarget(w, out uint target)) return;
-        if (ExtenderLog.Enabled) _log?.Info($"[inv] gold {amount} -> 0x{target:x} at {w.Point}");
+        _log?.Info($"[inv] gold {amount} -> 0x{target:x} at {w.Point}");
         if (!Routed("inventory.gold", target, 0, amount, w)) return;
         InventoryNative.SendGold(target, amount, w);
     }
 
     /// <summary>An item dragged out of the window, released at the action's screen point: over another CX window, or the CX
     /// bar away from its buttons, nothing; over a quickbar button it is assigned there (route <c>inventory.quickbar</c>, the slot 0-35 in the amount field; not
-    /// from a container, whose items the stock quickbar refuses); in the world the stock drop rules
+    /// from a container, whose items the stock quickbar refuses); over the player's side of a trade it is offered (<c>inventory.offer</c>); in the world the stock drop rules
     /// (<see cref="InventoryNative.DropVerb"/>) pick drop / use / barter.</summary>
     private static void DropInWorld(InvAction a)
     {
@@ -103,6 +107,17 @@ public sealed unsafe partial class InventoryService
             return;
         }
         if (over != null) return;   // the CX bar but no button under the point (its grip): not a drop on the world
+        IntPtr box = InventoryNative.GuiObjectAt(a.X, a.Y, out int tag);
+        if (InventoryWindow.OffersOn(a, tag))
+        {
+            if (Routed("inventory.offer", a.Oid, a.Mask, 0, default)) InventoryNative.Offer(box, a.Oid);
+            return;
+        }
+        if (InventoryWindow.SellsOn(a, tag == InventoryNative.StoreBoxTag))
+        {
+            if (Routed("inventory.sell", a.Oid, a.Mask, 0, default)) InventoryNative.Sell(a.Oid);
+            return;
+        }
         if (!InventoryKnobs.DragDrop.V) return;
         WorldHit w = InventoryNative.PickWorld(a.X, a.Y);
         string? verb = InventoryNative.DropVerb(a.Oid, a.Mask != 0 || a.Other != 0, w);

@@ -10,7 +10,7 @@ namespace CX.Services.Quickbar;
 internal static class QuickbarKnobs
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Bars, Hidden, Compass, Replace, Labels, Placed, Locked, LockSlots;
+    internal static readonly Knob<bool> Enabled, Bars, Hidden, Compass, Replace, Labels, Placed, Locked, LockSlots, AboveNui;
     internal static readonly Knob<int> Align, Rows;
     internal static readonly Knob<string> Arrange;
     internal static readonly Knob<float> Size, GapX, GapY, X, Y;
@@ -59,12 +59,14 @@ internal static class QuickbarKnobs
         GapY = G.Slider("gapy", "Spacing down", 0f, 24f, 1f, QuickbarLayout.GapPx, "px", Tier.Advanced, changed: QuickbarService.Relayout,
                         help: "Space between two stacked rows of buttons, before Size scales it.");
         Labels = G.Toggle("labels", "Show key labels", true, help: "Each button's key in its corner.");
+        AboveNui = G.Toggle("abovenui", CX.Ui.Window.AboveNuiLabel, false, help: "The CX quickbar draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers the CX quickbar.");
         Text = new TextStyle(G, "the CX quickbar", sized: false, outline: 1, changed: QuickbarService.Relayout);
         G.Section("CX quickbar keys");
         Keys = new Knob<string>[QuickbarLayout.Sets];
         string[] keyNames = { "keys", "shiftkeys", "ctrlkeys" }, keyLabels = { "Plain keys", "Shift set keys", "Ctrl set keys" };
         for (int set = 0; set < Keys.Length; set++)
             Keys[set] = G.Text(keyNames[set], keyLabels[set], DefaultKeys[set], Tier.Advanced, changed: QuickbarService.KeysChanged,
+                               keys: (row, code) => QuickbarKeys.Holds(row, code, KeyNames.Code),
                                help: "Twelve keys, left to right, space-separated: SDL key names with Ctrl+, Shift+ or Alt+ in front, - for none. \"Bind keys on the bar\" writes these.");
         G.Button("resetkeys", "Reset keys to F1-F12", QuickbarService.ResetKeys, Tier.Advanced, confirm: true,
                  help: "Plain F1..F12, then the same with Shift and with Ctrl, as the game's bar.");

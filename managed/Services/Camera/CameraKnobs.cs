@@ -20,27 +20,27 @@ using CX.Framework;
 
 namespace CX.Services.Camera;
 
-/// <summary>The six camera groups, in panel order. <see cref="Declare"/> touches each class so
+/// <summary>The camera groups, in panel order. <see cref="Declare"/> touches each class so
 /// the groups declare on the main thread at Initialize, in this order, whether or not a camera service arms
 /// (a group that stands down still declares).</summary>
 internal static class CameraKnobs
 {
     internal static void Declare()
     {
-        _ = CameraModes.ByMode; _ = Walls.G; _ = FreeCam.G; _ = TabTarget.G; _ = AnimationCameraSettings.G; _ = FirstPersonVisibility.G; _ = FirstPersonWorldGuard.G; _ = HeadBoneCamera.G;
+        _ = CameraModes.ByMode; _ = FreeCam.G; _ = TabTarget.G; _ = AnimationCameraSettings.G; _ = FirstPersonVisibility.G; _ = FirstPersonWorldGuard.G; _ = HeadBoneCamera.G;
     }
 
     internal const float FovMin = 10f, FovMax = 120f;
     internal const float DrivingHorizontalFovDefault = 90f;
 
-    /// <summary>Off-device, read-only (a set would arm the writer against the user's real file): the six groups
+    /// <summary>Off-device, read-only (a set would arm the writer against the user's real file): the camera groups
     /// declare in panel order, the per-mode defaults differ where the spec says, the FOV magic zero is gone from
     /// the modes and kept on <c>free.fov</c>, and <c>/chase fov 60</c> parses to the chase row alone.</summary>
     public static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
         Declare();
-        string[] order = { "chase", "topdown", "driving", "walls", "free", "tabtarget" };
+        string[] order = { "chase", "topdown", "driving", "free", "tabtarget" };
         int at = -1;
         foreach (string g in order)
         {
@@ -68,7 +68,7 @@ internal static class CameraKnobs
         check.Expect(KnobGroup.Find("free.enter") is KnobButton && FreeCam.G.Knobs[0] == FreeCam.Enter, "free.enter is the first row and a button");
         check.Expect(FreeCam.Fov.Default == 0f && FreeCam.Fov.Min == 0f && FreeCam.Leash.Default == FreeCam.LeashMax && FreeCam.Leash.Max == FreeCam.LeashMax,
           "free.fov keeps 0 = the mode's; the leash never exceeds the engine's 25");
-        check.Expect(Walls.Fade.Default && Walls.Floor.Default == 0.5f && Walls.ArmOut.Default == 4f, "walls defaults are the #537/#538 boot values");
+        check.Expect(KnobGroup.Find("walls.fade") == null, "the retired wall-fade setting is not declared");
         check.Expect(!MouseLook.Right.Default && MouseLook.Sens.Default == 1f && MouseLook.Threshold.Default == 4 && !MouseLook.Invert.Default, "mouselook defaults are the old boot keys'");
         check.Expect(MouseLook.HeadTrack.Default && MouseLook.HeadYaw.Default == 70f && MouseLook.HeadPitch.Default == 30f
           && MouseLook.HeadYaw.Max == 89f && MouseLook.HeadPitch.Max == 89f,
@@ -95,6 +95,9 @@ internal static class CameraKnobs
           CameraModes.Driving.Face.Tier == Tier.ChatOnly && CameraModes.Driving.Action.Tier == Tier.ChatOnly &&
           CameraModes.Driving.HeadTrack.Tier == Tier.ChatOnly && CameraModes.Driving.CleanReticle.Tier == Tier.ChatOnly &&
           CameraModes.Driving.LagPos.Tier == Tier.ChatOnly, "Driving preset rows are hidden");
+        check.Expect(CameraModes.Driving.CursorKey.Default == "Z" && CameraModes.Driving.CursorToggleActive &&
+                     CameraModes.Chase.CursorKey.Default == "Alt" && CameraModes.TopDown.CursorKey.Default == "Alt",
+                     "Driving keeps a configurable Z toggle; the other modes retain upstream Alt defaults");
         check.Expect(CameraModes.Chase.G.PanelStatus != null, "the live-mode line is the panel's");
         check.Expect(KnobGroup.Find("walk.enabled") == null, "the step guard has no off switch: it is not a preference");
         log.Info(check.Ok ? "CameraKnobs.SelfCheck: passed" : "CameraKnobs.SelfCheck: FAILED");
@@ -128,7 +131,7 @@ public sealed class CameraModeKnobs
     public readonly Knob<bool> FirstPerson, ShiftRun;
     public readonly Knob<bool> JumpPreview;
     public readonly Knob<float> EyeHeight, EyeForward, EntryPitch;
-    public readonly Knob<string> ActionKey;
+    public readonly Knob<string> ActionKey, CursorKey;
 
     // Driving always uses its built-in first-person preset; old cfg keys are inert.
     private readonly int _mode;
@@ -137,6 +140,7 @@ public sealed class CameraModeKnobs
     internal bool FacingActive => _mode == 2 || Face.V;
     internal bool CleanAimActive => _mode == 2 || CleanReticle.V;
     internal bool HeadAimActive => _mode == 2 || HeadTrack.V;
+    internal bool CursorToggleActive => _mode == 2 || AltToggle.V;
     internal float PositionLag => _mode == 2 ? 0f : LagPos.V;
     internal float RotationLag => _mode == 2 ? 0f : LagRot.V;
     internal float ZoomLag => _mode == 2 ? 0f : LagZoom.V;
@@ -146,7 +150,7 @@ public sealed class CameraModeKnobs
         _mode = mode;
         G = KnobGroup.Declare(name, "Controls", mode == 2 ? "Enhanced First Person" : submenu, master: mode == 2 ? "Enable the CX Driving camera" : "Enable the CX camera for this mode",
             masterHelp: mode == 2 ? "Enables the CX Driving camera and built-in first-person movement. Turn it off to restore the game's standard Driving camera." : "CX shapes this camera mode: smoothing, field of view, offset, camera-relative movement, auto-recenter. Off, the stock camera runs untouched in this mode.",
-            header: mode == 2 ? "Action Camera and eye-level aiming are always enabled in Driving mode. Press Z to release or recapture the cursor; menus and text entry automatically release it." : "The game has three camera modes, picked under its own Options » Controls » Camera Mode (Chase Cam, Driving, Top Down; Top Down is the game default). The camera-mode key (* by default) flips between Driving and the other one you picked. Each mode keeps its own settings here.",
+            header: mode == 2 ? "Action Camera and eye-level aiming are always enabled in Driving mode. Press the cursor key (Z by default) to release or recapture the cursor; menus and text entry automatically release it." : "The game has three camera modes, picked under its own Options » Controls » Camera Mode (Chase Cam, Driving, Top Down; Top Down is the game default). The camera-mode key (* by default) flips between Driving and the other one you picked. Each mode keeps its own settings here.",
             order: order);
         G.PanelStatus = () => mode == 2 && CameraService.Mode == 2 ? ModeLine(mode, submenu) + "\n" + HeadTrackService.Fragment : ModeLine(mode, submenu);
         G.Status = () => CameraService.Mode == mode ? ModeLine(mode, submenu) + "\n" + MouseLookService.Report()
@@ -233,11 +237,16 @@ public sealed class CameraModeKnobs
         HideBody = G.Toggle("hidebody", "Hide local player model in first person", false, Tier.ChatOnly,
                             help: "Test option: hide your character's visible model and attachments only in the first-person Vulkan world view. Does not change movement or combat.");
         Action = G.Toggle("action", mode == 2 ? "Enable Action Camera" : "Action camera", mode == 2, mode == 2 ? Tier.ChatOnly : Tier.User, changed: MouseLookService.ActionChanged,
-                          help: mode == 2 ? "Uses the screen center for aiming and mouse movement for looking around. Left-click interacts; right-click opens the radial menu. Walk with movement keys. Close this panel to capture the mouse; use the Action Camera key to switch modes." : "Hides the cursor and pins it to a crosshair in the centre of the screen. Moving the mouse turns the camera; whatever the crosshair points at is what you hover, tooltip and click, so aiming replaces pointing. Left-click acts on it, a right-click opens its menu. Clicking the ground does not walk you there (use the movement keys) and the crosshair never picks your own character. Alt frees the cursor for the game's panels (held, or a tap with the toggle option below); the toggle key switches the camera on and off.");
-        ActionKey = G.Text("actionkey", "Action camera toggle key", "]", mode == 2 ? Tier.ChatOnly : Tier.User, changed: MouseLookService.ActionKeyChanged,
+                          help: mode == 2 ? "Uses the screen center for aiming and mouse movement for looking around. Left-click interacts; right-click opens the radial menu. Walk with movement keys. Close this panel to capture the mouse; use the cursor key to release or recapture it." : "Hides the cursor and pins it to a crosshair in the centre of the screen. Moving the mouse turns the camera; whatever the crosshair points at is what you hover, tooltip and click, so aiming replaces pointing. Left-click acts on it, a right-click opens its menu. Clicking the ground does not walk you there (use the movement keys) and the crosshair never picks your own character. The cursor key (Alt by default) frees the cursor for the game's panels (held, or a tap with the toggle option below); the toggle key switches the camera on and off.");
+        ActionKey = G.Text("actionkey", "Action camera toggle key", "]", mode == 2 ? Tier.ChatOnly : Tier.User, changed: MouseLookService.ActionKeyChanged, keys: KeyNames.Binds,
                            help: mode == 2 ? "Key that turns Action Camera on or off, such as F8 or Mouse4. Leave blank to disable the shortcut." : "An SDL key name (F8, Tab, Backspace, Z...) or Mouse4 / Mouse5 for the thumb buttons. Blank binds nothing.");
-        AltToggle = G.Toggle("alttoggle", mode == 2 ? "Press Z to release or capture the mouse" : "Alt toggles the cursor", false, Tier.ChatOnly,
-                             help: mode == 2 ? "When Action Camera is enabled, press Z to free the cursor for menus; press Z again to resume aiming. This option does not use the Alt key." : "Under the action camera, tapping Alt frees the cursor until you tap it again, instead of holding it.");
+        CursorKey = G.KeyBind("cursorkey", "Cursor key", changed: MouseLookService.CursorKeysChanged,
+                              def: mode == 2 ? "Z" : "Alt",
+                              help: mode == 2 ? "Press to release or recapture the cursor. Z by default; bind another key or thumb button on this row." : "Hold this key to free the cursor for panels. Either Alt by default; bind another key or thumb button, or clear it.");
+        CursorKey.ShowIf = () => mode == 2 || Action.V;
+        CursorKey.KeyPeers = "cursorkey";
+        AltToggle = G.Toggle("alttoggle", "Cursor key toggles", mode == 2, Tier.ChatOnly,
+                             help: mode == 2 ? "Driving always toggles the cursor with its bound key." : "Tapping the cursor key frees the cursor until you tap it again, instead of holding it.");
         Assist = G.Toggle("assist", mode == 2 ? "Enable aim assist" : "Aim assist", true, Tier.Advanced,
                           help: mode == 2 ? "While Action Camera is active, can select an object close to the screen center without precise aiming. It never turns the camera for you." : "Under the action camera, the crosshair snaps its aim to the nearest creature, placeable or door within a few pixels of the centre, so you hover and click it without pixel-perfect aiming. The camera never moves; only what you point at changes. Brackets appear around the crosshair while a target is picked.");
         AssistPx = G.Slider("assistpx", "Aim assist radius", 0, 200, 5, 80, "px", Tier.ChatOnly,
@@ -295,33 +304,6 @@ internal static class CameraModes
     }
 }
 
-/// <summary>The <c>walls</c> group: the occlusion fade (read by <c>AlloyRenderer.Occlude</c>) and the offset
-/// camera's spring arm (read by <see cref="CameraService"/>). The fade rate stays a const; the spring arm's
-/// own rates are nobody's dial but the one who tuned them, so they are ChatOnly (ADR 0030).</summary>
-internal static class Walls
-{
-    internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Fade;
-    internal static readonly Knob<float> Floor, Radius, Margin, ArmIn, ArmOut, ArmRadius;
-
-    static Walls()
-    {
-        G = KnobGroup.Declare("walls", "Controls", "Camera", order: 510, title: "Walls");
-        Fade = G.Toggle("fade", "Fade objects that hide you", true,
-                        help: "Placeables between the camera and your character turn see-through.");
-        Floor = G.Slider("floor", "Faded opacity", 0f, 1f, 0.05f, 0.5f,
-                         help: "How solid a faded object stays. 0 hides it entirely.");
-        Radius = G.Slider("radius", "Fade ray width", 0f, 5f, 0.1f, 0.5f, "m", Tier.ChatOnly,
-                          help: "Half-width of the ray fan that finds occluders.");
-        G.Section("Spring arm");
-        Margin = G.Slider("margin", "Arm margin", 0f, 5f, 0.1f, 0.3f, "m", Tier.ChatOnly,
-                          help: "How far short of a wall the offset camera stops.");
-        ArmIn = G.Slider("armin", "Arm pull-in rate", 0f, 60f, 1f, 0f, "/s", Tier.ChatOnly, help: "0 = snap.");
-        ArmOut = G.Slider("armout", "Arm ease-out rate", 0f, 60f, 1f, 4f, "/s", Tier.ChatOnly);
-        ArmRadius = G.Slider("armradius", "Arm ray width", 0f, 2f, 0.1f, 0.3f, "m", Tier.ChatOnly, help: "0 = one ray.");
-    }
-}
-
 /// <summary>The <c>free</c> group: the enter button first, then the feel. <see cref="Fov"/> keeps the spec's
 /// one magic zero -- 0 = the field of view of the mode the camera left -- so its floor is 0 and a value under
 /// <see cref="CameraKnobs.FovMin"/> snaps up to it.</summary>
@@ -372,6 +354,7 @@ internal static class MouseLook
     internal static bool LookEnabled => CameraService.Mode == 2 || M.Look.V;
     internal static bool RightEnabled => CameraService.Mode != 2 && M.Right.V;
     internal static Knob<bool> AltToggle => M.AltToggle;
+    internal static Knob<string> CursorKey => M.CursorKey;
     internal static Knob<bool> HeadTrack => M.HeadTrack;
     internal static bool HeadAimEnabled => M.HeadAimActive;
     internal static Knob<bool> Assist => M.Assist;
@@ -406,13 +389,13 @@ internal static class TabTarget
         Enabled = G.Master!;
         Cast = G.Dropdown("cast", "Cast mode", new[] { 0, 1, 2 }, (int)TabTargetCore.CastMode.Quick, new[] { "Normal", "Quick", "Quick with preview" },
                           help: "Normal: press the button, then click a target, as the game always did. Quick: the button fires at once -- at your target, or with none at what the cursor points at; a ground spell lands at the cursor. Quick with preview: hold the button to see the game's own targeting preview, release to fire; right-click or Escape before release cancels.");
-        CycleKey = G.Text("cyclekey", "Cycle key", "Tab", changed: TabTargetService.KeysChanged,
+        CycleKey = G.Text("cyclekey", "Cycle key", "Tab", changed: TabTargetService.KeysChanged, keys: KeyNames.Binds,
                           help: "Locks the candidate nearest the centre of the screen, then steps through the others. Shift with it steps back. An SDL key name (Tab, F8, Z...).");
-        ClearKey = G.Text("clearkey", "Clear key", "Backspace", changed: TabTargetService.KeysChanged,
+        ClearKey = G.Text("clearkey", "Clear key", "Backspace", changed: TabTargetService.KeysChanged, keys: KeyNames.Binds,
                           help: "Drops the lock. Blank binds nothing.");
         Camera = G.Dropdown("camera", "After picking a target", new[] { 0, 1, 2 }, 1, new[] { "Nothing", "Turn the camera to it", "Lock the camera on it" },
                             help: "Turn: the camera swings once to look at the new target (in tilt too, when the target sits off the middle of the view). Lock on: it keeps looking at the target as you both move, until you press the lock key (or pick nothing); the mouse cannot pull it off, and the turn and strafe keys run you sideways around the target instead of orbiting or strafing.");
-        LockKey = G.Text("lockkey", "Lock-on key", "F", changed: TabTargetService.KeysChanged,
+        LockKey = G.Text("lockkey", "Lock-on key", "F", changed: TabTargetService.KeysChanged, keys: KeyNames.Binds,
                          help: "Locks the camera on the creature nearest the middle of the screen (it becomes your target); pressed while locked on, lets go. An SDL key name.");
         Tilt = G.Slider("tilt", "Target within", 0f, 25f, 1f, 12f, "° of the centre", Tier.Advanced,
                         help: "The camera keeps your own tilt while the target sits within this many degrees of the middle of the view; past it the camera tilts just enough to bring it back -- flatter for a far or raised target, steeper for one below. 0 always puts the target dead centre.");

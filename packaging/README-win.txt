@@ -13,8 +13,11 @@ INSTALL
   Soft) and phonon.dll (Steam Audio) for sound, shaderc_shared.dll and vma.dll for the renderer.
   None of the game's own files are touched.
 
-  Some antivirus (Defender, Kaspersky) flags version.dll as an injector. Check the zip against SHA256SUMS on the release page, then add version.dll to your
-  antivirus exclusions. When in doubt, please contact xtul_ on Discord.
+  Some antivirus (Defender, Kaspersky) flags version.dll as an injector. Check the zip against
+  SHA256SUMS on the release page with the key your current CX copies from General > About > Copy
+  release key (README.md on GitHub has the steps). A first install has no CX to copy a key from, so it
+  trusts the release page it came from. Then add version.dll to your antivirus exclusions. When in
+  doubt, please contact xtul_ on Discord.
 
 DID IT WORK?
   The main menu shows a line of credits in the top-left corner.
@@ -28,13 +31,12 @@ UNINSTALL
   bin\win32\. README.txt and LICENSES.txt can go too.
 
 REPORTING A PROBLEM
-  CX is silent by default. To get a log, create a file named cx.cfg next to nwn.ini (usually
-  Documents\Neverwinter Nights\) holding these two lines:
+  CX writes cx.log every time the game runs. For a full report, create a file named cx.cfg next to nwn.ini (usually
+  Documents\Neverwinter Nights\) holding this line, or add it if it exists:
 
-     general.logs=1
      general.hookdebug=1
 
   Play again, then open an issue at https://github.com/nwncxee/cx/issues with cx.log,
-  cx.1.log and funchook.log from Documents\Neverwinter Nights\, and what you did right before things
-  went wrong.
+  cx.1.log and funchook.log from Documents\Neverwinter Nights\logs\ (or the folder LOGS points
+  at, if you moved it in nwn.ini's [Alias]), and what you did right before things went wrong.
   If you restarted the game after the problem, it is in cx.1.log.

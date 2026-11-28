@@ -178,6 +178,7 @@ public static unsafe partial class DbAnim
                 if (k >= members.Count) continue;
                 StepObject(members[k], dt, 0);
             }
+        if (members != null && !SceneDb.SceneIsWorld[si]) StepLineModels(members);
         RateEnd();
         DanglyDrain();
         LodChoose(si);
@@ -224,6 +225,19 @@ public static unsafe partial class DbAnim
         HitFeed.Fold();
         FrameZones.Add(FrameZones.Zone.HitFold, tHit);
         FrameZones.Add(FrameZones.Zone.Settle, t, FrameZones.Ticks(FrameZones.Zone.HitFold) - hit0);
+    }
+
+    /// <summary>The models riding a panel text's visible lines, stepped by zero as <c>StringGob::Render</c>
+    /// @0x5933a0 steps each before drawing it. They are in no scene, so the walk never reaches them, and a
+    /// chat portrait's hover highlight is an animation only this step applies.</summary>
+    private static void StepLineModels(DbList members)
+    {
+        for (int k = 0; k < members.Count; k++)
+        {
+            QuadList? lines = SceneDb.ObjVisible[members[k].Index] ? TextObjects.Of(members[k])?.PublishedQuads : null;
+            if (lines == null) continue;
+            for (int j = 0; j < lines.AttachedCount; j++) StepObject(lines.Attached[j].Model, 0f, 0);
+        }
     }
 
     /// <summary>One object advanced outside any scene walk (<c>CAurObject::AnimateExternal</c> @0x53a560).
@@ -564,8 +578,8 @@ public static unsafe partial class DbAnim
         // built from the same model re-uses them and one from another model gets its own.
         ScanTree(i);
         // Every object RIDING this one holds an absolute index into the range that just changed. Re-resolve
-        // each by the node name it was attached to, or a rider silently stops being placed and keeps the
-        // world matrix it last had -- a body part standing beside its creature.
+        // each by the node name it was attached to, across the whole composition as its first attach did, or
+        // a rider silently stops being placed and keeps the world matrix it last had.
         Reanchor(obj);
         Moved(i);
         SceneDb.Objects.Mark(i, Dirty.Tree);
@@ -581,7 +595,7 @@ public static unsafe partial class DbAnim
             if (SceneDb.ObjAttachTo[c].Value != parent.Value) continue;
             string? name = SceneDb.ObjAttachNode[c];
             if (name == null) continue;   // attached to the root, or to a part whose node had no name
-            int now = PartByName(parent, name);
+            int now = CX.Alloy.Seam.ObjectSlots.PartByName(parent, name);
             if (now == SceneDb.ObjAttachPart[c]) continue;
             SceneDb.ObjAttachPart[c] = now;
             _reanchored++;

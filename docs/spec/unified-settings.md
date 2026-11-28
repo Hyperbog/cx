@@ -146,7 +146,8 @@ rule fails `run-demo.sh` (ADR 0030 §5):
 
 - the three constraints above, over every declared knob;
 - **`MaxUserRows = 14`**: User rows one submenu may hold, every group in it counted (link rows
-  excepted). Past that it is a wall of dials -- merge, or move tuning to Advanced.
+  and `ShowIf` rows excepted: a row shown only while its switch asks for it is that switch's detail).
+  Past that it is a wall of dials -- merge, or move tuning to Advanced.
 - **`DevWords = { "A/B", "debug", "diagnostic", "bisect" }`**: no User or Advanced row's label or
   help may contain one. A knob that needs those words is ChatOnly.
 - the command gate: `/settings` always dispatches; every generated `/<group>` only when
@@ -197,9 +198,8 @@ Ceiling: the day two knobs must flip together, that pair becomes one `Knob<T>` w
   `cx.log` names the held count when the hold lifts. The one arm that outlives the hold is the
   first run's, where there was no file to keep; off-device the write stands down entirely, because
   there the path is the real user's.
-- **Boot keys** are renamed `<group>.<knob>` (`alloy.hdr`, `shadow.size`, `mouselook.sens`,
-  `general.logs`) with **no legacy read** of the flat name. `general.logs` is still consumed
-  inside `Settings.Load`.
+- **Boot keys** are renamed `<group>.<knob>` (`alloy.hdr`, `shadow.size`, `mouselook.sens`)
+  with **no legacy read** of the flat name.
 - **Restart rows** show `V` with the `↻ restart` badge, amber when `V != Boot`.
 - **Retired:** `cx-camera/chat/combattext/dialog/nameplate/quickbar/ui.cfg` writers and their
   `ToText`/`Parse` round-trips; `ConfigFile.Load/Save/Baseline`. Surviving: `ForEachPair`,
@@ -299,10 +299,9 @@ its own, and *no CX* is an uninstall."
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
 | general.commands | Enable chat commands | T | off | U | L | — | Lets `/grass`, `/shadow` and the other CX commands work in chat. Off, they go to the server like any other text — some servers use the same names. `/settings` always works. |
-| general.logs | Write cx.log for bug reports | T | off | A | L | — | Writes what CX is doing to cx.log (beside cx.cfg on Windows, in your home folder on Linux) from now on; restart to capture the launch lines too. Attach cx.log and cx.1.log to a bug report. |
-| general.hookdebug / pin / resizeat / frametimes | — | T, S | as declared | C | R, `frametimes` L | — | funchook trace, main-thread affinity, the timed window resize, and the per-frame time list in the log |
+| general.hookdebug / pin / resizeat / frametimes / steplog | — | T, S | as declared | C | R, `frametimes` and `steplog` L | — | funchook trace, main-thread affinity, the timed window resize, the per-frame time list in the log, and the step guard's refusals and player position in the log |
 
-`general.logs` is live because `ExtenderLog.Enabled` is one static bool. No ↻ badge.
+cx.log is always written: no setting turns it off, and a key an older CX wrote for that is dropped when cx.cfg is read.
 
 **About** — group `about` (110), no master, no value row. `PanelStatus` (and `Status`) =
 `Product.About`: product name + version (`AssemblyInformationalVersion`), author, contact, from
@@ -313,6 +312,22 @@ the one `CX.Framework.Product` const set that `HotkeyProtocol.AbuseContact` also
 |---|---|---|---|---|---|---|---|
 | about.releases | Releases | Lk | `Product.Url` | U | — | — | link row: press copies the address |
 | about.copy | Copy my settings for a bug report | B | — | U | — | — | Copies every CX setting, and what CX found when it started, to the clipboard -- paste it into a bug report. |
+| about.savelog | Save my log for a bug report | B | — | U | — | — | Saves cx-report.log next to cx.log and copies its path. Attach cx-report.log to your report, not cx.log: CX keeps writing cx.log while the game runs, and Discord or the browser refuses a file that changes while it uploads. |
+| about.updates | Tell me about new CX releases | D | Not answered yet / Yes / No · Not answered yet | U | L | — | Once a session CX asks the CX releases page whether a newer release is out, and shows a badge on the main-menu gear. It never downloads or installs anything. |
+| about.updatecopy | Copy download link | B | — | U | — | — | Copies the CX releases page's address. Shown while a newer release stands; its note names the release and its changelog lines. |
+| about.updatesum | Copy checksum | B | — | U | — | — | Copies the SHA-256 of this release's zip for your OS. Shown while a newer release stands whose signed notice names that zip; the row shows the zip's name and checksum. |
+| about.updatemute1 | Don't tell me about vX.Y.Z | B | — | U | — | — | Hides the badge and this release until a newer one is out. Shown while a newer release stands; the label names it. |
+| about.releasekey | Copy release key | B | — | U | — | — | Copies the release key this install trusts, as an `allowed_signers` file for checking a download. Always shown; the row shows each key's fingerprint as `ssh-keygen` prints it. |
+| about.updatefound / updateseen / updatemute | — | X | "" | H | L | — | the newest signed release found, the one About was last opened for, and the one muted |
+
+While **Tell me about new CX releases** is unanswered, the main-menu gear wears a badge whose
+tooltip asks *Should CX tell you about updates?*, and CX makes no request. On Yes, CX fetches
+`cx-update` and `cx-update.sig` from the latest release once a session, off the game thread, and
+takes the notice only when one of its built-in keys (`packaging/allowed_signers`) signed it under
+the `cx-update` namespace and its version is past the running build's. A newer release the player
+neither muted nor opened About for raises the badge (*An update is available: v0.14.0*); a press on the
+gear opens General » About, and viewing it takes the badge down until a newer release. The badge
+never draws in play. cx.log's first line and the crash report name a newer release a session found.
 
 The `knobs` group — the `/knobs` walk plus every `KnobSurface.Note` supplier (symbol rot,
 EngineLayout, font registry state, VRAM, camera feel, post-stack hosting) — has no row and no
@@ -327,7 +342,9 @@ copy.
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
 | ui.font | Text size | D | 6 … 32 pt, every point · 18 | U | L | — | Size of the text in every CX window and label. Each element may set its own in its Text rows; a chat window on its gear. |
-| ui.typeface | Typeface | D | `default` + every `font.<name>` + every installed font (full name) · default | U | L | — | The font every CX window draws with: the built-in DejaVu Sans, a `font.<name>` from cx.cfg, or one installed on this machine. Each element may pick its own in its Text rows. Type in the list to search. |
+| ui.typeface | Typeface | D | `default` + the base game's own families + every `font.<name>`, installed family and family the loaded content supplies · default | U | L | — | The font every CX window draws with: the built-in DejaVu Sans, a `font.<name>` from cx.cfg, one installed on this machine, one of the base game's own (listed first, under `default`), or one a server's hak or NWSync supplies. Each element may pick its own in its Text rows. Type in the list to search. An older full name (DejaVu Sans Bold) is read as its family, weight and style. The list is open: a saved family the content has not loaded yet is kept and draws the built-in face until it does. A server may hold it, and `ui.weight` and `ui.style`, like every element's typeface, weight and style rows; a typeface hold takes only a listed family (`docs/ui-policy-contract.md`, Fonts). |
+| ui.weight | Default weight | D | 100 … 900, by 100 · 400 | U | L | — | Shown while the Typeface is an installed family. How heavy the letters are, for text that asks for no weight of its own: 400 is regular, 700 bold. A family without that weight draws the nearest one it has, as a web browser picks; a `font.<name>`, a hak's font and the built-in face keep their own. |
+| ui.style | Default style | D | Normal / Italic · Normal | U | L | — | Shown while the Typeface is an installed family. Upright or italic letters, for text that asks for no style of its own. A family with no italic draws upright. |
 | ui.look | Look | D | Game art / Flat colour · Game art | U | L | Look | Every CX window, chat included: Game art wears NWN's own GUI textures and colours (a server may re-skin them or hold this choice); Flat colour draws plain panels in the palette below. Server-holdable. |
 | ui.palette | Palette | D (open) | Slate / Ember / Moss / Wine / Ash / Custom / every `cxpal_<id>` found · Slate | U | L | Look | The colours of every CX window in the Flat colour look: a built-in set, Custom, or a palette file (the player's in override/, or the server's content). An id not found yet is kept and draws Slate. Server-holdable. |
 | ui.custom_&lt;role&gt; | the role's label (Window, Accent, Text, ...) | Sw | slate's colour per role | A | L | Custom palette | 28 rows, one per role; editable while Palette is Custom. |
@@ -349,6 +366,7 @@ copy.
 | nui.smooth | Smooth scrolling | T | on | U | L | — | The mouse wheel glides a NUI list to its new position instead of jumping there. |
 | nui.autohide | Hide scrollbars with nothing to scroll | T | on | U | L | — | A NUI list whose content fits shows no scrollbar, instead of a full-length one that does nothing. |
 | nui.hoverbars | Show scrollbars only under the mouse | T | off | A | L | — | A NUI list's scrollbar fades out while the pointer is elsewhere and back in when it is over the list. Text boxes keep theirs. |
+| nui.colortokens | Color tokens in NUI text | T | on | A | L | — | A server's NUI text shows its colour tokens as colour, the way the game's own windows do. Off, the tokens show as the stock client shows them. |
 | nui.itemicons | Item icons in NUI windows | T | on | U | L | — | A server's NUI window can show an item's own icon in its real colours, as the inventory does. Off, those images show the stock error sprite. |
 | nui.explain | Explain broken layouts | T | on | A | L | — | Lists the rules that contradict each other and the elements they belong to, instead of only "The constraint can not be satisfied." |
 | nui.thumb | Shortest scrollbar handle | S | 0 … 4 × its width, step 0.5 · 2 | A | L | — | A long list's scrollbar handle never gets shorter than this. 0 = stock. |
@@ -370,7 +388,7 @@ resref string is `"@item:" + ObjectToString(oItem)` draws that item's own invent
 header: "Window animation, background shape and tabs are on each window's own gear." The chrome
 colours are not chat's: every chat window reads the shared look (`ui.look` / `ui.palette`), so its
 background is `PanelBg`, a gradient runs to `NavOn`, the header band is `HeaderBg`, the accent
-`Accent`, the input bar `Input`, the selection `Selected` and the outline `Border`, each at the
+`Accent`, the typing bar `Input`, the selection `Selected` and the outline `Border`, each at the
 alpha that surface draws. Under `ui.look=native` the window wears NUI's own art instead — the
 nine-sliced frame, a button per tab, the edit box under the input line, and the engine's 18 px
 scrollbar, which the text width reserves and the thumb hit-test shares.
@@ -382,17 +400,16 @@ scrollbar, which the text width reserves and the thumb hit-test shares.
 | chat.notify | Desktop notification when a player speaks | T | **off** | U | L | — | While the game window is in the background, a line another player's character says to you (talk, whisper, shout, party, tell, or a DM speaking) shows as a desktop notification. Server messages, combat and feedback never do. |
 | chat.complete | Complete names with Tab | T | on | U | L | Typing | Tab finishes the name you started typing: the people and creatures around you, nearest first, then everyone online. Press Tab again for the next match, Shift+Tab for the one before. |
 | chat.markup | Colour emotes, speech and OOC | T | **off** | U | L | Typing | While you type, `*emotes*`, "speech" and ((out of character)) text take their own colours, so a missing closing `*` shows before you send. |
-| chat.mouse | Place the cursor with the mouse | T | on | U | L | Editing | Click in the input bar to move the cursor, drag to select, double-click to select a word, triple-click for the whole line. Shift+click extends the selection. |
+| chat.mouse | Place the cursor with the mouse | T | on | U | L | Editing | Click in the typing bar to move the cursor, drag to select, double-click to select a word, triple-click for the whole line. Shift+click extends the selection. |
 | chat.drafts | Keep unsent lines | T | on | U | L | Editing | Escape closes the input without losing what you typed; it is back the next time you open chat. Each tab keeps its own unsent line. |
 | chat.histsave | Remember sent lines between sessions | T | on | U | L | History | Lines you sent stay in the Up-arrow history after a restart, in `cx-chat-history.txt` beside `cx.cfg`; turning this off deletes the file. |
 | chat.pairs | Close brackets and quotes | T | on | A | L | Typing | `(` `[` `"` or `*` adds the closing mark; typing it again steps over it; with text selected the mark wraps it. |
-| chat.counter | Show a character count | T | off | A | L | Typing | A running count of the characters in the line, at the right end of the input bar. A line holds up to 4000. |
+| chat.counter | Show a character count | T | off | A | L | Typing | A running count of the characters in the line, at the right end of the typing bar. A line holds up to 4000. |
 | chat.delword | Delete whole words with Ctrl | T | on | A | L | Editing | Ctrl+Backspace deletes the word before the cursor, Ctrl+Delete the word after it. |
 | chat.undo | Undo and redo | T | on | A | L | Editing | Ctrl+Z takes back the last change to the line, Ctrl+Y (or Ctrl+Shift+Z) puts it back. |
-| chat.rows | Arrow keys move through a long message | T | on | A | L | Editing | Up and Down move the cursor between a wrapped line's rows; they reach the history only from the first or last row. |
 | chat.histsearch | Search history by what you typed | T | on | A | L | History | With text in the line, Up recalls only earlier lines that start with it. |
 | chat.emotecol / speechcol / ooccol | Emote / Speech / OOC colour | Sw | e0b872ff / f2f2e6ff / 8c96a0ff | A | L | Markup colours | alpha ignored (text draws opaque) |
-| `chat.w<N>.*` (rect, toggles, inputtop, sendch, anim, hold, fade, tau, outline, font, typeface, tsfmt, tssrc, align, bgmode, bgangle, bgstart, bgend, autohide, autohideframe, locked, tellshere, t<M>.*) | — | per-window state (`KnobBag "w"`) | | H | | — | edited on the window; a submenu reset leaves it alone. A per-window colour key from an older file is counted, logged once and dropped |
+| `chat.w<N>.*` (rect, toggles, inputtop, sendch, anim, hold, fade, tau, outline, font, typeface, weight, style, tsfmt, tssrc, align, bgmode, bgangle, bgstart, bgend, autohide, autohideframe, locked, tellshere, clickthrough, abovenui, t<M>.*) | — | per-window state (`KnobBag "w"`) | | H | | — | edited on the window; a submenu reset leaves it alone. A per-window colour key from an older file is counted, logged once and dropped |
 | snippets.enabled | Expand chat shortcuts | T | on | U | L | — | Type a shortcut, then a space (or Enter), and it turns into its text. Ctrl+Z right after takes it back. |
 | snippets.list | Shortcuts | L | empty, hint `;bow *bows deeply*` | U | L | — | Each entry is the word to type, a space, then what it becomes. Enter adds the next one; clear an entry or press × to remove it. |
 
@@ -411,7 +428,10 @@ the font rows are the window's own (`w<N>.font` / `w<N>.typeface`, absent = foll
 sheet. Its *Background* section holds only the fill's shape — `bgmode`, and for a gradient the
 direction and the two stops — since the colours it fills with come from the shared look.
 The tab bar keeps only the gear: a new window is the panel header's *Copy this window*,
-closing is the window category's *Close this window* (two presses; Main has no row).
+closing is the window category's *Close this window* (two presses; Main has no row). With more
+than one window the header also holds a *Window* list, left of *Copy this window*, that switches the
+panel (and the focus) to another window -- the one way back to a window set *Click-through*, which
+takes no pointer. *Click-through* (`w<N>.clickthrough`) is a row of every window but Main.
 
 **Names & combat text** — groups `nameplate` (220, *Nameplates*), `combattext` (222, *Combat text*).
 
@@ -422,8 +442,6 @@ closing is the window category's *Close this window* (two presses; Main has no r
 | nameplate.maxdist | Visible distance | S | 0–100 m step 5 · 45 | U | L | Nameplates and bubbles | Names and bubbles past this distance are not drawn. 0 draws them all. |
 | nameplate.portraits | Portrait | T | on | U | L | Nameplates | A portrait beside the name. |
 | nameplate.healthband | Health colour | T | on | U | L | Nameplates | The name is tinted by the creature's health, as in the stock game. |
-| nameplate.healthbar | Health bar | T | off | U | L | Nameplates | A thin bar under the name. Exact for you and your party; others by injury level. Not in the stock game. |
-| nameplate.barwidth | Health bar width | S | 0–200 px step 10 · 0 | U | L | Nameplates | Every health bar is this wide. 0 makes each as wide as its name. Shows only while Health bar is on. |
 | nameplate.apart | Keep names apart | T | off | U | L | Nameplates | Nameplates that would overlap move apart and stack. Off, each stays over its creature and they overlap, as in the stock game. |
 | nameplate.titles | Titles on their own line | T | on | A | L | Nameplates | A long name's part in brackets, like [Wide-Eyed Machinist], goes on a line of its own. |
 | nameplate.whiletalking | Show while talking | T | off | U | L | Nameplates | Hovering or Tab still shows the nameplate of someone talking, under their bubble. The stock game hides it until they finish. |
@@ -460,6 +478,7 @@ closing is the window category's *Close this window* (two presses; Main has no r
 | quickbar.arrange | Arrange sets | D | Stacked / Side by side · Stacked | U | L | CX quickbar | Stacked puts Shift above plain and Ctrl above Shift; side by side lines them up plain, Shift, Ctrl from the left. |
 | quickbar.size | Size | S | 0.5–3 × step 0.05 · 1 | U | L | CX quickbar | Scale over the UI font scale. |
 | quickbar.labels | Show key labels | T | on | U | L | CX quickbar | Each button's key in its corner. |
+| quickbar.abovenui | Draw above NUI | T | off | U | L | CX quickbar | The CX quickbar draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers the CX quickbar. |
 | quickbar.typeface / outline | — | D | default · thin | U | L | CX quickbar | the bar's element text rows; unsized, because *Size* scales it |
 | quickbar.gapx / gapy | Spacing across / Spacing down | S | 0–24 px step 1 · `QuickbarLayout.GapPx` | A | L | CX quickbar | Space between two buttons side by side, and between two stacked rows, before *Size* scales it. |
 | quickbar.keys / shiftkeys / ctrlkeys | Plain keys / Shift set keys / Ctrl set keys | X | F1–F12, then the same with Shift and with Ctrl | A | L | CX quickbar keys | Twelve keys, left to right, space-separated: SDL key names with Ctrl+, Shift+ or Alt+ in front, `-` for none. *Bind keys on the bar* writes these. |
@@ -596,6 +615,7 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | dialog.lock | Lock position and size | T | off | U | L | — | The window can't be dragged or resized. |
 | dialog.maxheight | Height before scrolling | S | 120–800 px step 10 · 320 | U | L | — | The window grows with the text up to this height, then scrolls. The resize grip sets it too. |
 | dialog.justify | Justify text | T | off | U | L | — | Stretch lines to the window width. Off is ragged right. |
+| dialog.abovenui | Draw above NUI | T | off | U | L | — | Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. |
 | dialog.anim | Animations | T | on | U | L | — | Text fades in and out between nodes. Off, it snaps. |
 | dialog.fadein / fadeout | Fade in / Fade out | S | 0–500 ms step 10 · 180 / 140 | A | L | — | |
 | dialog.font / typeface / outline | Text size / Typeface / Text outline | D | as UI · default · off | A | L | Text | the dialog window's element text rows |
@@ -604,8 +624,10 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | inventory.size | Size | S | 0.75–3 × step 0.05 · 1 | U | L | — | Scale over the UI font scale. The window shrinks itself to fit the screen. |
 | inventory.mode | Pages | D | Tabs / Scroll · Scroll | U | L | — | Tabs is the vanilla layout (a tab per page); Scroll replaces the tabs with a scrollbar that glides through every page, dividers marking where each begins. |
 | inventory.search | Search box | T | on | U | L | — | A box in the title bar that dims every item whose name doesn't match. |
+| inventory.takeall | Take all button | T | on | U | L | — | A Take all button in an open container's title bar: it takes every item into the backpack one at a time, each after the server confirms the last, no faster than a player clicking. |
 | inventory.kilograms | Kilograms tooltip | T | off | U | L | — | Hovering the weight shows it in kilograms (1 lb = 0.4536 kg). The window itself keeps the game's pounds. |
 | inventory.dropground | Drag out to drop | T | on | U | L | — | Releasing a dragged item over the world acts as the stock panel does: on the ground it drops there, on another creature it offers a trade, on you or your associate a potion is drunk. Off: only quickbar drops leave the window. |
+| inventory.abovenui | Draw above NUI | T | off | U | L | — | Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. |
 | inventory.typeface / outline | — | D | default · off | C | L | Text | the inventory's element text rows; its text size follows its own *Size* row |
 | inventory.x / y / placed | — | S, T | window state | H | | — | |
 
@@ -615,7 +637,9 @@ distances stay design px.
 
 **Element text rows** (`TextStyle`): every CX element that draws text declares the same three
 rows in its own group, under a section the group names: `<prefix>font` (*Text size*, as UI /
-6..32), `<prefix>typeface` (*Typeface*, the `ui.typeface` choices; `default` follows the UI) and
+6..32), `<prefix>typeface` (*Typeface*, the `ui.typeface` choices; `default` follows the UI),
+`<prefix>weight` (*Default weight*, as UI or 100 to 900; as UI follows `ui.weight`), `<prefix>style` (*Default style*,
+as UI, Normal or Italic; as UI follows `ui.style`) and
 `<prefix>outline` (*Text outline*, off / thin / thick). Overriding the UI-wide rows for one
 element is an enthusiast's dial (ADR 0030), so the tier is **Advanced** for an element drawn
 over the world (`nameplate` names and `bubble*`, `combattext`, `dialog`, `fps`) and
@@ -663,7 +687,7 @@ rung). `alloy`'s `PanelStatus` is the renderer's own line ("Running: Alloy / Van
 | alloy.ghost | See-through creature thickness | S | 1–3 × step 0.1 · 1.2 | A | L | — | A creature an effect such as Invisibility makes see-through draws as this many layers of itself, so its shape still shows. 1 is the effect's own transparency. A fully invisible creature stays invisible. |
 | alloy.texpreview | Low-resolution texture previews | T | on | A | L | — | While an area streams in, every texture first shows a small blurred version of itself, then sharpens when the full one lands. Off: a texture shows white until it has fully loaded. |
 | alloy.a2c | Alpha-to-coverage samples | D | off / 2x / 4x / 8x · 4x | A | L | — | Materials that ask for alpha-to-coverage (`NWN_ALPHA_MODE 2`, often hair) get soft, layered edges from this many samples per pixel. Off draws them with the hard cutout edge every other leaf has. |
-| alloy.gui / border / oit / texcache / bcn / hdr / drawhooks / ownedtex / pltverify / bcndrip / texsingle / ddsread / rasterread / texdelete / handledrop / maxelements / onequeue / spirv / vanillabridge / hostfs / ownskin / clustercap / dumptex / dumpshaders / gpudebug / framediff / paritydump / staleaudit / skipbuckets / enginezones | — | T, S, D, X | as declared | C | mostly R | — | capability gates, budgets and bisects |
+| alloy.gui / border / oit / texcache / bcn / hdr / drawhooks / ownedtex / pltverify / bcndrip / texsingle / ddsread / rasterread / texdelete / handledrop / maxelements / onequeue / vramcap / spirv / vanillabridge / hostfs / ownskin / clustercap / dumptex / dumpshaders / gpudebug / framediff / paritydump / staleaudit / skipbuckets / enginezones | — | T, S, D, X | as declared | C | mostly R | — | capability gates, budgets and bisects |
 | alloy.movie / a2cmask / light / prepass / viz / threads / cull / retest / hldiag / hlchan / poll / prepasskey / prepassfeat / depthequal / idtarget / blenddepth / vislist / washtest / oitviz / cullwatch / lodhyst / hitcheck / animdist / native | — | T, S | as declared | C | L, `hitcheck` **R** | — | live path switches and visualisers, the distance past which a character's limbs animate every second frame, and the native version of a content shader stage |
 | alloy.authoredlod | authoredlod | T | on | H | L | — | cfg-only: authored `.lod` alternates are loaded and switched for every object, non-static placeables included, whatever the game's own LOD option says. Off is for debugging; the switch distances still follow the game's LOD scale setting. |
 | alloy.consts / framedump / bench / shaderdump / snap / hitbench | — | B | — | C | — | — | dumps and measurements (`bench` steps the GPU-cost settings and logs a `[bench]` table) |
@@ -812,6 +836,7 @@ ChatOnly master alone, so it has no submenu.
 |---|---|---|---|---|---|---|---|
 | anim.enabled | Procedural animations | T | on | U | L | — | Corrections on top of the game's own animation: feet that stand on the floor that is drawn, strides that match the pace, leaning, body weight and hit reactions. Off, every correction below reads off and characters animate exactly as the stock game plays them. |
 | anim.distance / footik / footik_max / footik_tilt / footik_lift / stride / footsteps / syncattach / lookbody / diagonal / pivot / blend / crossfade / curves / lean / mass / follow / aim / hitreact | — | T, S | each defaults on / at its tuned value | C | L | Feet, Body | the individual corrections; one reads on only while both it and the master are |
+| anim.record | Record leg frames | T | off | C | L | Developer | Writes each frame's leg-solve inputs to a `cx-legs-<time>.cxlegs` file in the logs folder, for `tools/anim/replay.sh` to grade offline. Only characters the procedural animations are correcting are recorded: it needs Procedural animations on, and a character in range. Switching it off, or Procedural animations off, closes the file. |
 | dangly.enabled | Swaying cloaks and hair | T | on | **C** | L | — | cfg-only: cloaks, hair, banners and other swaying parts move with wind and their own weight. Off, they go rigid -- nothing else sways them. |
 | dangly.motion | Motion | D | automatic / stock · automatic | U | L | — | Automatic moves each part the way its own model asks to be moved -- leaves and cloth sway and ring, cloaks swing, hair jiggles. Stock moves every part the way the unmodified game does. |
 | dangly.windgain | Wind response | S | 0–3 step 0.05 · 1 | U | L | Forces | How hard moving air pushes a part -- the wind, and the air a moving character runs through. 0 = none. |
@@ -880,12 +905,13 @@ between Driving and the other one you picked. Each mode keeps its own settings h
 | `<mode>.right` | Right-drag looks around | T | off | U | L | Mouse-look | Hold the right button and drag to orbit; a still right-click still opens the radial menu. |
 | `<mode>.sens` | Sensitivity | S | 0.05–20 × step 0.05 · 1 | U | L | Mouse-look | 1 matches the stock middle-drag. |
 | `<mode>.invert` | Invert vertical | T | off | U | L | Mouse-look | Dragging up tilts the view down. |
-| `<mode>.action` | Action camera | T | off | U | L | Action camera | Hides the cursor and pins it to a crosshair in the centre of the screen. Moving the mouse turns the camera; whatever the crosshair points at is what you hover, tooltip and click. Left-click acts on it, a right-click opens its menu. Alt frees the cursor; the toggle key switches the camera on and off. |
+| `<mode>.action` | Action camera | T | off | U | L | Action camera | Hides the cursor and pins it to a crosshair in the centre of the screen. Moving the mouse turns the camera; whatever the crosshair points at is what you hover, tooltip and click. Left-click acts on it, a right-click opens its menu. The cursor key frees the cursor; the toggle key switches the camera on and off. |
 | `<mode>.actionkey` | Action camera toggle key | X | `]` | U | L | Action camera | An SDL key name (F8, Tab, Backspace, Z...) or Mouse4 / Mouse5 for the thumb buttons. Blank binds nothing. |
 | `<mode>.pitchcurve` | Tilt down when zoomed out | S | −10–10 °/m step 0.5 · 0 | A | L | View | Degrees of extra tilt per metre of zoom past the reference distance. Negative lowers the angle instead. 0 leaves the tilt where you put it. |
 | `<mode>.siderun` | Turn keys run sideways | T | off | A | L | Movement | With *Face where the camera looks* on: the turn keys run you sideways instead of turning you and the camera. Locked on a target this is always so. |
 | `<mode>.rate` | Recenter speed | S | 1–720 °/s step 5 · 360 | A | L | Movement | Fastest swing behind your movement; it eases in near the target. |
 | `<mode>.assist` | Aim assist | T | on | A | L | Action camera | The crosshair snaps its aim to the nearest creature, placeable or door within a few pixels of the centre. The camera never moves; only what you point at changes. |
+| `<mode>.cursorkey` | Cursor key | X | `Alt` (either Alt) | U | L | Action camera | Held under the action camera, frees the cursor for the game's panels; with `alttoggle` on, a tap frees it until the next tap. An SDL key name or Mouse4 / Mouse5; blank binds nothing. Swallowed while the camera's gate is open, except a modifier key, which the game still sees. The row shows only while that mode's `action` is on (`Knob.ShowIf`); chat reaches it either way. |
 | `<mode>.autotarget` | Cast at the crosshair | T | on | A | L | Action camera | A spell, feat or item that asks you to pick a target fires straight away on whatever the crosshair is pointing at. A ground-targeted spell still asks you to aim it. |
 | `<mode>.headtrack` | Head follows the crosshair | T | on | A | L | Action camera | Your character turns their head toward whatever you are aiming at. Only you see it. |
 | `<mode>.pinyaw / pinpitch / pindist / pitchref / lagrot / lagzoom / deadzone / idle / grace / idlerate / keyturn / hz / turn / threshold / alttoggle / assistpx / feedback / headyaw / headpitch` | — | T, S | as declared | C | L | — | the view held for a repeatable measurement (-1 = off), the two lag keys *Smoothing* carries, the recenter and heading-send tuning, and the action camera's fine dials |
@@ -895,14 +921,11 @@ post-Control Adjust/SettleCollision; FOV `Camera+0x4c4` has no engine restorer, 
 `_fovFirst`, then `_welded = true` + `CameraCut()`. The layer writes the slider whenever the
 mode's master is on. Mouse-look is a per-mode toggle, not a group of its own.
 
-**Camera** — groups `walls` (510, *Walls*), `free` (512, *Free camera*). Neither has a master;
+**Camera** — group `free` (512, *Free camera*). It has no master;
 `free`'s header: "No master: the free camera is entered from the button and left with Escape."
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
-| walls.fade | Fade objects that hide you | T | on | U | L | Fade | Placeables between the camera and your character turn see-through. |
-| walls.floor | Faded opacity | S | 0–1 step 0.05 · 0.5 | U | L | Fade | How solid a faded object stays. 0 hides it entirely. |
-| walls.radius / margin / armin / armout / armradius | — | S | as declared | C | L | Fade, Spring arm | the ray fan's half-width and the spring arm (which only acts while a sideways or height offset is set) |
 | free.enter | Enter the free camera | B | — | U | — | — | Fly the camera freely: move keys fly, Space/C up and down, Z/X roll, Shift is fast, the wheel sets speed, right-drag looks. Escape returns. Closes this panel. |
 | free.speed | Fly speed | S | 0.1–200 m/s step 0.5 · 8 | U | L | Feel | How fast the move keys fly the camera; Shift is four times this. |
 | free.leash | Range from your character | S | 1–25 m step 1 · 25 | U | L | Feel | The camera stops this far from your character. A server that sets its own camera limit overrides it. |
@@ -911,7 +934,7 @@ mode's master is on. Mouse-look is a per-mode toggle, not a group of its own.
 | free.turn | Keyboard turn speed | S | 10–720 °/s step 10 · 90 | A | L | Feel | |
 | free.roll | Roll on entry | S | −180–180 ° step 5 · 0 | A | L | Feel | |
 
-`_occRate` (8) stays a const; `Leave()` restores FOV when `free.fov` was set.
+`Leave()` restores FOV when `free.fov` was set.
 
 **Targeting** — group `tabtarget` (520). Master = the whole mode; off = stock Tab and stock
 clicks, the lock and any pending preview cast dropped on the off edge. With it on, its cast
@@ -955,6 +978,27 @@ Master off gates `Fire/Emit`, `Prompt` (an open modal is `Reset`) and capture; n
 `PresentToken`/`ArmSet` keep being consumed so re-enable is instant. *Forget every server* =
 wipe every `[token=…]` section (no packet; #418's fail-closed rule) plus, in session, today's
 Revoke-all. Both revoke rows confirm on a second click within 3 s. `MaxArmed` stays a const.
+
+**Interact** — group `interact` (545), its own submenu beside Hotkeys. Kind K is a press-to-bind
+key row: a press waits for a key or a thumb button, Backspace unbinds, a key in use warns first.
+
+| key | label | kind | range · default | tier | eff | section | help |
+|---|---|---|---|---|---|---|---|
+| interact.enabled | Enable the Interact keys | T | on | U | L | — | One key acts on the nearest thing worth acting on: an exit, loot, an item, a door or someone to talk to, as clicking it would. Off, every Interact key reaches the game. |
+| interact.key | Interact | K | Unbound | U | L | Keys | Runs every rule below in order and acts on the first thing that qualifies. |
+| interact.transitionkey | Transition | K | Unbound | U | L | Keys | Takes an area transition within 2m. |
+| interact.lootkey | Loot | K | Unbound | U | L | Keys | Opens the nearest corpse or body bag within 10m. |
+| interact.pickupkey | Pick up | K | Unbound | U | L | Keys | Picks up the nearest item on the ground within 10m. |
+| interact.doorkey | Door | K | Unbound | U | L | Keys | Opens the nearest closed door within 10m. |
+| interact.talkkey | Talk | K | Unbound | U | L | Keys | Talks to the nearest friendly or neutral creature within 10m. |
+| interact.transition | Area transitions | T | on | U | L | The Interact key runs | An exit within 2m comes before everything else. |
+| interact.loot | Loot | T | on | U | L | The Interact key runs | A corpse or body bag you can loot, within 10m. |
+| interact.pickup | Pick up | T | on | U | L | The Interact key runs | An item on the ground, within 10m. |
+| interact.door | Doors | T | on | U | L | The Interact key runs | A closed door, within 10m. |
+| interact.talk | Talk | T | on | U | L | The Interact key runs | A friendly or neutral creature outside your party, within 10m. |
+| interact.feedbacktext | Show a line | T | on | U | L | When nothing qualifies | A short line at the top of the screen says why nothing happened. |
+| interact.feedbacksound | Play a sound | T | on | U | L | When nothing qualifies | A quiet sound plays. |
+| interact.sound | Sound | X | gui_nowalk | U | L | When nothing qualifies | The sound's resref. The default is the one the game plays when it refuses a move. The row shows only while `interact.feedbacksound` is on (`Knob.ShowIf`); chat reaches it either way. |
 
 ### 4.6 Quality presets
 
@@ -1042,7 +1086,8 @@ is not "the stock one draws", it is "nothing draws". The caveat is what the buil
 | Mouse-look | `<mode>.mouselook` | U · live | `Release()` on the off edge; per mode, not a group. |
 | Tab-target | tabtarget.enabled | U · live | off (the default) = stock Tab and clicks; the lock and a pending preview cast drop on the off edge. |
 | Hotkeys | hotkeys.enabled | U · live | gate the actions, never the hooks or the advertise. |
-| General, About, Preset, Lights, Ambient occlusion, Effects, Image, Walls, Free camera | none | — | the header says why. |
+| Interact | interact.enabled | U · live | off = every Interact key reaches the game; no line, no sound. |
+| General, About, Preset, Lights, Ambient occlusion, Effects, Image, Free camera | none | — | the header says why. |
 
 Framework facts: the window registry is immutable after frame 1, so every live hide is a
 content early-return, never an Unregister.
@@ -1078,7 +1123,7 @@ Each step ships on its own and leaves the client working.
 4. **The panel:** window, three columns, row kinds, master/parent/Advanced/reset/markers,
    `/settings` door, panel face. Delete the three per-feature panels and gears.
 5. **The gear:** the three live checks, the yield exemption, the sprite, the anchor.
-6. **Docs:** CLAUDE.md "Tuning knobs" (already points here), `docs/agents`, `/knobs` mention in
+6. **Docs:** DESIGN.md "Tuning knobs" (already points here), `docs/agents`, `/knobs` mention in
    README if any.
 
 ## 8. Deleted
@@ -1100,11 +1145,11 @@ Each step ships on its own and leaves the client working.
 - Boot/live twins collapsed into one knob: `halos`/`halosize` (`halogain` is gone -- `effects.halos`
   IS the brightness), `probe`,
   `renderscale`, `shadows` (+ the feed's `_enabled`), `partbatch`, `partsamp`, `keydiag`,
-  the four `mouselook*` boot keys, `camera.occlude`.
+  the four `mouselook*` boot keys.
 
 ## 9. Not in this spec
 
-Search across categories (header slot reserved), the
-auto-update consent row (#31), chat's tab editor (#572), Path A-lite (#571), the hotkey
+Search across categories (header slot reserved), installing a release (CX only tells the player
+one is out), chat's tab editor (#572), Path A-lite (#571), the hotkey
 binding UI (#422, server-side), colour picker redesign, resizable panel / remembered geometry /
 per-row reset, migration of `cx-*.cfg`.

@@ -1,0 +1,339 @@
+using CX.Alloy.Mdl;
+using CX.Framework;
+
+namespace CX.Alloy.Db;
+
+/// <summary>What a server's override must leave alone: a texture with no <c>.mtr</c> keeps its material terms and
+/// still reloads its image, and a part on another material is not touched. Regression tests for behaviour that held
+/// before the material reset (E8, E9). Oracle: the hand-written <c>.mtr</c> text and resrefs below.</summary>
+internal static partial class DbSelfCheck
+{
+    /// <summary>A stand-in GL name and handle for a landed image, never dereferenced.</summary>
+    private const uint RsName = 4711u;
+    private const ulong RsHandle = 0xC0FFEE07UL;   // not-an-offset: a stand-in handle value, never dereferenced
+
+    internal static bool MaterialResetHoldsTodaySelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "DbSelfCheck.MaterialResetHoldsToday.SelfCheck");
+        ExtenderLog? savedTreeLog = PartTree.Log, savedArenaLog = MeshArena.Log;
+        TreeHooks savedHooks = TreeHooks.Save();
+        PartTree.Log = null;
+        MeshArena.Log = null;
+        try
+        {
+            TextureOnlyOverride(check);
+            OtherMaterialStill(check);
+            DynamicDanglyKeepsItsSkin(check);
+            ResetReleasesOldTextures(check);
+            UnreadableMtrRetries(check);
+            ResetRestagesShadowMasks(check);
+            UnreadableRetriesAreBudgeted(check);
+            UnreadableRetriesTakeTurns(check);
+            LateMaterialReachesRecipe(check);
+        }
+        finally
+        {
+            PartTree.Log = savedTreeLog;
+            Drain();
+            PartTree.ResetForCheck();
+            MeshArena.ResetForCheck();
+            MeshArena.Log = savedArenaLog;
+            savedHooks.Restore();
+        }
+        log.Info(check.Ok ? "DbSelfCheck.MaterialResetHoldsToday.SelfCheck: passed"
+                          : "DbSelfCheck.MaterialResetHoldsToday.SelfCheck: FAILED");
+        return check.Ok;
+    }
+
+    /// <summary>E8: a floor whose texture has no <c>.mtr</c> before or after keeps its terms and reloads its image.</summary>
+    private static void TextureOnlyOverride(Checker check)
+    {
+        using var files = new StandInFiles();
+        (ModelDef model, int p) = Floor();
+        int r = SceneDb.PartRecipe[p];
+        if (r >= 0) TexRegistry.Land(DrawRecipe.Tex(r, 0), RsName, 16, RsHandle);
+        Override(RsFloor);
+        check.Expect(r >= 0 && SceneDb.PartRecipe[p] == r && Draws(p) == RsFloor && SceneDb.PartMtr[p] == null,
+                     $"E8: a texture-only override moved the floor off its own texture or recipe ({Draws(p)})");
+        check.Expect(r >= 0 && TexRegistry.Handle(DrawRecipe.Tex(r, 0)) != RsHandle,
+                     "E8: the floor still draws the image it had before the override");
+        ForgetFixture(model);
+    }
+
+    /// <summary>A dynamic dangly recipe draws solved vertices with no palette, and a reset of its material keeps it so,
+    /// on its own mesh range, while the shared recipe of the same node keeps its palette.</summary>
+    private static void DynamicDanglyKeepsItsSkin(Checker check)
+    {
+        using var files = new StandInFiles();
+        bool skinning = AlloyRenderer.SelfCheckSkinning(true);
+        files.Put("cx_rs_cloth", StandInFiles.Mtr, GravelMtr);
+        Reset();
+        var model = Model("cx_rs_clothmdl", new[] { -1, 0 }, new[] { NodeKind.Dummy, NodeKind.Dangly },
+                          new MeshDef?[] { null, Quad("cx_rs_cloth") });
+        model.Nodes[1].Rig = new CX.Alloy.Physics.DanglyRig { Skin = new SkinDef() };
+        MtrFeed.Warm(model);
+        int shared = DrawRecipe.Intern(model, 1, plan: false);
+        int range = MeshArena.AcquireDynamic(model.Nodes[1].Mesh!, RsDynKey);
+        int dyn = DrawRecipe.InternDynamic(model, 1, range);
+        bool before = shared >= 0 && dyn >= 0 && (DrawRecipe.Flags(shared) & RecipeFlag.Skinned) != 0
+                      && (DrawRecipe.Flags(dyn) & RecipeFlag.Skinned) == 0;
+        check.Expect(before, "a dangly node's shared recipe does not carry a palette, or its dynamic one does");
+        files.Put("cx_rs_cloth", StandInFiles.Mtr, PavingMtr);
+        Override("cx_rs_cloth");
+        check.Expect(dyn >= 0 && (DrawRecipe.Flags(dyn) & RecipeFlag.Skinned) == 0 && DrawRecipe.Range(dyn) == range
+                     && DrawRecipe.TexName(dyn, 0) == "cx_rs_paving",
+                     "a reset gave the dynamic dangly recipe a palette, moved its range, or left its old material");
+        check.Expect(shared >= 0 && (DrawRecipe.Flags(shared) & RecipeFlag.Skinned) != 0,
+                     "a reset took the shared dangly recipe's palette away");
+        AlloyRenderer.SelfCheckSkinning(skinning);
+        ForgetFixture(model);
+    }
+
+    /// <summary>A reset that moves a floor to another material lets go of the old material's texture, so it can be evicted.</summary>
+    private static void ResetReleasesOldTextures(Checker check)
+    {
+        using var files = new StandInFiles();
+        files.Put(RsFloor, StandInFiles.Mtr, GravelMtr);
+        var (model, p) = Floor();
+        int r = p >= 0 ? SceneDb.PartRecipe[p] : -1;
+        TexId gravel = r >= 0 ? DrawRecipe.Tex(r, 0) : default;
+        files.Put(RsFloor, StandInFiles.Mtr, PavingMtr);
+        Override(RsFloor);
+        TexState st = TexRegistry.StateOf(gravel);
+        check.Expect(!gravel.IsNull && (st == TexState.Idle || st == TexState.Free),
+                     $"the gravel texture is still held after the floor moved to the paving ({st})");
+        ForgetFixture(model);
+    }
+
+    /// <summary>Frames a check waits for a retried read: two seconds at sixty.</summary>
+    private const int RetryTicks = 120;
+
+    /// <summary>An override whose <c>.mtr</c> exists but cannot be read for a moment keeps the floor on the material it
+    /// had, and the floor takes the override's once the file reads again, with no second override.</summary>
+    private static void UnreadableMtrRetries(Checker check)
+    {
+        using var files = new StandInFiles();
+        files.Put(RsFloor, StandInFiles.Mtr, GravelMtr);
+        var (model, p) = Floor();
+        files.Put(RsFloor, StandInFiles.Mtr, PavingMtr);
+        files.Lock(RsFloor, StandInFiles.Mtr, true);
+        Override(RsFloor);
+        check.Expect(Draws(p) == "cx_rs_gravel", $"an unreadable .mtr moved the floor off its material, to {Draws(p)}");
+        files.Lock(RsFloor, StandInFiles.Mtr, false);
+        int t = 0;
+        for (; t < RetryTicks && Draws(p) != "cx_rs_paving"; t++) TexRegistry.Tick();
+        check.Expect(Draws(p) == "cx_rs_paving",
+                     $"the floor still draws {Draws(p)} {RetryTicks} frames after its .mtr read again: the read was not retried");
+        ForgetFixture(model);
+    }
+
+    /// <summary>Materials whose <c>.mtr</c> could not be read are read again eight to a frame, so a burst of them costs
+    /// a bounded share of one: of nine, eight take their new file at the first retry and the ninth at the next.</summary>
+    private static void UnreadableRetriesAreBudgeted(Checker check)
+    {
+        const int Names = 9, Budget = 8;
+        using var files = new StandInFiles();
+        var names = new string[Names];
+        for (int k = 0; k < Names; k++)
+        {
+            names[k] = "cx_rs_burst" + k;
+            files.Put(names[k], StandInFiles.Mtr, GravelMtr);
+            MtrFeed.Pump();
+            MtrDef.Resolve(names[k]);
+        }
+        MtrFeed.Pump(Names);
+        for (int k = 0; k < Names; k++)
+        {
+            files.Put(names[k], StandInFiles.Mtr, PavingMtr);
+            files.Lock(names[k], StandInFiles.Mtr, true);
+            TexRegistry.QueueReset(names[k]);
+        }
+        TexRegistry.Tick();
+        for (int k = 0; k < Names; k++) files.Lock(names[k], StandInFiles.Mtr, false);
+        int first = 0, after = 0;
+        for (int t = 0; t < RetryTicks && first == 0; t++)
+        {
+            TexRegistry.Tick();
+            first = Took(names);
+        }
+        for (int t = 0; t < RetryTicks && after < Names; t++)
+        {
+            TexRegistry.Tick();
+            after = Took(names);
+        }
+        check.Expect(first == Budget && after == Names,
+                     $"of {Names} unreadable .mtr files, {first} were read again at the first retry (not {Budget}) and {after} in all");
+    }
+
+    /// <summary>Frames a check waits for a name the first retry left out: two retries of fifteen frames, and slack.</summary>
+    private const int SecondRetryTicks = 40;
+
+    /// <summary>A name that fails its retry goes behind the names not yet tried: of nine unreadable files, the ninth, made
+    /// readable, takes its file at the next retry and not after the eight give up; one an override reads meanwhile is
+    /// not read again when its turn comes. Oracle: the stand-in's own count of the reads it answered, and the paving text.</summary>
+    private static void UnreadableRetriesTakeTurns(Checker check)
+    {
+        const int Names = 9;
+        using var files = new StandInFiles();
+        var names = new string[Names];
+        for (int k = 0; k < Names; k++)
+        {
+            names[k] = "cx_rs_turn" + k;
+            files.Put(names[k], StandInFiles.Mtr, GravelMtr);
+            MtrFeed.Pump();
+            MtrDef.Resolve(names[k]);
+        }
+        MtrFeed.Pump(Names);
+        for (int k = 0; k < Names; k++)
+        {
+            files.Put(names[k], StandInFiles.Mtr, PavingMtr);
+            files.Lock(names[k], StandInFiles.Mtr, true);
+            TexRegistry.QueueReset(names[k]);
+        }
+        TexRegistry.Tick();
+        var before = new int[Names];
+        for (int k = 0; k < Names; k++) before[k] = files.Reads(names[k], StandInFiles.Mtr);
+        int left = -1, retried = 0;
+        for (int t = 0; t < RetryTicks && retried == 0; t++)
+        {
+            TexRegistry.Tick();
+            retried = 0;
+            for (int k = 0; k < Names; k++)
+                if (files.Reads(names[k], StandInFiles.Mtr) > before[k]) retried++;
+                else left = k;
+        }
+        check.Expect(retried == Names - 1 && left >= 0,
+                     $"the first retry of {Names} unreadable .mtr files read {retried} of them, not {Names - 1}");
+        if (left < 0) return;
+        files.Lock(names[left], StandInFiles.Mtr, false);
+        int ticks = 0;
+        for (; ticks < SecondRetryTicks && Took(new[] { names[left] }) == 0; ticks++) TexRegistry.Tick();
+        check.Expect(Took(new[] { names[left] }) == 1,
+                     $"'{names[left]}', left out of the first retry and readable again, still had not taken its file "
+                     + $"{SecondRetryTicks} frames later: the names that failed again went ahead of it");
+        string done = names[(left + 1) % Names];
+        files.Lock(done, StandInFiles.Mtr, false);
+        TexRegistry.QueueReset(done);
+        TexRegistry.Tick();
+        int reads = files.Reads(done, StandInFiles.Mtr);
+        for (int t = 0; t < SecondRetryTicks; t++) TexRegistry.Tick();
+        check.Expect(Took(new[] { done }) == 1 && files.Reads(done, StandInFiles.Mtr) == reads,
+                     $"'{done}', read by an override while its retry turn was still queued, was read again when the turn came");
+        for (int k = 0; k < Names; k++) files.Lock(names[k], StandInFiles.Mtr, false);
+        for (int t = 0; t < RetryTicks && Took(names) < Names; t++) TexRegistry.Tick();
+    }
+
+    /// <summary>A floor built while its <c>.mtr</c> had only been asked for draws its mesh's texture; once the file lands,
+    /// with no override, the next frame moves its recipe, its part and the shadow staging to the material, and it draws
+    /// what a floor built after the landing draws. Oracle: the hand-written paving text and the second model's recipe.</summary>
+    private static void LateMaterialReachesRecipe(Checker check)
+    {
+        bool inv0 = CasterPass.InvalidateForCheck(false);
+        using var files = new StandInFiles();
+        files.Put(RsFloor, StandInFiles.Mtr, PavingMtr);
+        Reset();
+        var model = Model("cx_rs_latemdl", new[] { -1, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh },
+                          new MeshDef?[] { null, Quad(RsFloor) });
+        int p = Place(model);
+        int r = p >= 0 ? SceneDb.PartRecipe[p] : -1;
+        check.Expect(r >= 0 && Draws(p) == RsFloor && MtrDef.Pending(RsFloor),
+                     $"the floor built before its .mtr was read does not draw its mesh's texture while it waits ({Draws(p)})");
+        int v0 = CasterPass.ListVersionForCheck;
+        MtrFeed.Pump(4);
+        TexRegistry.Tick();
+        var fresh = Model("cx_rs_freshmdl", new[] { -1, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh },
+                          new MeshDef?[] { null, Quad(RsFloor) });
+        int q = Place(fresh);
+        int fr = q >= 0 ? SceneDb.PartRecipe[q] : -1;
+        check.Expect(fr >= 0 && fr != r && Draws(q) == "cx_rs_paving",
+                     $"a floor built after the .mtr landed does not draw its paving ({Draws(q)})");
+        check.Expect(r >= 0 && fr >= 0 && Draws(p) == Draws(q) && DrawRecipe.Tex(r, 0).Value == DrawRecipe.Tex(fr, 0).Value,
+                     $"the floor built before its .mtr landed draws {Draws(p)}, the one built after it {Draws(q)}");
+        check.Expect(r >= 0 && (DrawRecipe.Flags(r) & RecipeFlag.TwoSided) != 0,
+                     "the late .mtr's twosided term did not reach the recipe built before it landed");
+        check.Expect(CasterPass.ListVersionForCheck != v0 && CasterPass.InvalidateForCheck(false),
+                     "the late .mtr moved the floor's mask and the shadow staging and its bakes stood on the old one");
+        CasterPass.InvalidateForCheck(inv0);
+        ForgetFixture(model);
+        ForgetFixture(fresh);
+    }
+
+    /// <summary>How many of <paramref name="names"/> resolve to the paving material now.</summary>
+    private static int Took(string[] names)
+    {
+        int n = 0;
+        foreach (string name in names) if (MtrDef.Resolve(name)?.Textures[0] == "cx_rs_paving") n++;
+        return n;
+    }
+
+    /// <summary>A reset that changes what a caster masks with re-stages every caster and rebakes the shadows, and so does
+    /// the reloaded mask landing: a standing staging keeps the mask it resolved, and a cached shadow the mask it baked.</summary>
+    private static void ResetRestagesShadowMasks(Checker check)
+    {
+        bool inv0 = CasterPass.InvalidateForCheck(false);
+        using (var files = new StandInFiles())
+        {
+            files.Put(RsFloor, StandInFiles.Mtr, GravelMtr);
+            var (model, p) = Floor();
+            int v0 = CasterPass.ListVersionForCheck;
+            files.Put(RsFloor, StandInFiles.Mtr, PavingMtr);
+            Override(RsFloor);
+            check.Expect(CasterPass.ListVersionForCheck != v0 && CasterPass.InvalidateForCheck(false),
+                         "a reset that gave the floor a new mask left the shadow staging and its bakes standing");
+            int r = SceneDb.PartRecipe[p];
+            int v1 = CasterPass.ListVersionForCheck;
+            if (r >= 0) TexRegistry.Land(DrawRecipe.Tex(r, 0), RsName, 16, RsHandle);
+            TexRegistry.Tick();
+            check.Expect(CasterPass.ListVersionForCheck != v1 && CasterPass.InvalidateForCheck(false),
+                         "the floor's new mask landed and the shadow staging and its bakes stood on the old one");
+            ForgetFixture(model);
+        }
+        using (var files = new StandInFiles())
+        {
+            var (model, p) = Floor();
+            int r = SceneDb.PartRecipe[p];
+            if (r >= 0) TexRegistry.Land(DrawRecipe.Tex(r, 0), RsName, 16, RsHandle);
+            int vReset = CasterPass.ListVersionForCheck;
+            Override(RsFloor);
+            check.Expect(CasterPass.ListVersionForCheck != vReset && CasterPass.InvalidateForCheck(false),
+                         "a texture-only override retired the floor's image and the shadow staging went on masking with it");
+            int v2 = CasterPass.ListVersionForCheck;
+            if (r >= 0) TexRegistry.Land(DrawRecipe.Tex(r, 0), RsName + 1, 16, RsHandle + 1);
+            TexRegistry.Tick();
+            check.Expect(CasterPass.ListVersionForCheck != v2 && CasterPass.InvalidateForCheck(false),
+                         "a texture-only override's image landed and the shadow staging stood on the image it replaced");
+            ForgetFixture(model);
+        }
+        CasterPass.InvalidateForCheck(inv0);
+    }
+
+    /// <summary>The per-instance key of the dynamic dangly fixture's range.</summary>
+    private const ulong RsDynKey = 0x5E1F_C4EC_0000_0616UL;   // not-an-offset: a fixture key
+
+    /// <summary>E9: a wall on another material keeps what it draws when the floor's name is overridden.</summary>
+    private static void OtherMaterialStill(Checker check)
+    {
+        using var files = new StandInFiles();
+        files.Put(RsFloor, StandInFiles.Mtr, GravelMtr);
+        files.Put("cx_rs_wall", StandInFiles.Mtr, "texture0 cx_rs_bar\n");
+        var (floor, floorPart) = Floor();
+        var wallMdl = Model("cx_rs_wallmdl", new[] { -1, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh },
+                            new MeshDef?[] { null, Quad("cx_rs_wall") });
+        MtrFeed.Warm(wallMdl);
+        int wall = Place(wallMdl);
+        int wr = wall >= 0 ? SceneDb.PartRecipe[wall] : -1;
+        uint tex = wr >= 0 ? DrawRecipe.Tex(wr, 0).Value : 0;
+        files.Put(RsFloor, StandInFiles.Mtr, PavingMtr);
+        Override(RsFloor);
+        check.Expect(wall >= 0 && Draws(wall) == "cx_rs_bar" && DrawRecipe.Tex(wr, 0).Value == tex,
+                     $"E9: the wall on another material changed with the floor's override ({(wall >= 0 ? Draws(wall) : "no wall")})");
+        check.Expect(wall >= 0 && (SceneDb.Parts.DirtyAt(wall) & Dirty.Material) == 0,
+                     "E9: the floor's override rewrote the wall's record");
+        SceneDb.Parts.TakeDirty();
+        Override("cx_rs_wall");
+        check.Expect((SceneDb.Parts.DirtyAt(floorPart) & Dirty.Material) == 0,
+                     "an override of the wall rewrote the floor again, from the floor's earlier reset");
+        ForgetFixture(floor);
+        ForgetFixture(wallMdl);
+    }
+}

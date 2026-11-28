@@ -2,6 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Camera;
 using CX.Services.Radial;
 using CX.Ui;
 
@@ -54,29 +55,47 @@ public sealed unsafe partial class InventoryService : IExtenderService
         Skin.SelfCheck(log);
         InventoryWindow.SelfCheck(log);
         GoldPrompt.SelfCheck(log);
+        WornSlotCheck.SelfCheck(log);
+        WornIdsCheck.SelfCheck(log);
+        InventoryWindow.StockActsSelfCheck(log);
         if (!InventoryNative.Attach(log, hooks)) { log.Info("InventoryService: stood down -- the stock inventory runs"); return; }
         RadialIcons.Init(log);
 
         _inv.Act = OnAction;
         _inv.NameOf = InventoryNative.Name;
+        _inv.Targeting = static () => TargetFire.Live() != IntPtr.Zero;
+        _inv.HoverItem = InventoryNative.PriceInStore;
+        _inv.StoreDrag = InventoryNative.StoreDrag;
+        _inv.EngineDragging = Quickbar.QuickbarNative.EngineDragging;
+        TargetFire.SetCover(static (out IntPtr obj) => InventoryNative.Cover(_inv, out obj));
         ServerPolicy.AllowKnobs(InventoryKnobs.G.Name + ".");
-        _window = new Window(0, 0, 0, 0)
-        {
-            Focusable = false,
-            CapturesPointer = true,
-            DrawContent = Draw,
-            OnMouseButton = (down, button, x, y) => !Native.ModalPanelUp() && Input(_inv.MouseButton(down, button, x, y, InventoryNative.Mods())),
-            OnMouseMotion = (x, y) => !Native.ModalPanelUp() && Input(_inv.MouseMove(x, y)),
-            OnMouseWheel = dy => !Native.ModalPanelUp() && Input(_inv.MouseWheel(dy)),
-            OnKey = (key, mods) => !Native.ModalPanelUp() && Input(_inv.Key(key, mods)),
-            OnText = p => { _inv.Type(Marshal.PtrToStringUTF8(p) ?? ""); SyncKeyboard(); },
-            HitTestOverride = (px, py) => _inv.Contains(px, py) && !Native.ModalPanelUp(),
-        };
+        _window = NewWindow();
         InitGold();
         FrameRegistry.Global.Register(FramePhase.Start, 50, BuildModels, "Inventory.models", log);
         _ready = true;
         log.Info($"InventoryService: armed ({(InventoryKnobs.Enabled.V ? "replacing the stock panel" : "off -- inventory.enabled")})");
     }
+
+    /// <summary>The framework Window the inventory draws in: its routed input, withheld while an engine modal is up.</summary>
+    internal static Window NewWindow() => NewWindow(_inv);
+
+    /// <summary>The framework Window for the inventory model <paramref name="inv"/>; the service's own is
+    /// <see cref="NewWindow()"/>. Esc closes its rect while it is open.</summary>
+    internal static Window NewWindow(InventoryWindow inv) => new(0, 0, 0, 0)
+    {
+        Focusable = false,
+        CapturesPointer = true,
+        RaiseAboveNui = static () => InventoryKnobs.AboveNui.V,
+        DrawContent = Draw,
+        DrawOver = DrawTip,
+        OnMouseButton = (down, button, x, y) => !Native.ModalPanelUp() && Input(inv.MouseButton(down, button, x, y, InventoryNative.Mods(), UiHost.Clicks)),
+        OnMouseMotion = (x, y) => !Native.ModalPanelUp() && Input(inv.MouseMove(x, y)),
+        OnMouseWheel = dy => !Native.ModalPanelUp() && Input(inv.MouseWheel(dy)),
+        OnKey = (key, mods) => !Native.ModalPanelUp() && Input(inv.Key(key, mods)),
+        OnText = p => { inv.Type(Marshal.PtrToStringUTF8(p) ?? ""); SyncKeyboard(); },
+        HitTestOverride = (px, py) => inv.Contains(px, py) && !Native.ModalPanelUp(),
+        EscArea = () => inv.Open ? (inv.X, inv.Y, inv.W, inv.H) : null,
+    };
 
     /// <summary>Knob hooks: a size / pages / search change re-lays out on the next frame.</summary>
     internal static void Relayout() => _layoutDirty = true;
@@ -162,7 +181,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         _inv.BagView(out int first, out int last);
         int want = m.Want(first, last, now, _inv.Scrolled ? Ticks(DwellSec) : 0);
         if (want < 0) return;
-        if (ExtenderLog.Enabled) _log?.Info($"[inv] bag page {m.Selected} -> {want}");
+        _log?.Info($"[inv] bag page {m.Selected} -> {want}");
         AskBag(want, now);
     }
 
@@ -208,22 +227,28 @@ public sealed unsafe partial class InventoryService : IExtenderService
     /// <see cref="ServerPolicy.EventMinor"/> event the server handles itself.</summary>
     private static void OnAction(InvAction a)
     {
-        if (ExtenderLog.Enabled)
-            _log?.Info($"[inv] act {a.Kind} oid=0x{a.Oid:x} mask=0x{a.Mask:x} x={a.X} y={a.Y} other=0x{a.Other:x}");
+        _log?.Info($"[inv] act {a.Kind} oid=0x{a.Oid:x} mask=0x{a.Mask:x} x={a.X} y={a.Y} other=0x{a.Other:x}");
         switch (a.Kind)
         {
             case InvActKind.Close: Close(notify: true); return;
             case InvActKind.CloseLoot: InventoryNative.UseObject(a.Other); return;
-            case InvActKind.Refused: InventoryNative.Feedback(a.Text); return;
+            case InvActKind.Aim:
+                InventoryNative.DoubleClick(a.Oid);
+                return;
+            case InvActKind.Refused:
+                if (a.Text.Length > 0) InventoryNative.Feedback(a.Text);
+                if (a.Sound.Length > 0) InventoryNative.GuiSound(a.Sound);
+                return;
             case InvActKind.Gold: OpenGold(); return;
             case InvActKind.Drop: DropInWorld(a); return;
+            case InvActKind.Target: _log?.Info($"[inv] target fire: {InventoryNative.FireTarget(a.Oid)}"); return;
         }
         string name = a.Kind.ToString().ToLowerInvariant();
-        int h = Math.Max(1, _inv.Info(a.Oid).H);
+        int h = Math.Max(1, a.Kind == InvActKind.Buy ? _inv.StoreDrag().H : _inv.Info(a.Oid).H);
         int wireY = a.Kind switch
         {
-            InvActKind.Move or InvActKind.Unequip => InventoryModel.Flip(a.Y, h),
-            InvActKind.Take => a.X == InventoryWindow.AutoCell ? a.Y : InventoryModel.Flip(a.Y, h),
+            _ when a.X == InventoryWindow.AutoCell => a.Y,
+            InvActKind.Move or InvActKind.Unequip or InvActKind.Take or InvActKind.Buy => InventoryModel.Flip(a.Y, h),
             InvActKind.Put => ItemGrid.Flip(a.Y, h, LootModel.Rows),
             _ => a.Y,
         };
@@ -239,15 +264,16 @@ public sealed unsafe partial class InventoryService : IExtenderService
         switch (a.Kind)
         {
             case InvActKind.Equip: InventoryNative.Equip(a.Oid, a.Mask); break;
-            case InvActKind.Unequip: InventoryNative.Unequip(a.Oid, a.X, wireY); break;
+            case InvActKind.Unequip: InventoryNative.Unequip(a.Oid, a.X, wireY, a.Other != 0 ? a.Other : InventoryNative.PlayerId()); break;
             case InvActKind.Move: InventoryNative.Move(a.Oid, a.X, wireY, InventoryNative.PlayerId()); break;
             case InvActKind.Take:
                 InventoryNative.Move(a.Oid, a.X, wireY, a.X == InventoryWindow.AutoCell ? InventoryModel.Invalid : InventoryNative.PlayerId());
                 break;
             case InvActKind.Put: InventoryNative.Move(a.Oid, a.X, wireY, a.Other); break;
+            case InvActKind.Buy: InventoryNative.Buy(a.Oid, a.X, wireY); break;
             case InvActKind.Merge: InventoryNative.Merge(a.Oid, a.Other); break;
             case InvActKind.Split: InventoryNative.Split(a.Oid, a.X); break;
-            case InvActKind.Use: InventoryNative.Use(a.Oid, a.X, a.Y); break;
+            case InvActKind.Use: InventoryNative.DoubleClick(a.Oid); break;
             case InvActKind.Radial:
                 InventoryNative.Radial(a.Oid, a.X, a.Y, _inv.Loot.Find(a.Oid) < 0 ? -1
                                                      : _inv.Loot.IsItem ? InventoryNative.RadialPossessed : InventoryNative.RadialGround);
@@ -289,7 +315,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         int want = m.Want(first, last, now, Ticks(DwellSec));
         if (want < 0) return;
         int fwd = ((want - m.EnginePage) % m.Pages + m.Pages) % m.Pages, back = m.Pages - fwd;
-        if (ExtenderLog.Enabled) _log?.Info($"[inv] loot page {m.EnginePage} -> {want}");
+        _log?.Info($"[inv] loot page {m.EnginePage} -> {want}");
         if (fwd == 0) { InventoryNative.LootStep(panel, true); InventoryNative.LootStep(panel, false); }
         else for (int i = Math.Min(fwd, back); i > 0; i--) InventoryNative.LootStep(panel, fwd <= back);
         m.Ask(want, now);
@@ -297,6 +323,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
     private static void Draw()
     {
+        if (!GameGate.InModule) _inv.WornUnsent();
         if (!_inv.Open) return;
         if (!GameGate.InGame) { Close(notify: false); return; }
         if (_masterOff) { _masterOff = false; Close(notify: true); return; }
@@ -357,6 +384,17 @@ public sealed unsafe partial class InventoryService : IExtenderService
         TextRig.DrawBatch(_lootOver.AsSpan(), _lootOver.VertexCount, clip: true, cx: lx, cy: ly, cw: lw, ch: lh);
         TextRig.DrawBatch(_over.AsSpan(), _over.VertexCount);
         if (_inv.DragIcon(out InvIcon d)) RadialIcons.Draw((IntPtr)d.Oid, d.X, d.Y, d.W, d.H, d.Alpha, d.CellsW, d.CellsH);
+    }
+
+    /// <summary>Over every window and NUI: the item tooltip, which must not stay in the inventory's own band.</summary>
+    private static void DrawTip()
+    {
+        if (!_inv.Open || !GameGate.InGame || _text == null || _small == null || Native.ModalPanelUp()) return;
+        VertexBatch b = _inv.TipBatch ??= new VertexBatch(_text.SolidU, _text.SolidV);
+        b.Reset(_text.SolidU, _text.SolidV);
+        b.Outline = Halo;
+        _inv.DrawTip(b, _small);
+        TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }
 
     /// <summary>The <c>inventory.outline</c> halo radius at the window's text size.</summary>

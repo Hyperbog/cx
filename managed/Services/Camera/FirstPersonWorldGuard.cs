@@ -136,6 +136,10 @@ internal static class FirstPersonWorldGuard
     private static bool Finite(Vector3 v) =>
         float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 
+    // Local classifier for the legacy eye guard; CX no longer exposes this on SceneRay.
+    private static bool IsCreature(IntPtr gob) =>
+        gob != IntPtr.Zero && new Gob(gob).ExternalType == EngineLayout.GobKindCreature;
+
     private static bool OwnedAttachment(IntPtr gob, IntPtr playerGob)
     {
         if (gob == IntPtr.Zero || playerGob == IntPtr.Zero) return false;
@@ -200,7 +204,7 @@ internal static class FirstPersonWorldGuard
                     if (!SceneRay.Cast(scene, from, to, playerGob, out Vector3 hit,
                                        out IntPtr gob, statics: true)) { _noHit++; break; }
                     if (!Finite(hit)) { _badPose++; break; }
-                    if (SceneRay.IsCreature(gob) || OwnedAttachment(gob, playerGob))
+                    if (IsCreature(gob) || OwnedAttachment(gob, playerGob))
                     {
                         _ignored++;
                         from = hit + dir * SceneRay.Nudge;

@@ -6,8 +6,9 @@ namespace CX.Framework;
 
 /// <summary>How the panel renders a knob (ADR 0025). A Button has no value and is never persisted; a Link is
 /// an address the row copies to the clipboard on press (spec §3), never persisted either. A List holds a
-/// <see cref="TextList"/>: one text box per item and a trailing box that adds one.</summary>
-public enum KnobKind { Toggle, Slider, Dropdown, Swatch, Button, Text, Link, List }
+/// <see cref="TextList"/>: one text box per item and a trailing box that adds one. A Key row binds the key or thumb
+/// button pressed while it waits, and reads Unbound when empty.</summary>
+public enum KnobKind { Toggle, Slider, Dropdown, Swatch, Button, Text, Link, List, Key }
 
 /// <summary>Who sees a knob: a User row (help mandatory), a collapsed Advanced row, a chat command and
 /// <c>/knobs</c> line only, or persisted state with no surface at all.</summary>
@@ -41,6 +42,13 @@ public abstract class Knob
     /// <summary>When set and false, the panel lays out no row for this knob; chat and cx.cfg still reach it. Read
     /// at each layout, which a press that changes it triggers.</summary>
     public Func<bool>? ShowIf;
+    /// <summary>A line the panel shows under the row's label while it returns text, on any tier; null says nothing.
+    /// Read at each layout, so a note never changes the knob's value or what the file keeps.</summary>
+    public Func<string?>? Note;
+    /// <summary>Where a <see cref="Note"/> breaks to a new line.</summary>
+    public const char NoteBreak = '\n';
+    /// <summary>The label the panel shows in place of <see cref="Label"/> while set, read at each layout.</summary>
+    public Func<string>? Caption;
     /// <summary>Placeholder an empty box shows: a List's add box. "" when none.</summary>
     public string Hint { get; init; } = "";
     /// <summary>Layout-affecting: only the Dropdown factory can set it, so the panel never has to re-lay
@@ -48,6 +56,12 @@ public abstract class Knob
     public bool Layout { get; }
     /// <summary>Side effect after a set (on the setter's thread); a Button's press.</summary>
     public Action? Changed;
+    /// <summary>Whether a text row's value binds a press code: set on every key setting typed as text, so a key row can
+    /// name the one already using a key. Null on a knob that binds no key and on a press-to-bind row.</summary>
+    internal Func<string, int, bool>? BindsKey;
+    /// <summary>Key rows sharing one non-null name bind one key between them with no clash: each camera mode's cursor
+    /// key, as only the mode in use reads its own.</summary>
+    internal string? KeyPeers;
     /// <summary>A row that exists but cannot be edited yet: the panel
     /// greys it and ignores its presses; chat and the file still read it.</summary>
     public bool Disabled;
@@ -163,6 +177,8 @@ public sealed class Knob<T> : Knob
     /// <summary>A Dropdown whose values are found at runtime: any text its parser accepts is a value, listed or not
     /// (the file may name one before it is found), and <see cref="Offer"/> replaces the list.</summary>
     public bool Open { get; }
+    /// <summary>A server may hold this dropdown only at a value it lists now, though the player's own file may name any.</summary>
+    public bool HoldsListedOnly { get; internal set; }
 
     private T _bound;
     private T[]? _rungs;
@@ -200,6 +216,7 @@ public sealed class Knob<T> : Knob
     public override bool Enforce(string raw)
     {
         if (!Persisted || !TryParse(raw, out T v)) return false;
+        if (HoldsListedOnly && Array.IndexOf(Values, v) < 0) return false;
         if (!Enforced) _user = V;
         Enforced = true;
         V = v;

@@ -63,6 +63,9 @@ public struct HitQuery
     /// <summary>Isotropic box expansion for box-only mode -- the engine's <c>g_HitCheckBoxExpansion</c>
     /// global (<c>AurSetHitcheckBoxExpansion</c>), which widens a creature's pick box.</summary>
     public Vector3 BoxExpand;
+    /// <summary>Cast through every water part (<see cref="HitTest.IsWater"/>): a foot's floor cast wants the bed
+    /// under the surface, not the surface. No engine field: no game cast sets it.</summary>
+    public bool PassWater;
 
     /// <summary>Every surface admitted.</summary>
     public const ulong All = ulong.MaxValue;
@@ -82,8 +85,7 @@ public struct HitQuery
         Ground = HitTest.GroundPlane,
     };
 
-    /// <summary>A geometry cast (camera spring arm, footstep, item drop): triangles, no triggers, statics as
-    /// the caller asks.</summary>
+    /// <summary>A geometry cast (footstep, item drop): triangles, no triggers, statics as the caller asks.</summary>
     public static HitQuery Ray(DbId scene, Vector3 from, Vector3 to, bool statics = false) => new()
     {
         Scene = scene, From = from, To = to, SurfaceMask = NoTriggers,
@@ -455,10 +457,13 @@ public static class HitTest
     private static bool TestObject(in HitQuery q, bool statics, int o, ref Vector3 to, ref HitResult r,
                                    ref int hit)
     {
-        if (!SphereHit(q.From, to, SceneDb.HitObjSphereC[o], SceneDb.HitObjSphereR[o])) return false;
+        // A box pick widens each part box by the margin along the part's own axes, so the rejects widen by its
+        // length: the most that margin can reach along any world axis.
+        float m = q.BoxOnly ? q.BoxExpand.Length() : 0f;
+        if (!SphereHit(q.From, to, SceneDb.HitObjSphereC[o], SceneDb.HitObjSphereR[o] + m)) return false;
         Vector3 lo = SceneDb.HitObjBMin[o], hi = SceneDb.HitObjBMax[o];
         if (lo.X > hi.X) return false;
-        if (!BoxHit(q.From, to, lo, hi)) return false;
+        if (!BoxHit(q.From, to, lo - new Vector3(m), hi + new Vector3(m))) return false;
 
         // A text gob's hit test is its OWN, not its parts': StringGob::HitCheck @0x492920 polyhits the quad, and
         // only on a quad hit casts on into the models riding its visible lines. A GUI list row has no parts at
@@ -582,6 +587,7 @@ public static class HitTest
         // HitPartOnBSPNode @0x47b790: triggers with no gate, the static trimesh parts behind
         // hitcheck_static_trimesh_parts (0 by default), the tile walkmesh behind hitcheck_static_bsp_parts (1).
         if (statics && !(trigger || (walkmesh ? q.WalkMesh : q.StaticPlaceables))) return false;
+        if (q.PassWater && IsWater(p)) return false;
 
         Vector3 from = q.From, end = to;
         if (statics && walkmesh && !WalkCells.Clip(p, ref from, ref end)) return false;
@@ -599,7 +605,7 @@ public static class HitTest
             float ts = Scale(SceneDb.PartWorld[p]);
             Vector3 ta = a * ts, tb = b * ts;
             if (!BoxHit(ta, tb, bmin, bmax)) return false;
-            int tf = MeshBvh.For(nd.Mesh).Cast(ta, ref tb, 1f, HitQuery.All, out Vector3 tn);
+            int tf = MeshBvh.CastMesh(nd.Mesh, ta, ref tb, 1f, HitQuery.All, out Vector3 tn);
             if (tf < 0) return false;
             // The trigger arm writes the point, the surface bit and the payload, and never touches the face
             // index -- it does not ClearOutput either, so the caller's -1 is what the game reads back.
@@ -663,7 +669,7 @@ public static class HitTest
             // The surface mask is NOT consulted here, and that is the engine's behaviour, not an oversight:
             // only HitCheckAABBnode @0x43da50 tests it, so a plain PartTriMesh's triangles are hit whatever
             // the mask says. A walkmesh part (PartAABB) is the one that filters.
-            f = MeshBvh.For(HitBounds.Geometry(p, nd.Mesh)).Cast(a, ref b, 1f, HitQuery.All, out _);
+            f = MeshBvh.CastMesh(HitBounds.Geometry(p, nd.Mesh), a, ref b, 1f, HitQuery.All, out _);
             if (f < 0) return false;
             // The triangle arm ClearOutputs and then writes only the two points: no normal (the 7-argument
             // polyhit has none to give), no surface bit, and the face index stays at ClearOutput's -1.
@@ -674,6 +680,10 @@ public static class HitTest
         Accept(p, ref to, ref r, b, nrm, f, surf, 0, localPoint: true);
         return true;
     }
+
+    /// <summary>Is part <paramref name="p"/> water by its content (<see cref="DrawRecipe.WaterContent"/>)? A graphics
+    /// option changes how water draws, never where a foot stands.</summary>
+    internal static bool IsWater(int p) => SceneDb.PartRecipe[p] is int r and >= 0 && DrawRecipe.WaterContent(r);
 
     /// <summary>The uniform scale a part's world matrix carries -- the engine's accumulated scale argument.
     /// An Aurora transform is restricted to a uniform scale, so one row length is the whole answer.</summary>

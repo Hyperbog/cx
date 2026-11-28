@@ -36,7 +36,7 @@ internal struct SsaoBlock
     }
 }
 
-/// <summary>Screen-space ambient occlusion as a LIGHTING INPUT, not a post stage (ADR 0056). The client's SSAO
+/// <summary>Screen-space ambient occlusion as a LIGHTING INPUT, not a post stage (ADR 0061). The client's SSAO
 /// option is bit 0 of <c>Camera::m_nFramebufferEffectsEnabled</c>; vanilla runs its pass over the finished
 /// frame and darkens direct light with it, while Alloy computes horizon-based visibility (GTAO) from the depth
 /// prepass and scales the lit stage's ambient and direct terms by it. <c>/ao direct</c> is the direct share.</summary>
@@ -124,8 +124,8 @@ internal static unsafe class SsaoPass
         {
             string fs = ShaderStages.Source(ShdSsaoFs), bl = ShaderStages.Source(ShdSsaoBlurFs);
             check.Expect(fs.Contains("float CxViewDist(float depth)") && bl.Contains("float CxViewDist(float depth)"), "both stages carry the reconstruction");
-            check.Expect(ShaderContract.SlotSafe(fs, "uDepth") && ShaderContract.SlotSafe(bl, "uSrc", "uDepth")
-              && ShaderContract.SlotSafe(AccumFs, "uSrc", "uHist", "uDepth"), "the samplers the C# side binds are declared");
+            check.Expect(RendererContract.SlotSafe(fs, "uDepth") && RendererContract.SlotSafe(bl, "uSrc", "uDepth")
+              && RendererContract.SlotSafe(AccumFs, "uSrc", "uHist", "uDepth"), "the samplers the C# side binds are declared");
             check.Expect(ShaderSource.Get("cx_ssaolib.glsl").Contains($"layout(binding = {SlotDepth}) uniform sampler2D uDepth;")
               && SsaoBlurFs.Contains($"layout(binding = {SlotSrc}) uniform sampler2D uSrc;")
               && AccumFs.Contains($"layout(binding = {SlotSrc}) uniform sampler2D uSrc;")
@@ -149,7 +149,7 @@ internal static unsafe class SsaoPass
             check.Expect(AlloyRenderer.OwnedLitFsMain.Contains("float dirOcc = mix(1.0, screenAo, uAoDirect);")
               && AlloyRenderer.OwnedLitFsMain.Contains("vec3 diffuse = (sun + sunSss + point) * dirOcc;"),
               "/ao direct is the only route to the DIRECT terms, and it spends the screen-space term alone: an AO map stays on the ambient");
-            check.Expect(Ao.Direct.Default == 1f, "...and it ships at 1, so a lit corner shows its occlusion (ADR 0056)");
+            check.Expect(Ao.Direct.Default == 1f, "...and it ships at 1, so a lit corner shows its occlusion (ADR 0061)");
             check.Expect(AlloyRenderer.OwnedLitFsMain.Contains("bool aoMine = uSsaoOn > 0 && aoDz < CX_AO_DEPTH_EPS + 0.5 * aoSlope;")
               && AlloyRenderer.OwnedLitFsMain.Contains("if (aoMine) screenAo =") && AlloyRenderer.OwnedLitFsMain.Contains("float occl = screenAo;"),
               "the fetch is per FRAGMENT: the pixel's occlusion must have been computed from this surface's own depth, "

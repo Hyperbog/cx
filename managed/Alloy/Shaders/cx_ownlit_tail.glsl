@@ -71,7 +71,7 @@
     // `(1.0 - fEnvironmentSpecularity) * (AmbientLight + DiffuseLight)`
     // ponytail: the sheen takes no ambient term (Filament's needs a DFG table of its own); cloth reads by
     // its direct rim, and a sheen that wants presence in shade is the table's cue.
-    vec3 total = (ambient + diffuse * matDiffuse) * (kd * coatT * wxTransmit) + d.emi.rgb;
+    vec3 total = CxLitFloor((ambient + diffuse * matDiffuse) * (kd * coatT * wxTransmit) + d.emi.rgb);
     // 9 = the LIGHT arriving here, with no albedo on it: vanilla's TotalLight, the value
     //     inc_lighting.shd multiplies ColorIO by. Paired with 31 it splits "the light is short"
     //     from "the surface is dark", which no composite frame can do.
@@ -85,11 +85,16 @@
     // and dividing by it drew every cutout's and decal's graded edge as a rim of highlight up to ten times over.
     float partA = d.rot.w;
     if (partA < 1.0 && partA > 0.001) specLight /= max(partA, 0.1);
-    vec3 lit = albedo * total + specLight;
+    // a negative light's highlight is signed too (stock's SpecularLight); the framebuffer floors what is left
+    vec3 lit = CxLitFloor(albedo * total + specLight);
     // ADR 0026: CxEmissiveStrength (KHR_materials_emissive_strength) scales the map into HDR, where the
     // bloom can see it; undeclared (-1) and the engine model take it at 1.
     if ((slots & CX_SLOT_ILLUM) != 0)
         lit += CxLinear(textureGrad(uIllumTex, uv, tapDx, tapDy).rgb) * (uMaterial.x > 0.5 && d.ext2.x >= 0.0 ? d.ext2.x : 1.0);
+#ifdef CX_CONTENT_SELFILLUM
+    // a content stage's own self-illumination (cx_content_f), linear, where the map's lands
+    lit += cxSelfIllum;
+#endif
     // ordering: the reflection weights below feed the screen march and the G-buffer, so they scale with the same amount
     float ownLook;
     lit = CxSilhouetteApply(CxSilhouetteSurface(lit, albedo, N, V, vWorld, CxSilhouetteAmount(slots), CxClock() * 0.001), ownLook);
@@ -189,6 +194,9 @@
     // CX-303: what a content stage does after its ApplyStandardShader, on the colour that call hands back in the
     // engine: lit, dissolved and fogged, in display space (CxHostPost converts both ways)
     outC = CxHostPost(outC);
+#endif
+#ifdef CX_GLOW_WRITE
+    outC.rgb = CxDisplay(outC.rgb);
 #endif
     frag = CxOitOut(outC);
 }

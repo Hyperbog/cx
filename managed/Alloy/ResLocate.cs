@@ -39,6 +39,31 @@ internal static unsafe class ResLocate
     /// <summary>The live <c>CExoResMan*</c>, or zero.</summary>
     internal static IntPtr ResMan => _resManSym == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)_resManSym;
 
+    /// <summary>Every resref of <paramref name="resType"/> the resource manager lists, lower case, each once; empty when it
+    /// cannot be asked. Main thread, outside any resman hook.</summary>
+    internal static List<string> OfType(ushort resType)
+    {
+        var ids = new List<string>();
+        if (EngineFn.ResManGetResOfType == null || EngineFn.ExoStringListCount == null || EngineFn.ExoStringListGet == null
+            || EngineFn.ExoStringListDtor == null || EngineFn.OperatorDelete == null || !Attach(out _) || ResMan == IntPtr.Zero) return ids;
+        IntPtr list = EngineFn.ResManGetResOfType(ResMan, resType, 0);
+        if (list == IntPtr.Zero) return ids;
+        int n = EngineFn.ExoStringListCount(list);
+        for (int i = 0; i < n; i++)
+        {
+            IntPtr str = EngineFn.ExoStringListGet(list, i);
+            byte* text = str == IntPtr.Zero ? null : *(byte**)str;
+            if (text == null) continue;
+            int len = 0;
+            while (len < 16 && text[len] != 0) len++;
+            string name = System.Text.Encoding.ASCII.GetString(text, len).ToLowerInvariant();
+            if (!ids.Contains(name)) ids.Add(name);
+        }
+        EngineFn.ExoStringListDtor(list);
+        EngineFn.OperatorDelete(list);
+        return ids;
+    }
+
     /// <summary>Resolve the two globals. Idempotent: every consumer calls it, the first one does the work.
     /// <paramref name="why"/> is the caller's refusal line when this answers false.</summary>
     internal static bool Attach(out string? why)
@@ -223,6 +248,33 @@ internal static unsafe class ResLocate
         // A CExoString is {char* buf; int len; int cap}; ResolveFileName only reads it, so a forged shell serves.
         ExoStringRec shell = new() { Buf = buf, Len = (uint)n };
         return Resolve((IntPtr)(&shell), resType);
+    }
+
+    /// <summary>The bytes of <paramref name="resref"/><paramref name="ext"/> (<c>".mdl"</c>, <c>".shd"</c>) as the engine
+    /// itself reads them -- <c>AurResGet</c>, so the resource manager builds its own typed <c>CRes</c> -- or null. MAIN
+    /// THREAD. ponytail: the <c>Resources</c> trio must run back to back, with no engine call between.</summary>
+    internal static byte[]? EngineRead(string resref, string ext)
+    {
+        AurResGetFn get = EngineFn.AurResGet;
+        AurResGetDataFn data = EngineFn.AurResGetData;
+        AurResFreeFn free = EngineFn.AurResFree;
+        if (get == null || data == null || free == null || resref.Length is 0 or > ResRefChars || ext.Length > 7) return null;
+        Span<byte> nameBuf = stackalloc byte[ResRefChars + 1];
+        Span<byte> extBuf = stackalloc byte[8];
+        nameBuf[System.Text.Encoding.ASCII.GetBytes(resref, nameBuf)] = 0;
+        extBuf[System.Text.Encoding.ASCII.GetBytes(ext, extBuf)] = 0;
+        fixed (byte* name = nameBuf)
+        fixed (byte* x = extBuf)
+        {
+            int size = 0;
+            IntPtr handle = get(name, x, &size, 1);
+            if (handle == IntPtr.Zero || size <= 0) return null;
+            byte* bytes = data(size);
+            byte[]? copy = null;
+            if (bytes != null) { copy = new byte[size]; Marshal.Copy((IntPtr)bytes, copy, 0, size); }
+            free(handle);
+            return copy;
+        }
     }
 
     /// <summary>One <c>CExoAliasList::ResolveFileName</c>: an alias name plus a restype to an absolute

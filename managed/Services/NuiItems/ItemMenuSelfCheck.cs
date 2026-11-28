@@ -9,19 +9,31 @@ namespace CX.Services.NuiItems;
 /// </summary>
 internal static class ItemMenuSelfCheck
 {
+    /// <summary>Runs at service start, so nothing it does may reach the server or the session's windows: a pick or a
+    /// close sends through a no-op, and the clicks meet only the menu's own window.</summary>
     public static void Run(ExtenderLog log)
     {
         var check = new Checker(log, "ItemMenuSelfCheck");
-        Rows(check);
-        Order(check);
-        Refusals(check);
-        Closes(check);
-        AtThePointer(check);
-        AboveNui(check);
-        NuiLook(check);
-        ServerLook(check);
-        ServerLayout(check);
-        OpeningRelease(check);
+        var send = ServerPolicy.Send;
+        ServerPolicy.Send = static (_, _) => { };
+        try
+        {
+            CX.Ui.UiHost.Alone(() =>
+            {
+                if (ItemMenuService.MenuWindow is { } w) CX.Ui.UiHost.Register(w);
+                Rows(check);
+                Order(check);
+                Refusals(check);
+                Closes(check);
+                AtThePointer(check);
+                AboveNui(check);
+                NuiLook(check);
+                ServerLook(check);
+                ServerLayout(check);
+                OpeningRelease(check);
+            });
+        }
+        finally { ServerPolicy.Send = send; }
         log.Info(check.Ok ? "ItemMenuSelfCheck: passed" : "ItemMenuSelfCheck: FAILED");
     }
 
@@ -93,7 +105,7 @@ internal static class ItemMenuSelfCheck
         m.Set("open", "200;200");
         ItemMenuService.Show(m, atlas, 1920, 1080);
         check.Expect(ItemMenuService.IsOpen, "the declared menu opens");
-        check.Expect(CX.Ui.UiHost.HitTest(205, 205)?.Layer == CX.Ui.UiLayer.AboveNui, "the menu draws above every NUI window, so the inventory cannot cover it");
+        check.Expect(CX.Ui.UiHost.HitTest(205, 205)?.Band == CX.Ui.UiLayer.Popup, "the menu draws in the popup band, above every NUI window, so the inventory cannot cover it");
 
         var sent = new System.Collections.Generic.List<string>();
         var was = ServerPolicy.Send;

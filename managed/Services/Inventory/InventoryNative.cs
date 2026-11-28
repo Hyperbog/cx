@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Camera;
 using CX.Services.Radial;
 
 namespace CX.Services.Inventory;
@@ -15,7 +16,7 @@ internal enum WorldKind { None, Ground, Object }
 internal readonly record struct WorldHit(WorldKind Kind, uint Oid, int Type, System.Numerics.Vector3 Point);
 
 /// <summary>
-/// The inventory window's engine side: the <c>SetInventoryVisible</c> hook, the backpack set learned from
+/// The inventory window's engine side: the <c>SetInventoryVisible</c> funnel, the key, toggle, level-up and possess hooks, the backpack set learned from
 /// <c>CGuiMultiPageMultiInvbox::AddItem</c>, the per-frame copy of items / equip slots / gold / weight into the
 /// <see cref="InventoryModel"/>, the vanilla panel's own labels (filled by <c>SetCharacterData</c>, side-effect free on
 /// the player's own panel), and the stock senders. Nothing is held across a frame: every object is re-resolved by id.
@@ -23,9 +24,22 @@ internal readonly record struct WorldHit(WorldKind Kind, uint Oid, int Type, Sys
 internal static unsafe class InventoryNative
 {
     private static ExtenderLog? _log;
-    private static InvSetInventoryVisibleFn _visibleOrig;
-    private static InvboxAddItemFn* _addSlot;
-    private static InvContainerPagenumFn _pagenumOrig;
+    /// <summary>The engine functions the hooks replace, installed once at attach and never reset, and whether the key or a
+    /// level-up is being handled, which tells their <c>ToggleDisplay</c> calls from a store's show.</summary>
+    private sealed class HookState
+    {
+        public InvSetInventoryVisibleFn VisibleOrig;
+        public InvToggleDisplayFn ToggleOrig;
+        public InvHandleInvButtonFn KeyOrig;
+        public InvCloseForLevelupFn LevelupOrig;
+        public SendPossessFamiliarFn PossessOrig;
+        public InvboxAddItemFn* AddSlot;
+        public InvContainerPagenumFn PagenumOrig;
+        public NwcCreatureEquipFn* EquipSlot;
+        public bool KeyDown, LevelingUp;
+    }
+
+    private static readonly HookState _hooks = new();
     private static bool _ready, _seenFull, _modelFull;
     /// <summary>Backpack ids remembered at most: a hostile or broken stream cannot grow the set without bound.</summary>
     private const int MaxSeen = InventoryModel.MaxItems * 4;
@@ -35,6 +49,8 @@ internal static unsafe class InventoryNative
     /// player still carries unequipped, and per page by <see cref="PruneBagPage"/>.</summary>
     private static readonly Dictionary<uint, int> _seen = new();
     private static readonly uint[] _drop = new uint[InventoryModel.MaxItems];
+    /// <summary><see cref="Fill"/>'s per-frame slot box ids and the ids the paper doll shows, in <see cref="InventoryModel.Slots"/> order.</summary>
+    private static readonly uint[] _boxIds = new uint[InventoryModel.Slots.Length], _wornIds = new uint[InventoryModel.Slots.Length];
     /// <summary>What <see cref="Fill"/> last saw of gold / weight / worn items: a change re-runs the stock label fill.</summary>
     private static long _statSig = long.MinValue;
     /// <summary>Order-independent digest of the backpack (ids, cells, stacks): the set's enumeration order moves on every
@@ -50,7 +66,9 @@ internal static unsafe class InventoryNative
 
     private static readonly string[] Needed =
     {
-        SymbolMap.InvSetInventoryVisible, SymbolMap.InvSetCharacterData, SymbolMap.GetInventoryPanel, SymbolMap.InvboxAddItem,
+        SymbolMap.InvSetInventoryVisible, SymbolMap.InvToggleDisplay, SymbolMap.InvHandleInvButton, SymbolMap.InvCloseForLevelup,
+        SymbolMap.SendPossessFamiliar, SymbolMap.RulesetIntEntry, SymbolMap.InvSetCharacterData, SymbolMap.GetInventoryPanel, SymbolMap.InvboxAddItem,
+        SymbolMap.InvGetEquipSlot, SymbolMap.PlayGuiSound, SymbolMap.InvboxHandleDoubleClick,
         SymbolMap.GetGameObject, SymbolMap.AppManager, SymbolMap.Rules, SymbolMap.GetBaseItem,
         SymbolMap.SendInvEquip, SymbolMap.SendInvUnequip, SymbolMap.SendInvRepositoryMove, SymbolMap.SendInvDrop,
         SymbolMap.SendGuiInvStatus, SymbolMap.SendGuiInvSelectPanel, SymbolMap.SendInputUseObject, SymbolMap.SendInputMergeItem,
@@ -59,9 +77,10 @@ internal static unsafe class InventoryNative
         SymbolMap.SendBarterStart, SymbolMap.SendInputUseItem, SymbolMap.SendGoldTransfer,
         SymbolMap.QuickButtonSetItem, SymbolMap.ItemPlayDropSound,
         SymbolMap.InvSetContainerGuiVisible, SymbolMap.InvContainerPageUp, SymbolMap.InvContainerPageDown, SymbolMap.InvContainerPagenum,
+        SymbolMap.NwcCreatureEquip,
     };
 
-    /// <summary>Resolve, then install the funnel hook, the repository chain and the container page-count hook. False =
+    /// <summary>Resolve, then install the funnel hook, the key and toggle hooks, the level-up and possess hooks, the repository and slot-fill chains and the container page-count hook. False =
     /// every piece stands down together: a half-live inventory is not a state this ships in.</summary>
     public static bool Attach(ExtenderLog log, HookService hooks)
     {
@@ -69,16 +88,31 @@ internal static unsafe class InventoryNative
         if (!SymbolMap.Require(log, "InventoryService", Needed)) return false;
         if (!EngineLayout.Require(log, "InventoryService", "CPanelInventory", "CPanelInvEquip", "CGuiLabel", "CNWCItem",
                                   "CNWCCreature", "CNWBaseItem", "CNWRules", "CGameObject", "CNWCObject", "CGuiMan", "CHitInfo", "CPanelQuickBar", "CGuiInGame",
-                                  "CGuiContainer")) return false;
-        _visibleOrig = hooks.InstallInvSetInventoryVisible(&OnSetInventoryVisible);
-        _addSlot = hooks.ChainInvboxAddItem(&OnAddItem, 50);
-        _pagenumOrig = hooks.InstallInvContainerPagenum(&OnContainerPagenum);
-        _ready = _visibleOrig != null && _addSlot != null && _pagenumOrig != null;
-        if (!_ready) log.Info("InventoryService: SetInventoryVisible, AddItem or SetContainerPagenumVisible did not hook");
+                                  "CGuiContainer", "CGuiPanel", "CGuiInvbox")) return false;
+        _hooks.VisibleOrig = hooks.InstallInvSetInventoryVisible(&OnSetInventoryVisible);
+        _hooks.ToggleOrig = hooks.InstallInvToggleDisplay(&OnToggleDisplay);
+        _hooks.KeyOrig = hooks.InstallInvHandleInvButton(&OnInvButton);
+        _hooks.LevelupOrig = hooks.InstallInvCloseForLevelup(&OnCloseForLevelup);
+        _hooks.PossessOrig = hooks.InstallSendPossessFamiliar(&OnPossessFamiliar);
+        _hooks.AddSlot = hooks.ChainInvboxAddItem(&OnAddItem, 50);
+        _hooks.PagenumOrig = hooks.InstallInvContainerPagenum(&OnContainerPagenum);
+        _hooks.EquipSlot = hooks.ChainNwcCreatureEquip(&OnEquipToSlot, 50);
+        _ready = _hooks.VisibleOrig != null && _hooks.ToggleOrig != null && _hooks.KeyOrig != null && _hooks.LevelupOrig != null
+              && _hooks.PossessOrig != null && _hooks.AddSlot != null && _hooks.PagenumOrig != null && _hooks.EquipSlot != null;
+        if (!_ready) log.Info("InventoryService: a hook did not install");
         return _ready;
     }
 
     // ---- hooks ----
+
+    /// <summary>Every slot fill, the server's equip result among them: with the CX inventory on, the item learns its slot
+    /// before the engine wears it. Off, the engine runs as stock.</summary>
+    [UnmanagedCallersOnly]
+    private static void OnEquipToSlot(IntPtr creature, uint slot, IntPtr item)
+    {
+        if (InventoryKnobs.Enabled.V) WornSlot.Stamp(item, slot);
+        (*_hooks.EquipSlot)(creature, slot, item);
+    }
 
     [UnmanagedCallersOnly]
     private static void OnSetInventoryVisible(IntPtr panel, int show, int notify, uint oid)
@@ -88,8 +122,74 @@ internal static unsafe class InventoryNative
             InventoryService.OnSetVisible(show != 0, notify != 0);
             return;
         }
-        if (show != 0) InventoryService.Yield();
-        _visibleOrig(panel, show, notify, oid);
+        if (show != 0)
+        {
+            _log?.Info($"[inv] stock panel shown (0x{oid:x})");
+            InventoryService.Yield();
+        }
+        _hooks.VisibleOrig(panel, show, notify, oid);
+    }
+
+    /// <summary>The inventory key: its <c>ToggleDisplay</c> toggles the CX window, where every other caller's shows it.</summary>
+    [UnmanagedCallersOnly]
+    private static void OnInvButton(IntPtr gui)
+    {
+        _hooks.KeyDown = true;
+        _hooks.KeyOrig(gui);
+        _hooks.KeyDown = false;
+    }
+
+    /// <summary>A show of the player's own hidden panel reaches the CX window, as the Linux body's show call does, since
+    /// Windows inlines that call: the key toggles it, store setup opens it, a level-up (which closed it) leaves it shut.
+    /// A shown panel, or a possessed familiar the ruleset refuses, keeps the stock toggle.</summary>
+    [UnmanagedCallersOnly]
+    private static void OnToggleDisplay(IntPtr panel)
+    {
+        if (InventoryService.Ours(panel, 1, InventoryModel.Invalid) && !new CGuiPanel(panel).Shown && !FamiliarRefused())
+        {
+            if (_hooks.LevelingUp) return;
+            _log?.Info(_hooks.KeyDown ? "[inv] key toggles the CX window" : "[inv] stock show call reaches the CX window");
+            InventoryService.OnSetVisible(show: true, notify: _hooks.KeyDown);
+            return;
+        }
+        _hooks.ToggleOrig(panel);
+    }
+
+    /// <summary>A level-up shuts the CX window as it shuts a shown stock panel, which the CX window never registers as.</summary>
+    [UnmanagedCallersOnly]
+    private static void OnCloseForLevelup(IntPtr gui)
+    {
+        CloseFor("[inv] level-up begins");
+        _hooks.LevelingUp = true;
+        _hooks.LevelupOrig(gui);
+        _hooks.LevelingUp = false;
+    }
+
+    /// <summary>Possessing a familiar shuts the CX window first, as it shuts a shown stock panel.</summary>
+    [UnmanagedCallersOnly]
+    private static void OnPossessFamiliar(IntPtr msg)
+    {
+        CloseFor("[inv] possessing a familiar");
+        _hooks.PossessOrig(msg);
+    }
+
+    /// <summary>Shut the CX window, telling the server, as a stock caller shuts a shown stock panel.</summary>
+    private static void CloseFor(string why)
+    {
+        _log?.Info(why);
+        InventoryService.OnSetVisible(show: false, notify: true);
+    }
+
+    /// <summary><c>ALL_ASSOCIATES_CAN_INTERACT</c>'s ruleset key, the FNV-1a-64 hash of its name, which the stock key reads.</summary>
+    private const ulong AllAssociatesCanInteract = 0x65450e9db61e0246; // not-an-offset: a hash of a ruleset entry's name
+
+    /// <summary>The player controls a possessed familiar and the ruleset leaves associates' inventories shut: the stock key's refusal.</summary>
+    private static bool FamiliarRefused()
+    {
+        IntPtr cre = Creature(PlayerId());
+        if (cre == IntPtr.Zero || !new CNWCCreature(cre).IsFamiliar) return false;
+        IntPtr rules = Rules();
+        return rules == IntPtr.Zero || new CNWRules(rules).RulesetIntEntry(AllAssociatesCanInteract, 0) == 0;
     }
 
     /// <summary>Make the hidden stock panel the player's, as its own open does (<c>SetInventoryVisible</c> stores the shown
@@ -111,7 +211,7 @@ internal static unsafe class InventoryNative
     {
         if (oid != InventoryModel.Invalid)
         {
-            if (ExtenderLog.Enabled) _log?.Info($"[inv] add oid=0x{oid:x} x={x} y={y} ghost={ghost} stack={StackOf(oid)}");
+            _log?.Info($"[inv] add oid=0x{oid:x} x={x} y={y} ghost={ghost} stack={StackOf(oid)}");
             IntPtr panel = MyPanel();
             bool bag = panel != IntPtr.Zero && box == new CPanelInventory(panel).BackpackGrid.Ptr;
             if (bag && (uint)(y / InventoryModel.Rows) < InventoryModel.Pages) _bagPageSeq[y / InventoryModel.Rows] = ++_bagSeq;
@@ -122,7 +222,7 @@ internal static unsafe class InventoryNative
             }
             else if (!_seenFull) { _seenFull = true; Notice.Show(_log, $"inventory: more than {MaxSeen} item ids seen this session -- new items may not show in the CX window"); }
         }
-        (*_addSlot)(box, oid, x, y, ghost);
+        (*_hooks.AddSlot)(box, oid, x, y, ghost);
     }
 
     /// <summary>The backpack add counter: taken when a page is asked for, it tells what came after.</summary>
@@ -149,7 +249,7 @@ internal static unsafe class InventoryNative
             if (it != IntPtr.Zero && new CNWCItem(it).RepoY / InventoryModel.Rows == page && n < _drop.Length) _drop[n++] = oid;
         }
         for (int i = 0; i < n; i++) _seen.Remove(_drop[i]);
-        if (n > 0 && ExtenderLog.Enabled) _log?.Info($"[inv] bag page {page}: {n} item(s) the server no longer sends, dropped");
+        if (n > 0) _log?.Info($"[inv] bag page {page}: {n} item(s) the server no longer sends, dropped");
     }
 
     private static int StackOf(uint oid)
@@ -170,13 +270,13 @@ internal static unsafe class InventoryNative
     [UnmanagedCallersOnly]
     private static void OnContainerPagenum(IntPtr panel, int show, byte count)
     {
-        _pagenumOrig(panel, show, count);
+        _hooks.PagenumOrig(panel, show, count);
         if (!IsMyPanel(panel)) return;
         if (show == 0) { _pagenumOpening = true; return; }
         if (_pagenumOpening) { _pagenumOpening = false; return; }
         var p = new CPanelInventory(panel);
         _arrivals++; _arrivalOid = p.ContainerOid; _arrivalPage = p.ContainerGrid.Page;
-        if (ExtenderLog.Enabled) _log?.Info($"[inv] loot page {_arrivalPage} arrived (0x{_arrivalOid:x}, {count} pages)");
+        _log?.Info($"[inv] loot page {_arrivalPage} arrived (0x{_arrivalOid:x}, {count} pages)");
     }
 
     // ---- lookups ----
@@ -214,14 +314,40 @@ internal static unsafe class InventoryNative
         return new CGameObject(go).AsNWCItem();
     }
 
+    /// <summary>The CX window covers the pointer while the target cursor grades: <paramref name="obj"/> is the CNWCObject* of
+    /// the item under it, Zero over an empty cell or the frame. Game thread, per frame; allocates nothing.</summary>
+    internal static bool Cover(InventoryWindow w, out IntPtr obj)
+    {
+        obj = IntPtr.Zero;
+        if (!w.Aim(out uint oid)) return false;
+        IntPtr app = App();
+        if (oid == InventoryModel.Invalid || app == IntPtr.Zero || Item(app, oid) == IntPtr.Zero) return true;
+        CNWCObject o = new CGameObject(EngineFn.GetGameObject(app, oid)).AsNWCObject();
+        obj = o.IsNull ? IntPtr.Zero : o.Ptr;
+        return true;
+    }
+
+    /// <summary>Resolve the engine's live target cursor at item <paramref name="oid"/>, as a click on the stock panel's cell
+    /// would: the mode's own allowed types and validation decide, so a spell that cannot take an item stays up. Returns
+    /// what became of the click, for the log.</summary>
+    public static string FireTarget(uint oid)
+    {
+        IntPtr app = App(), mode = TargetFire.Live();
+        if (app == IntPtr.Zero) return "no app";
+        if (mode == IntPtr.Zero) return "no target mode is up";
+        if (Item(app, oid) == IntPtr.Zero) return "not an item";
+        CNWCObject obj = new CGameObject(EngineFn.GetGameObject(app, oid)).AsNWCObject();
+        if (obj.IsNull || !TargetFire.Fire(mode, obj.Ptr)) return "the fire hooks are not up";
+        return TargetFire.Live() == IntPtr.Zero ? "resolved" : "the mode refused it and stays up";
+    }
+
     public static int Mods() => EngineFn.SdlGetModState != null ? EngineFn.SdlGetModState() : 0;
 
     // ---- the per-frame copy ----
 
     /// <summary>Copy the player's inventory into <paramref name="m"/>. Render thread; allocates nothing (the label
-    /// re-read is cold, on a change of gold, weight or worn items only). "Worn" is the creature's own slot array, not
-    /// the item's <c>equipSlot</c>, the stock panel's box field, which is left stale when the appearance update unequips
-    /// before the confirm. A container's items reach the same <c>AddItem</c>; <see cref="EngineLayout.ItemInContainer"/> sends them away.</summary>
+    /// re-read is cold, on a change of gold, weight or worn items only). The paper doll shows what <see cref="WornIds"/>
+    /// picks. A container's items reach the same <c>AddItem</c>; <see cref="EngineLayout.ItemInContainer"/> sends them away.</summary>
     public static void Fill(InventoryModel m)
     {
         IntPtr app = App();
@@ -233,9 +359,11 @@ internal static unsafe class InventoryNative
 
         long sig = c.Gold * 1_000_003L + c.CarriedWeight;
         Span<uint> worn = c.EquippedItems;
+        Boxes(_boxIds);
+        WornIds(_boxIds, worn, _wornIds);
         for (int i = 0; i < InventoryModel.Slots.Length; i++)
         {
-            uint oid = worn[System.Numerics.BitOperations.Log2(InventoryModel.Slots[i].Mask)];
+            uint oid = _wornIds[i];
             sig = sig * 31 + oid;
             IntPtr it = oid == InventoryModel.Invalid ? IntPtr.Zero : Item(app, oid);
             if (it == IntPtr.Zero) { m.Equipped[i] = new InvItem { Oid = InventoryModel.Invalid, X = -1, Y = -1 }; continue; }
@@ -246,7 +374,7 @@ internal static unsafe class InventoryNative
         if (sig != _statSig)
         {
             _statSig = sig; _labelsStale = true;
-            if (ExtenderLog.Enabled) _log?.Info($"[inv] worn/stat change gold={c.Gold} weight={c.CarriedWeight} chest=0x{worn[1]:x}");
+            _log?.Info($"[inv] worn/stat change gold={c.Gold} weight={c.CarriedWeight} chest=0x{worn[1]:x}");
         }
 
         int n = 0, dropped = 0;
@@ -265,7 +393,7 @@ internal static unsafe class InventoryNative
                 if (dropped < _drop.Length) _drop[dropped++] = oid;
                 continue;
             }
-            if (item.Possessor != pid || worn.Contains(oid)) continue;
+            if (item.Possessor != pid || ((ReadOnlySpan<uint>)_wornIds).Contains(oid)) continue;
             if (n >= InventoryModel.MaxItems)
             {
                 if (!_modelFull) { _modelFull = true; Notice.Show(_log, $"inventory: more than {InventoryModel.MaxItems} items carried -- the rest are not shown"); }
@@ -279,6 +407,25 @@ internal static unsafe class InventoryNative
         for (int i = 0; i < dropped; i++) _seen.Remove(_drop[i]);
         m.Count = n;
         if (bag != _bagSig) { _bagSig = bag; m.Epoch++; }
+    }
+
+    /// <summary>Each paper-doll box's item id (<see cref="InventoryModel.Slots"/> order), <c>Invalid</c> for an empty box or no panel.</summary>
+    private static void Boxes(Span<uint> ids)
+    {
+        IntPtr panel = MyPanel();
+        for (int i = 0; i < ids.Length; i++)
+        {
+            CGuiInvbox box = panel == IntPtr.Zero ? default : new CPanelInventory(panel).InvGetEquipSlot((int)InventoryModel.Slots[i].Mask);
+            ids[i] = box.IsNull ? InventoryModel.Invalid : box.ItemId;
+        }
+    }
+
+    /// <summary>The id each paper-doll slot shows (<see cref="InventoryModel.Slots"/> order): the stock panel's slot box, which an
+    /// appearance change leaves filled, else the creature's own slot (<paramref name="worn"/>, by the mask's bit) for a panel never built.</summary>
+    internal static void WornIds(ReadOnlySpan<uint> boxes, ReadOnlySpan<uint> worn, Span<uint> ids)
+    {
+        for (int i = 0; i < ids.Length; i++)
+            ids[i] = boxes[i] != InventoryModel.Invalid ? boxes[i] : worn[System.Numerics.BitOperations.Log2(InventoryModel.Slots[i].Mask)];
     }
 
     /// <summary>One item's contribution to the order-independent backpack digest (a sum of well-mixed terms).</summary>
@@ -314,7 +461,7 @@ internal static unsafe class InventoryNative
             m.Title = Label(p.ContainerTitle);
             m.Pages = LootPages(m, p);
             if (m.Pages > 1) m.Ask(0, now);
-            if (ExtenderLog.Enabled) _log?.Info($"[inv] loot open 0x{oid:x} '{m.Title}' pages={p.ContainerPages} bag={m.IsItem}");
+            _log?.Info($"[inv] loot open 0x{oid:x} '{m.Title}' pages={p.ContainerPages} bag={m.IsItem}");
         }
         if (!m.Open) return;
         CGuiContainer g = p.ContainerGrid;
@@ -393,15 +540,19 @@ internal static unsafe class InventoryNative
     public static void CloseContainer(IntPtr panel)
     {
         if (!ContainerMode(panel)) return;
-        if (ExtenderLog.Enabled) _log?.Info("[inv] loot close (inventory closed over it)");
+        _log?.Info("[inv] loot close (inventory closed over it)");
         new CPanelInventory(panel).InvSetContainerGuiVisible(0, 1, 0, InventoryModel.Invalid);
+    }
+
+    private static IntPtr Rules()
+    {
+        IntPtr rules = Native.Sym(SymbolMap.Rules);
+        return rules == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)rules;
     }
 
     private static IntPtr BaseItems()
     {
-        IntPtr rules = Native.Sym(SymbolMap.Rules);
-        if (rules == IntPtr.Zero) return IntPtr.Zero;
-        IntPtr r = *(IntPtr*)rules;
+        IntPtr r = Rules();
         return r == IntPtr.Zero ? IntPtr.Zero : new CNWRules(r).BaseItems;
     }
 
@@ -415,10 +566,24 @@ internal static unsafe class InventoryNative
             if (!b.IsNull)
             {
                 r.W = Math.Max(1, (int)b.InvSlotWidth); r.H = Math.Max(1, (int)b.InvSlotHeight);
-                r.SlotMask = b.EquipSlots; r.Stackable = b.Stacking > 1; r.Usable = b.Usable != 0;
+                r.SlotMask = b.EquipSlots; r.Stackable = b.Stacking > 1; r.Container = b.Container != 0;
             }
         }
+        r.CastSpell = HasProperty(item, CastSpellProperty);
         return r;
+    }
+
+    /// <summary>The item property type of a cast-spell property (<c>itempropdef.2da</c> row 15), the one the stock
+    /// double-click opens a target cursor for.</summary>
+    private const ushort CastSpellProperty = 15;
+
+    /// <summary>True when one of the item's active properties is of <paramref name="type"/>.</summary>
+    private static bool HasProperty(CNWCItem item, ushort type)
+    {
+        CNWItemProperty props = item.ActiveProperties;
+        if (props.IsNull) return false;
+        for (int i = 0; i < item.ActivePropertyCount; i++) if (props[i].PropertyName == type) return true;
+        return false;
     }
 
     /// <summary>Run the stock <c>SetCharacterData</c> on the (never shown) player panel and read back its AC and
@@ -471,14 +636,14 @@ internal static unsafe class InventoryNative
     /// <summary>The <c>GuiInventory_Status</c> the stock panel owes the server, sent from the CX window in its place.</summary>
     public static void Status(bool visible)
     {
-        if (ExtenderLog.Enabled) _log?.Info($"[inv] status open={visible}");
+        _log?.Info($"[inv] status open={visible}");
         IntPtr msg = Msg();
         if (msg != IntPtr.Zero) EngineFn.SendGuiInvStatus(msg, visible ? 1 : 0, PlayerId());
     }
 
     public static void SelectPanel(int page)
     {
-        if (ExtenderLog.Enabled) _log?.Info($"[inv] select page={page}");
+        _log?.Info($"[inv] select page={page}");
         IntPtr msg = Msg();
         if (msg != IntPtr.Zero) EngineFn.SendGuiInvSelectPanel(msg, (byte)page, 1);
     }
@@ -489,10 +654,10 @@ internal static unsafe class InventoryNative
         if (msg != IntPtr.Zero) EngineFn.SendInvEquip(msg, oid, mask, PlayerId());
     }
 
-    public static void Unequip(uint oid, int x, int y)
+    public static void Unequip(uint oid, int x, int y, uint target)
     {
         IntPtr msg = Msg();
-        if (msg != IntPtr.Zero) EngineFn.SendInvUnequip(msg, oid, (byte)x, (byte)y, PlayerId());
+        if (msg != IntPtr.Zero) EngineFn.SendInvUnequip(msg, oid, (byte)x, (byte)y, target);
     }
 
     /// <summary><c>RepositoryMove</c> to cell (<paramref name="x"/>, wire <paramref name="y"/>) of <paramref name="target"/>'s
@@ -524,18 +689,14 @@ internal static unsafe class InventoryNative
         if (msg != IntPtr.Zero) EngineFn.SendInputMergeItem(msg, dst, src);
     }
 
-    /// <summary>The stock double-click: a usable base item is <c>UseObject</c>ed; anything else opens its radial, where
-    /// its cast-spell properties live (the stock panel opens the target cursor for the first one directly).</summary>
-    public static void Use(uint oid, int x, int y)
+    /// <summary>The stock double-click, the backpack grid's own <c>HandleDoubleClick</c>: a container is <c>UseObject</c>ed,
+    /// and an item with a cast-spell property opens that spell's target cursor.</summary>
+    public static void DoubleClick(uint oid)
     {
-        IntPtr app = App();
+        IntPtr app = App(), panel = MyPanel();
         IntPtr it = app == IntPtr.Zero ? IntPtr.Zero : Item(app, oid);
-        if (it == IntPtr.Zero) return;
-        IntPtr baseItems = BaseItems();
-        var b = baseItems == IntPtr.Zero ? default : new CNWBaseItem(EngineFn.GetBaseItem(baseItems, new CNWCItem(it).BaseItem));
-        if (b.IsNull || b.Usable == 0) { Radial(oid, x, y); return; }
-        IntPtr msg = Msg();
-        if (msg != IntPtr.Zero) EngineFn.SendInputUseObject(msg, oid, 0, 0);
+        if (it == IntPtr.Zero || panel == IntPtr.Zero) return;
+        new CPanelInventory(panel).BackpackGrid.InvboxHandleDoubleClick(new CNWCItem(it));
     }
 
     /// <summary>The item's own radial (<c>CNWCItem::ActivateRadialMenu</c>, which CX's radial takes over): split, use,
@@ -589,7 +750,7 @@ internal static unsafe class InventoryNative
                    : default;
         // A gob hit links the record into the gob's SafePointer list: unlink it now, not when the gob dies.
         EngineFn.HitInfoReset((IntPtr)_hit, 0, HitMask, 0);
-        if (ExtenderLog.Enabled) _log?.Info($"[inv] pick ({sx},{sy}) -> {r.Kind} oid=0x{r.Oid:x} type={r.Type} at {r.Point}");
+        _log?.Info($"[inv] pick ({sx},{sy}) -> {r.Kind} oid=0x{r.Oid:x} type={r.Type} at {r.Point}");
         return r;
     }
 
@@ -603,7 +764,7 @@ internal static unsafe class InventoryNative
         if (w.Kind != WorldKind.Object || w.Type != HitCreature) return null;
         uint pid = PlayerId();
         IntPtr cre = Creature(w.Oid);
-        bool mine = w.Oid == pid || (cre != IntPtr.Zero && new CNWCCreature(cre).IsAssociate != 0 && new CNWCCreature(cre).MasterId == pid);
+        bool mine = w.Oid == pid || (cre != IntPtr.Zero && new CNWCCreature(cre).IsAnyAssociate && new CNWCCreature(cre).MasterId == pid);
         IntPtr app = App();
         IntPtr it = app == IntPtr.Zero ? IntPtr.Zero : Item(app, oid);
         int b = it == IntPtr.Zero ? -1 : new CNWCItem(it).BaseItem;
@@ -646,6 +807,96 @@ internal static unsafe class InventoryNative
     /// <summary><c>SetButtonItem</c>'s property argument as the stock item drop passes it.</summary>
     private const int QuickItemProp = 0xff00ff;   // not-an-offset: the stock drop's "no property" word
 
+    /// <summary><c>CGuiStoreInvBox::GetGuiObjType</c>'s tag, an open store's item box, where the stock drag sells.</summary>
+    public const int StoreBoxTag = 0x53746f72;   // not-an-offset: 'Stor'
+
+    /// <summary>The engine GUI object under screen point (<paramref name="sx"/>, <paramref name="sy"/>) and its
+    /// <c>GetGuiObjType</c> tag (0 when none); the hit check leaves the point on it in <c>CGuiMan</c>'s hit point.</summary>
+    public static IntPtr GuiObjectAt(int sx, int sy, out int tag)
+    {
+        tag = 0;
+        IntPtr gmp = Native.Sym(SymbolMap.GuiMan);
+        IntPtr gm = gmp == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)gmp;
+        if (gm == IntPtr.Zero) return IntPtr.Zero;
+        var man = new CGuiMan(gm);
+        IntPtr obj = man.GuiObjectHitCheck(sx, man.VpHeight - sy, 1, 1);
+        if (obj != IntPtr.Zero) tag = new CGuiObject(obj).GetGuiObjType();
+        return obj;
+    }
+
+    /// <summary>Offer backpack item <paramref name="oid"/> on the player's side of a trade, <paramref name="box"/>, as
+    /// <c>CGuiBarterInvBox::ProcessItemDrop</c> does: <c>BarterAddItem</c> at the cell under the last hit check (0xff, 0xff
+    /// when it is taken, the server picking), then the item ghosted at that cell in the box.</summary>
+    public static void Offer(IntPtr box, uint oid)
+    {
+        IntPtr gmp = Native.Sym(SymbolMap.GuiMan);
+        IntPtr gm = gmp == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)gmp;
+        IntPtr it = Item(App(), oid), bases = BaseItems(), model = box == IntPtr.Zero ? IntPtr.Zero : new CGuiObject(box).Model;
+        if (gm == IntPtr.Zero || it == IntPtr.Zero || bases == IntPtr.Zero || model == IntPtr.Zero
+            || EngineFn.MultiInvboxCellFree == null || EngineFn.MultiInvboxAddItem == null) return;
+        var item = new CNWCItem(it);
+        if (!Cells(it, bases, out int w, out int h)) return;
+        var grid = new CGuiMultiInvbox(box);
+        Span<float> hit = new CGuiMan(gm).HitPoint;
+        System.Numerics.Vector3 at = new Gob(model).Position;
+        int x = InventoryWindow.DropCell(hit[0], at.X, w, grid.Cols), y = InventoryWindow.DropCell(hit[1], at.Y, h, grid.Rows);
+        if (EngineFn.MultiInvboxCellFree(box, w, h, x, y, oid) == 0) x = y = -1;
+        IntPtr msg = Msg();
+        if (msg != IntPtr.Zero && EngineFn.SendBarterAddItem != null) EngineFn.SendBarterAddItem(msg, oid, (byte)x, (byte)y);
+        item.Ghost = 1;
+        item.PendingX = (byte)x;
+        item.PendingY = (byte)y;
+        EngineFn.MultiInvboxAddItem(box, oid, x, y, 1);
+    }
+
+    /// <summary>Item <paramref name="it"/>'s size in inventory cells, from its base item as the stock occupancy check reads it.</summary>
+    private static bool Cells(IntPtr it, IntPtr bases, out int w, out int h)
+    {
+        var b = new CNWBaseItem(EngineFn.GetBaseItem(bases, new CNWCItem(it).BaseItem));
+        w = b.IsNull ? 0 : b.InvSlotWidth;
+        h = b.IsNull ? 0 : b.InvSlotHeight;
+        return !b.IsNull;
+    }
+
+    /// <summary>The store item the engine is dragging and its size in cells, <c>W</c> 0 when none: a live drag whose source,
+    /// the mouse captor, is a box tagged 'Stor', as the stock repository drop tells a buy from a move.</summary>
+    public static (uint Oid, int W, int H) StoreDrag()
+    {
+        IntPtr gmp = Native.Sym(SymbolMap.GuiMan);
+        IntPtr gm = gmp == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)gmp;
+        if (gm == IntPtr.Zero || !Quickbar.QuickbarNative.EngineDragging()) return default;
+        IntPtr src = new CGuiMan(gm).MouseCapture;
+        if (new CGuiObject(src).GetGuiObjType() != StoreBoxTag) return default;
+        uint oid = new CGuiInvbox(src).DraggedId;
+        IntPtr it = Item(App(), oid), bases = BaseItems();
+        if (it == IntPtr.Zero || bases == IntPtr.Zero || !Cells(it, bases, out int w, out int h)) return default;
+        return (oid, w, h);
+    }
+
+    /// <summary><c>Store_RequestBuy</c> for store item <paramref name="oid"/> at a backpack cell in the wire's form (0xff, 0xff
+    /// for the server to place), owned by the player, as the stock repository drop sends it: no confirm.</summary>
+    public static void Buy(uint oid, int x, int globalY)
+    {
+        IntPtr msg = Msg();
+        if (msg != IntPtr.Zero && EngineFn.SendStoreRequestBuy != null) EngineFn.SendStoreRequestBuy(msg, oid, (byte)x, (byte)globalY, PlayerId());
+    }
+
+    /// <summary>The open store's price line for <paramref name="oid"/>, cleared for <see cref="InventoryModel.Invalid"/>, as the
+    /// stock inventory's hover writes it; nothing when no store is open.</summary>
+    public static void PriceInStore(uint oid)
+    {
+        IntPtr slot = Native.Sym(SymbolMap.ActiveStorePanel);
+        IntPtr panel = slot == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)slot;
+        if (panel != IntPtr.Zero && EngineFn.StoreMouseoverInventoryItem != null) EngineFn.StoreMouseoverInventoryItem(panel, oid);
+    }
+
+    /// <summary><c>Store_RequestSell</c>, as the stock store box's drop sends it: no confirm.</summary>
+    public static void Sell(uint oid)
+    {
+        IntPtr msg = Msg();
+        if (msg != IntPtr.Zero && EngineFn.SendStoreRequestSell != null) EngineFn.SendStoreRequestSell(msg, oid);
+    }
+
     /// <summary>Send <see cref="DropVerb"/>'s action: <c>Inventory_Drop</c> at the point, <c>Input_UseItem</c> on the player, or
     /// <c>BarterStartBarter</c>.</summary>
     public static void DropOn(string verb, uint oid, in WorldHit w)
@@ -678,7 +929,7 @@ internal static unsafe class InventoryNative
         IntPtr it = app == IntPtr.Zero ? IntPtr.Zero : Item(app, w.Oid);
         if (it == IntPtr.Zero || baseItems == IntPtr.Zero) return false;
         var b = new CNWBaseItem(EngineFn.GetBaseItem(baseItems, new CNWCItem(it).BaseItem));
-        if (b.IsNull || b.Usable == 0) return false;
+        if (b.IsNull || b.Container == 0) return false;
         target = w.Oid;
         return true;
     }
@@ -702,4 +953,11 @@ internal static unsafe class InventoryNative
 
     /// <summary>A refusal the player must see.</summary>
     public static void Feedback(string text) => Notice.Show(_log, text);
+
+    /// <summary>Plays the interface sound <paramref name="resref"/> once, as the stock panel plays its refusals.</summary>
+    public static unsafe void GuiSound(string resref)
+    {
+        ResRef r = ResRef.Of(resref, lower: true);
+        EngineFn.PlayGuiSound(ResRefArg.Of(&r), 0);
+    }
 }

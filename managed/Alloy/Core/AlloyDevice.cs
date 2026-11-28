@@ -26,11 +26,13 @@ internal static class AlloyDevice
         var s = _s;
         if (Renderer.OnVulkan && s.Vk == null && !s.VkRefused)
         {
-            s.VkRefused = (s.Vk = VkBackend.TryCreate(log, oneQueue: Renderer.OneQueue.Boot)) == null;
+            UserFolders.Settle(log);   // before the pipeline cache opens: it lives in the game's CACHE folder
+            s.VkRefused = (s.Vk = VkBackend.TryCreate(log, oneQueue: Renderer.OneQueue.Boot, capMib: Renderer.VramCap.Boot)) == null;
             if (s.Vk != null && !SsboSlots.CheckDevice(s.Vk.Caps, log)) { s.Vk.Dispose(); s.Vk = null; s.VkRefused = true; }
             // the seam's image copies and the translation counters against fixtures, before the first pass records one
             s.Vk?.CopyDeviceCheck(log);
             s.Vk?.TallyDeviceCheck(log);
+            if (s.Vk != null) VramLadder.Reset(log, Shadows.CubeSize.Boot, Shadows.DynSize.Boot);
         }
         return s.Vk;
     }

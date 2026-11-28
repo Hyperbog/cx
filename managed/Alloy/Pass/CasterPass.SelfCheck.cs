@@ -10,6 +10,17 @@ namespace CX.Alloy;
 
 public sealed unsafe partial class CasterPass
 {
+    /// <summary>The caster list's version, which a re-stage of every caster's mask follows. For a check of an edge.</summary>
+    internal static int ListVersionForCheck => _listVer;
+
+    /// <summary>Set the pending shadow invalidate to <paramref name="on"/> and answer what it was. For a check of an edge.</summary>
+    internal static bool InvalidateForCheck(bool on)
+    {
+        bool was = _invalidate;
+        _invalidate = on;
+        return was;
+    }
+
     /// <summary>Headless check of the contracts that fail SILENTLY -- a wrong SSBO binding or record stride
     /// reads a neighbour's matrix and misplaces geometry rather than erroring, and swapping
     /// <c>gl_BaseInstance</c> for <c>gl_DrawID</c> would look correct today and break the moment M4's culling
@@ -57,7 +68,7 @@ public sealed unsafe partial class CasterPass
                   // #119's standing constraint: the rigid arm is the prepass's clip expression verbatim,
                   // under the invariant. A caster whose depth disagrees with the colour pass's by a bit is
                   // acne no reviewer would trace to a re-spelled multiply.
-                  && ShaderContract.DepthSafe(CastVs) && ShaderContract.DepthSafe(CastMaskVs)
+                  && RendererContract.DepthSafe(CastVs) && RendererContract.DepthSafe(CastMaskVs)
                   && ShdCastVs.Length <= ShaderResource.ResRefBytes
                   && ShdCastFs.Length <= ShaderResource.ResRefBytes
                   // #161: the embedded caster stages satisfy the override guards they are checked against --
@@ -142,7 +153,7 @@ public sealed unsafe partial class CasterPass
                   // content pair that makes its own, which casts through its own caster twin instead
                   && CoverageLayer.HasCoverageSource((int)ShaderFeature.None)
                   && CoverageLayer.HasCoverageSource((int)ShaderFeature.Skin)
-                  && ShaderContract.DepthSafe(CastLayerVs) && ShaderContract.DepthSafe(CastLayerMaskVs)
+                  && RendererContract.DepthSafe(CastLayerVs) && RendererContract.DepthSafe(CastLayerMaskVs)
                   && !CastLayerVs.Contains("discard")
                   && CasterGather.LayerSafe()
                   // #303: the gather dispatch culls the CPU reference's tests over the SHARED CxCullSphere

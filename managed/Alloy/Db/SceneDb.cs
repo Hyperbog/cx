@@ -464,6 +464,9 @@ public static partial class SceneDb
     public static readonly int[] PartNode = new int[MaxParts];
     /// <summary>Parent part index (absolute, into <see cref="Parts"/>), -1 for an object root.</summary>
     public static readonly int[] PartParent = new int[MaxParts];
+    /// <summary>The <see cref="Lights"/> record a tile light part reads. Keyed by part, so the link outlives the
+    /// part being filed again; it holds only while that record's <see cref="LitPart"/> names the part back.</summary>
+    public static readonly int[] PartLit = new int[MaxParts];
     /// <summary>Animated local pose (parent-relative); the rest pose until an animation writes it.</summary>
     public static readonly Vector3[] PartPos = new Vector3[MaxParts];
     public static readonly Quaternion[] PartRot = new Quaternion[MaxParts];
@@ -482,6 +485,9 @@ public static partial class SceneDb
     /// Null for every other part kind. It is the p2p edge: <c>SetEmitterTarget</c> @0x4aa7d0 takes the first
     /// reference CHILD of an emitter part and makes its object that emitter's target.</summary>
     public static readonly DbId[] PartRefObj = new DbId[MaxParts];
+    /// <summary>An Explosion emitter's burst REQUEST, the byte <c>Detonate</c> @0x4aa770 sets on the emitter it
+    /// was registered for: set by a "Detonate" event at its object, cleared by its next explosion step.</summary>
+    public static readonly byte[] PartDetonate = new byte[MaxParts];
 
     // ---- scenes ----
     /// <summary>A scene with a tile grid is a world scene; one without is a GUI panel's (the engine's <c>Scene+0x188</c> test).</summary>
@@ -593,9 +599,15 @@ public static partial class SceneDb
     public static readonly bool[] SceneSkyOff = new bool[MaxScenes];
     /// <summary>Skybox objects a scene holds.</summary>
     public const int SkyBoxSlots = 4;
-    /// <summary><c>Scene::SetBlindLights</c>: the one object whose lights alone light the scene while a
-    /// blindness effect is up (the engine's own name for it). Null = normal lighting.</summary>
-    public static readonly DbId[] SceneBlindLights = new DbId[MaxScenes];
+    /// <summary><c>LightManager::m_pOnlyGob</c>, which <c>Scene::SetBlindLights</c> writes: the one object whose lights
+    /// alone light every scene while a blackout is up. One for the session, as the engine's is, and only that call
+    /// changes it -- the object leaving a scene's member list (attached to the creature) does not.</summary>
+    private sealed class BlindState { public DbId Only; }
+
+    private static BlindState _blind = new();
+
+    /// <inheritdoc cref="BlindState"/>
+    public static DbId BlindLights { get => _blind.Only; set => _blind.Only = value; }
     /// <summary><c>Scene::SetShadowGob</c>/<c>GetShadowGob</c>: the one object the engine's single-caster
     /// shadow path casts from.</summary>
     public static readonly DbId[] SceneShadowGob = new DbId[MaxScenes];

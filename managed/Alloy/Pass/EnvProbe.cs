@@ -128,7 +128,7 @@ internal static class EnvProbe
             _settle = new();
 
             string sky = ShaderSource.Get("cx_sky_f.glsl");
-            check.Expect(sky.Contains("mix(clamp(FragmentColor, 0.0, 1.0), vec4(0.0), isnan(FragmentColor))")
+            check.Expect(sky.Contains("mix(clamp(" + VanillaShader.MainOut + ", 0.0, 1.0), vec4(0.0), isnan(" + VanillaShader.MainOut + "))")
                          && sky.Contains("CxOitOut(vec4(rgb, c.a))"),
                          "a hosted sky stage is clamped as the engine's UNORM target clamps it, NaN to 0");
         }
@@ -183,6 +183,9 @@ internal static class EnvProbe
     /// <summary>The world edge. The cube describes an area that has gone away, and this is the only thing
     /// that asks for a new one; the device's targets survive and the next capture reuses them.</summary>
     internal static void Revoke() => Ready = false;
+
+    /// <summary>Sets <see cref="Ready"/> as a capture would leave it, for a self-check that puts it back after.</summary>
+    internal static void ReadyForCheck(bool ready) => Ready = ready;
 
     internal static (float near, float far) FacePlanes => (FaceNear, _far);
 

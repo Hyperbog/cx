@@ -78,10 +78,10 @@ public static unsafe class ChatRenderer
 
     // ---- draw ---------------------------------------------------------------------------------
 
-    /// <summary>Hot: record all published frames (one per chat window). Applies the fade/slide/scroll per frame;
+    /// <summary>Hot: record the published frames (one per chat window) on <paramref name="above"/>'s side of NUI. Applies the fade/slide/scroll per frame;
     /// the slide residual only moves the focused window's body (<see cref="RenderFrame.ApplyResidual"/>), and a
     /// settled frame records last frame's animated vertices as they are. Zero-alloc in every path.</summary>
-    public static void Draw()
+    public static void Draw(bool above)
     {
         Frame[] frames = _frames;
         if (frames.Length == 0 || _atlas == null || _log == null) return;
@@ -96,7 +96,7 @@ public static unsafe class ChatRenderer
         {
             Frame f = frames[i];
             RenderFrame rf = f.Rf;
-            if (rf.Count == 0) continue;
+            if (rf.Count == 0 || rf.AboveNui != above) continue;
 
             float residual = rf.ApplyResidual ? globalResidual : 0f;
             System.DateTime ls = rf.LastScroll;
@@ -256,6 +256,13 @@ public static unsafe class ChatRenderer
         if (_attrCount > 0) TextRig.DrawBatch(_attrVerts, _attrCount);
     }
 
+    /// <summary>Whether the credit line's gold run is slanted: true on an upright UI face, false on one already italic.</summary>
+    internal static bool AttributionSlant()
+    {
+        FontRegistry.UiRunFace(0, 0, true, out bool slant);
+        return slant;
+    }
+
     private static void BuildAttribution()
     {
         GlyphAtlas atlas = _atlas!;
@@ -278,11 +285,13 @@ public static unsafe class ChatRenderer
             batch.Glyph(g, penX, baseline, 1f, 1f, 1f, a);
             penX += g.Advance;
         }
-        // ponytail: gold = (1, 0.82, 0); synthetic italic via vertex shear
+        // ponytail: gold = (1, 0.82, 0); synthetic italic via vertex shear on an upright UI face
+        bool slant = AttributionSlant();
         foreach (Rune r in italic.EnumerateRunes())
         {
             if (!atlas.TryGet(r.Value, out Glyph g)) { penX += atlas.AdvanceOf(r); continue; }
-            batch.GlyphItalic(g, penX, baseline, 1f, 0.82f, 0f, a);
+            if (slant) batch.GlyphItalic(g, penX, baseline, 1f, 0.82f, 0f, a);
+            else batch.Glyph(g, penX, baseline, 1f, 0.82f, 0f, a);
             penX += g.Advance;
         }
 

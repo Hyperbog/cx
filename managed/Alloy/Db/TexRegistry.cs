@@ -63,8 +63,27 @@ internal static unsafe partial class TexRegistry
     // ---- slot columns (SoA: every walk reads two or three of them) ----
     private static readonly ulong[] _key = new ulong[MaxSlots];
     private static readonly uint[] _gen = new uint[MaxSlots];
+    /// <summary>Which image a live slot holds: a reset moves it on, so pixels read before the reset cannot land on
+    /// the replacement. The generation guards reuse by the next tenant; this guards a reload by the same one.</summary>
+    private static readonly uint[] _imageRevision = new uint[MaxSlots];
     private static readonly TexState[] _state = new TexState[MaxSlots];
+    /// <summary>When a slot whose upload failed may load again, on <see cref="Environment.TickCount64"/>; 0 when it never may.</summary>
+    private static readonly long[] _retryAt = new long[MaxSlots];
+    /// <summary>The least time between two tries of a failed upload, in milliseconds.</summary>
+    private const long RetryMs = 1000;
+
+    /// <summary>The clock a failed upload's retry waits on: the system's, or a self-check's stepped one.</summary>
+    private static readonly ClockSlot _clk = new();
+
+    /// <summary>What cx.log calls the clock the upload retry runs on.</summary>
+    internal static string RetryClockName => _clk.Name;
+
+    /// <summary>Runs the retry on <paramref name="clock"/> and returns the clock it ran on.</summary>
+    private static Clock UseRetryClock(Clock clock) => _clk.Use(clock);
     private static readonly TexKind[] _kind = new TexKind[MaxSlots];
+    /// <summary>The kind the slot was asked for. <see cref="_kind"/> is what the resource tables resolved it to,
+    /// and a reset resolves again from this.</summary>
+    private static readonly TexKind[] _requestedKind = new TexKind[MaxSlots];
     private static readonly int[] _refs = new int[MaxSlots];
     /// <summary>The GL name and its resident bindless handle; 0 until the upload lands.</summary>
     private static readonly uint[] _name = new uint[MaxSlots];
@@ -80,6 +99,8 @@ internal static unsafe partial class TexRegistry
     /// pixels on the worker, once, and kept across a context loss: it is a property of the content, not of
     /// the name it was uploaded under.</summary>
     private static readonly TexCoverage[] _cov = new TexCoverage[MaxSlots];
+    /// <summary>The layers a PLT uses (<see cref="PltImage.LayerMask"/>), 0 until it is decoded.</summary>
+    private static readonly ushort[] _pltLayers = new ushort[MaxSlots];
     /// <summary>Each slot's mean colour as decoded (its own encoding), and whether one was taken: the sky
     /// texture's average that the sky-matched fog converges on (SceneFog), which is available only here --
     /// no engine upload funnel runs to read it off.</summary>
@@ -281,6 +302,8 @@ internal static unsafe partial class TexRegistry
                 // whatever its state says, so re-asking for it has to re-offer it.
                 if ((_name[hit] == 0 || _preview[hit]) && _state[hit] != TexState.Failed && _pend[hit] == PendNone)
                 { _state[hit] = TexState.Loading; offer = true; TableSerial++; }
+                else if (_state[hit] == TexState.Failed && _retryAt[hit] != 0 && _clk.Clock.NowMs >= _retryAt[hit] && _pend[hit] == PendNone)
+                { _state[hit] = TexState.Loading; _retryAt[hit] = 0; offer = true; TableSerial++; }
                 // CX-188 (review): NOT on the plain cache hit. A hit changes nothing a record reads -- the
                 // name, handle, kind and env bit are all where they were -- and callers acquire every frame
                 // (EmitterSim's per-emitter texture, the text atlas, the radial's PLT), so bumping here busted
@@ -289,23 +312,24 @@ internal static unsafe partial class TexRegistry
                 return TexId.Make(hit, _gen[hit] & 0xFFF);
             }
             int i;
+            if (_freeHead < 0 && _high >= MaxSlots && _idleHead >= 0) Retire(_idleHead);
             if (_freeHead >= 0) { i = _freeHead; _freeHead = _freeNext[i]; }
             else if (_high < MaxSlots) i = _high++;
             else
             {
                 _full++;
                 if (LoudOnce("slots"))
-                    _log?.Always($"TexRegistry: the {MaxSlots}-slot table is FULL -- \"{resref}\" draws the white "
+                    _log?.Always($"TexRegistry: the {MaxSlots}-slot table is FULL of textures in use -- \"{resref}\" draws the white "
                         + "stand-in. Every texture past this one does too until something is evicted");
                 return default;
             }
-            _key[i] = key; _state[i] = TexState.Loading; _kind[i] = kind; _refs[i] = 1;
+            _key[i] = key; _state[i] = TexState.Loading; _requestedKind[i] = kind; _refs[i] = 1;
+            _imageRevision[i] = 0;
             _name[i] = 0; _handle[i] = 0; _bytes[i] = 0; _preview[i] = false;
-            _resref[i] = resref; _cell[i] = cell; _depHead[i] = -1; _pend[i] = PendNone; _clamp[i] = false; _cuts[i] = false;
-            _cov[i] = TexCoverage.Unknown; _bumpyShiny[i] = false; _envMap[i] = false; _meanOk[i] = false;
-            _txiBlend[i] = 0; _txiDecal[i] = false; _cycle[i] = null; _artState.Slots[i] = null;
+            _resref[i] = resref; _cell[i] = cell; _depHead[i] = -1; _pend[i] = PendNone; _cuts[i] = false;
+            _samplerOverrides[i] = default;
+            ResetImageProperties(i);
             CoverageSerial++; TableSerial++;
-            _nearest[i] = false; _mipmap[i] = true; _samplerWish[i] = false;
             _idleNext[i] = _idlePrev[i] = -1;
             if (free >= 0) _hash[free] = i;
             _live++;
@@ -330,6 +354,117 @@ internal static unsafe partial class TexRegistry
         }
     }
 
+    /// <summary>The names the engine reset since the last tick, resolved together by <see cref="ApplyResets"/>.</summary>
+    private static readonly HashSet<string> _resetNames = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The engine has applied or removed a runtime override. Several resets before a game tick
+    /// resolve once against the final resource table, including resets for a texture's atlas cells. Game thread.</summary>
+    internal static void QueueReset(string source)
+    {
+        lock (_lock) _resetNames.Add(source);
+    }
+
+    /// <summary>Every column that describes the image rather than the request, back to what a fresh slot has; a
+    /// sampler axis <see cref="RequestSampler"/> set keeps its value. Caller holds <see cref="_lock"/>.</summary>
+    private static void ResetImageProperties(int i)
+    {
+        _kind[i] = _requestedKind[i];
+        _retryAt[i] = 0; _meanOk[i] = false; _cov[i] = TexCoverage.Unknown; _pltLayers[i] = 0;
+        _bumpyShiny[i] = false; _envMap[i] = false; _txiBlend[i] = 0; _txiDecal[i] = false;
+        _cycle[i] = null; _artState.Slots[i] = null; _samplerWish[i] = false;
+        if ((_samplerOverrides[i] & SamplerOverrides.Clamp) == 0) _clamp[i] = false;
+        if ((_samplerOverrides[i] & SamplerOverrides.Nearest) == 0) _nearest[i] = false;
+        if ((_samplerOverrides[i] & SamplerOverrides.Mipmap) == 0) _mipmap[i] = true;
+    }
+
+    /// <summary>Game thread, before filing any uploads. Recipes and visible parts keep their TexIds.
+    /// The normal upload queue resolves the original request again, with its original format rules.</summary>
+    private static void ApplyResets()
+    {
+        if (_resetNames.Count == 0) return;
+        bool reloaded = false;
+        lock (_lock)
+        {
+            for (int i = 1; i < _high; i++)
+            {
+                if (_resref[i] is not string name || _detached[i] || !_resetNames.Contains(name)) continue;
+                if (_refs[i] == 0) { Retire(i); continue; }
+                _imageRevision[i]++;
+                DropHandle(i);
+                if (_name[i] != 0) _graveyard.Enqueue(_name[i]);
+                _residentBytes -= _bytes[i];
+                _name[i] = 0; _bytes[i] = 0; _preview[i] = false;
+                ResetImageProperties(i);
+                _state[i] = TexState.Loading;
+                if (_pend[i] != PendWaiting)
+                {
+                    _pend[i] = PendWaiting;
+                    lock (_gate) _waiting.Enqueue(i);
+                }
+                CoverageSerial++; TableSerial++;
+                MarkDependents(i);
+                _maskWatch[i] = true;
+                reloaded = true;
+            }
+            _resetApplied.Clear();
+            _resetApplied.UnionWith(_resetNames);
+            _resetNames.Clear();
+        }
+        OverrideReset.Apply(_resetApplied, reloaded);
+    }
+
+    /// <summary>Slots whose next landing or failure changes what a caster masks with: a reset's reloads, and the
+    /// diffuse a material reset named afresh. Cleared when it lands, fails or retires.</summary>
+    private static readonly bool[] _maskWatch = new bool[MaxSlots];
+
+    /// <summary>A watched slot has landed or failed since <see cref="TakeMaskLanded"/> last asked.</summary>
+    private sealed class MaskWatchState { public bool Landed; }
+    private static MaskWatchState _maskLanded = new();
+
+    /// <summary>Watch <paramref name="id"/>'s next landing or failure (<see cref="_maskWatch"/>). Game thread.</summary>
+    internal static void WatchMask(TexId id)
+    {
+        lock (_lock) if (Valid(id)) _maskWatch[id.Index] = true;
+    }
+
+    /// <summary>Has a watched slot landed or failed since the last ask? Consumed. Game thread.</summary>
+    internal static bool TakeMaskLanded()
+    {
+        lock (_lock)
+        {
+            bool landed = _maskLanded.Landed;
+            _maskLanded.Landed = false;
+            return landed;
+        }
+    }
+
+    /// <summary>Slot <paramref name="i"/> landed or failed: note it when it was watched. Caller holds <see cref="_lock"/>.</summary>
+    private static void MaskSettled(int i)
+    {
+        if (!_maskWatch[i]) return;
+        _maskWatch[i] = false;
+        _maskLanded.Landed = true;
+    }
+
+    /// <summary>Slots no texture has taken yet: what <see cref="SlotsShort"/> answers from without walking the table.</summary>
+    internal static int NeverUsed => MaxSlots - System.Threading.Volatile.Read(ref _high);
+
+    /// <summary>True when fewer than <paramref name="want"/> slots could take a new name: free, never used, or idle.
+    /// Walks the table only once the slots never used run short. Game thread.</summary>
+    internal static bool SlotsShort(int want)
+    {
+        if (NeverUsed >= want) return false;
+        lock (_lock)
+        {
+            int open = MaxSlots - _high;
+            for (int i = 1; i < _high && open < want; i++)
+                if (_refs[i] == 0) open++;
+            return open < want;
+        }
+    }
+
+    /// <summary>The names <see cref="ApplyResets"/> took this tick, handed on once the registry's lock is let go.</summary>
+    private static readonly HashSet<string> _resetApplied = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Drop one reference. The last one leaves the slot <see cref="TexState.Idle"/> -- resident, GL
     /// name and bytes kept, bindless handle released -- which is ADR 0023's decision, now without an engine
@@ -394,6 +529,7 @@ internal static unsafe partial class TexRegistry
     /// no holder needs a death notice. Caller holds <see cref="_lock"/>.</summary>
     private static void Retire(int i)
     {
+        _maskWatch[i] = false;
         DropHandle(i);
         if (_name[i] != 0) { _graveyard.Enqueue(_name[i]); _name[i] = 0; }
         _preview[i] = false;
@@ -436,6 +572,7 @@ internal static unsafe partial class TexRegistry
         int retired = 0, detached = 0;
         lock (_lock)
         {
+            _resetNames.Clear();
             while (_idleHead >= 0) { Retire(_idleHead); retired++; }
             for (int i = 1; i < _high; i++)
             {
@@ -519,6 +656,9 @@ internal static unsafe partial class TexRegistry
     /// the per-instance palette rows (<see cref="PltColors.Stage"/>) instead of clearing them.</summary>
     internal static TexKind KindOf(TexId id) => Valid(id) ? _kind[id.Index] : TexKind.Plain;
 
+    /// <summary>The layers a landed PLT uses, one bit each; 0 for one not decoded yet, or not a PLT.</summary>
+    internal static int PltLayersOf(TexId id) => Valid(id) ? _pltLayers[id.Index] : 0;
+
     /// <summary>Is this slot's answer FINAL -- will it stay what it is until something bumps
     /// <see cref="TableSerial"/>? True only for a slot that can never become resident on its own: a null id and a
     /// FAILED load. A slot still LOADING is not final, since its arrival is what a memo keyed on the serial waits
@@ -538,6 +678,9 @@ internal static unsafe partial class TexRegistry
         {
             if (!Valid(id)) return false;
             int i = id.Index;
+            if (clamp.HasValue) _samplerOverrides[i] |= SamplerOverrides.Clamp;
+            if (nearest.HasValue) _samplerOverrides[i] |= SamplerOverrides.Nearest;
+            if (mipmap.HasValue) _samplerOverrides[i] |= SamplerOverrides.Mipmap;
             bool changed = false;
             if (clamp != null && _clamp[i] != clamp.Value) { _clamp[i] = clamp.Value; changed = true; }
             if (nearest != null && _nearest[i] != nearest.Value) { _nearest[i] = nearest.Value; changed = true; }
@@ -556,6 +699,12 @@ internal static unsafe partial class TexRegistry
     private static readonly bool[] _nearest = new bool[MaxSlots];
     private static readonly bool[] _mipmap = new bool[MaxSlots];
     private static readonly bool[] _samplerWish = new bool[MaxSlots];
+    /// <summary>The sampler axes an object set through <see cref="RequestSampler"/>, which the texture's own
+    /// <c>.txi</c> does not overwrite when the slot loads again.</summary>
+    [Flags]
+    private enum SamplerOverrides : byte { Clamp = 1, Nearest = 2, Mipmap = 4 }
+    /// <summary>Per slot: which axes <see cref="RequestSampler"/> has set. Cleared when the slot is made.</summary>
+    private static readonly SamplerOverrides[] _samplerOverrides = new SamplerOverrides[MaxSlots];
     private static readonly Queue<int> _samplerQ = new();
     private static long _samplerAsks, _samplerDone;
 
@@ -646,6 +795,15 @@ internal static unsafe partial class TexRegistry
     private static bool LoudOnce(string cause)
     {
         lock (_loudOnce) return _loudOnce.Add(cause);
+    }
+
+    /// <summary>Is this the first "did not load" line for <paramref name="resref"/> this session?</summary>
+    private static bool LoadFailedOnce(string resref) => LoudOnce($"tex:{resref}");
+
+    /// <summary>The session says each cause once more, whatever a boot self-check already said.</summary>
+    internal static void SessionBegins()
+    {
+        lock (_loudOnce) _loudOnce.Clear();
     }
 
     /// <summary>The <c>[alloy]</c> period line.</summary>

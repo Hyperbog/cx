@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Framework;
 using CX.Graphics;
+using CX.Alloy.Mdl;
 using static CX.Alloy.TexLoadRead;
 
 namespace CX.Alloy.Db;
@@ -37,6 +38,8 @@ internal static unsafe partial class TexRegistry
     {
         public int Slot;
         public uint Gen;
+        public uint Revision;
+        public TexId Id => TexId.Make(Slot, Gen);
         public string Resref = "";
         public TexKind Kind;
         public TexLocation Loc;
@@ -46,11 +49,16 @@ internal static unsafe partial class TexRegistry
         public bool Chained;
         /// <summary>This texture cuts a surface: <see cref="TexRegistry.Acquire"/> says so.</summary>
         public bool Cuts;
+        /// <summary>The <c>.txi</c> says <c>data 1</c> (<see cref="ParseTxi"/>): its bytes go up as the file holds them,
+        /// with no coverage scan and no rebuilt chain.</summary>
+        public bool DataTexture;
         public int W, H, Levels, Channels;
         /// <summary>The GL internal format and the (format, type) pair of an uncompressed upload.</summary>
         public uint GlFmt;
         public bool Compressed, GenMips, Clamp, Nearest, Mip;
         public TexCoverage Cov;
+        /// <summary>A PLT's layers (<see cref="PltImage.LayerMask"/>), 0 for any other kind.</summary>
+        public ushort PltLayers;
         /// <summary>Which decode answered <see cref="Cov"/>, in the words the <c>texcov:</c> line prints -- the
         /// route by which a texture that draws solid can be named out of <c>cx.log</c>. Null until a decode sets it.</summary>
         public string? CovWhy;
@@ -94,11 +102,11 @@ internal static unsafe partial class TexRegistry
     private static bool TxiNamesEnvMap(string? txi)
         => txi != null && txi.Contains("envmaptexture", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>What the bracket publishes back to the game thread: the slot it uploaded for, the generation
-    /// it uploaded against, and either a name and handle or the reason there is none.</summary>
-    private readonly record struct Landed(int Slot, uint Gen, uint Name, ulong Handle, long Bytes,
+    /// <summary>What the bracket publishes back to the game thread: the slot it uploaded for, the image revision
+    /// it uploaded against, and either a name and handle or the reason there is none, and whether asking again may fix it.</summary>
+    private readonly record struct Landed(TexId Id, uint Revision, uint Name, ulong Handle, long Bytes,
                                          TexCoverage Cov, bool BumpyShiny, bool EnvMap, string? Why,
-                                         bool Preview = false, string? CovWhy = null);
+                                         bool Preview = false, string? CovWhy = null, bool Retry = false, ushort PltLayers = 0);
 
     private static readonly Queue<Job> _in = new(), _out = new();
     /// <summary>The fast queue: every new load's first pass, ahead of every full one (<see cref="Job.Fast"/>).
@@ -148,7 +156,7 @@ internal static unsafe partial class TexRegistry
     {
         string resref = _resref[i] ?? "";
         Job j = Rent();
-        j.Slot = i; j.Gen = _gen[i] & 0xFFF; j.Resref = resref; j.Kind = _kind[i];
+        j.Slot = i; j.Gen = _gen[i]; j.Revision = _imageRevision[i]; j.Resref = resref; j.Kind = _kind[i];
         j.Data = null; j.Chained = false; j.Cuts = _cuts[i]; j.Why = null; j.W = j.H = j.Levels = 0; j.Bytes = 0; j.Channels = 0; j.Fast = fast; j.Tail = false;
         // The .txi is its own resource, and the only one the engine reads: CAurTextureBasic::Init @0x588940
         // and Material::Init @0x5c5b90 both take it from AurResGet(name, ".txi"), which reaches the resman's
@@ -158,7 +166,7 @@ internal static unsafe partial class TexRegistry
         TxiSampler(i, txi);
         j.Pixels = null; j.FullW = 0; j.Ripple = null;
         TxiMaterial(i, txi, j);
-        j.Compressed = false; j.GenMips = false; j.Clamp = _clamp[i]; j.Cov = TexCoverage.Unknown; j.MeanOk = false;
+        j.Compressed = false; j.GenMips = false; j.Clamp = _clamp[i]; j.Cov = TexCoverage.Unknown; j.PltLayers = 0; j.MeanOk = false;
         j.Nearest = _nearest[i]; j.Mip = _mipmap[i];
         j.BumpyShiny = TxiNamesBumpyShiny(txi);
         j.EnvMap = TxiNamesEnvMap(txi);
@@ -190,7 +198,9 @@ internal static unsafe partial class TexRegistry
         {
             bool clamp = _clamp[i], nearest = _nearest[i], mip = _mipmap[i];
             TxiSamplerWords(txi, ref clamp, ref nearest, ref mip);
-            _clamp[i] = clamp; _nearest[i] = nearest; _mipmap[i] = mip;
+            if ((_samplerOverrides[i] & SamplerOverrides.Clamp) == 0) _clamp[i] = clamp;
+            if ((_samplerOverrides[i] & SamplerOverrides.Nearest) == 0) _nearest[i] = nearest;
+            if ((_samplerOverrides[i] & SamplerOverrides.Mipmap) == 0) _mipmap[i] = mip;
         }
     }
 
@@ -267,6 +277,7 @@ internal static unsafe partial class TexRegistry
 
     private static void Recycle(Job j)
     {
+        j.Revision = 0;
         if (j.Data != null)
         {
             if (j.Tail) NativeMemory.Free(j.Data);
@@ -333,9 +344,10 @@ internal static unsafe partial class TexRegistry
         if (j.Fast && j.Kind != TexKind.Plt && j.Loc.ResType != TgaResType && j.GridX * j.GridY <= 1 && TryTail(j, raw)) return;
         if (j.Kind == TexKind.Plt)
         {
-            byte* rg = PltImage.Decode(raw, out int w, out int h, out int levels, out string? pw);
+            byte* rg = PltImage.Decode(raw, out int w, out int h, out int levels, out int layerMask, out string? pw);
             if (rg == null) { j.Why = pw ?? "not a PLT"; return; }
             j.Data = rg; j.W = w; j.H = h; j.Levels = levels;
+            j.PltLayers = (ushort)layerMask;
             j.GlFmt = EngineTokens.RG8;
             j.Compressed = false; j.GenMips = false;
             j.Bytes = PltImage.ChainBytes(w, h, levels);
@@ -354,10 +366,11 @@ internal static unsafe partial class TexRegistry
             // Opaque is that verdict. (The sheen itself still waits on an env map -- DrawRecipe's ponytail marker.)
             // ...on an env-mapped gob. A gob the game gives NO env map (a cloakmodel.2da row whose ENVMAP is
             // ****, CNWCCreatureAppearance::CreateCloak @0x736c90) is asked HasAlpha, which a PLT always answers
-            // yes, so there the palette alpha is coverage; that is per instance, so AlloyRenderer.DbClsOf says it.
+            // yes, so there the palette alpha is coverage; that is per instance (and per colour: a graded row
+            // blends), so AlloyRenderer.DbClsOf says it.
             j.Cov = TexCoverage.Opaque;
             j.CovWhy = "PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the "
-                     + "palette alpha where it is not";
+                     + "palette alpha where it is not, blended where it wears a graded colour";
             return;
         }
         if (j.Loc.ResType == TgaResType)
@@ -369,10 +382,14 @@ internal static unsafe partial class TexRegistry
             j.Compressed = false; j.GenMips = true;
             j.Bytes = r.Bytes;
             ReadOnlySpan<byte> sheet = new(px, r.Bytes);
-            j.Cov = TexCoverageOf.OfRaster(sheet, r.W, r.H, r.Px);
-            j.CovWhy = TexCoverageOf.Why($"TGA, {r.Px} channel(s)", j.Cov);
+            if (j.DataTexture) DataVerdict(j, "TGA");
+            else
+            {
+                j.Cov = TexCoverageOf.OfRaster(sheet, r.W, r.H, r.Px);
+                j.CovWhy = TexCoverageOf.Why($"TGA, {r.Px} channel(s)", j.Cov);
+            }
             j.MeanOk = TexScan.MeanOfRaster(px, r.W, r.H, r.Px, out j.Mean);
-            if (j.Cuts && !j.EnvMap && r.Px == 4 && j.GridX * j.GridY <= 1 && MipChain.RasterNative(sheet, r.W, r.H, out long chainBytes) is var built && built != null)
+            if (j.Cuts && !j.EnvMap && !j.DataTexture && r.Px == 4 && j.GridX * j.GridY <= 1 && MipChain.RasterNative(sheet, r.W, r.H, out long chainBytes) is var built && built != null)
             {
                 NativeMemory.Free(px);
                 j.Data = px = built; j.Chained = true; j.Bytes = chainBytes;
@@ -386,19 +403,30 @@ internal static unsafe partial class TexRegistry
         if (info.Faces != 1) { DdsReader.FreePrepared(chain); j.Why = $"{info.Faces} faces -- a cube map is not a registry texture"; return; }
         uint fmt = DdsReader.GlFormat(info.Format);
         if (fmt == 0) { DdsReader.FreePrepared(chain); j.Why = $"{info.Format} has no GL internal format"; return; }
-        // Present, not Levels: CopyChain pads missing mips with one corner block, which a minified quad samples.
+        // Present, not Levels: CopyChain pads mips it cannot rebuild with one corner block, which a minified quad samples.
         j.Data = chain; j.W = info.W; j.H = info.H; j.Levels = info.Present;
         j.Channels = info.Channels; j.GlFmt = fmt; j.Compressed = true; j.GenMips = false;
         j.Bytes = info.ChainBytes;
-        byte[] sc = _covScratch ?? Array.Empty<byte>();
         Span<byte> stored = new(chain, checked((int)info.ChainBytes));
-        j.Cov = TexCoverageOf.OfBcn(stored[..DdsReader.LevelSize(info.W, info.H, info.Channels)],
-                                    info.W, info.H, info.Format, ref sc);
-        j.CovWhy = TexCoverageOf.Why($"DDS {info.Format}, {info.Channels} channel(s)", j.Cov);
-        _covScratch = sc;
+        if (j.DataTexture) DataVerdict(j, $"DDS {info.Format}");
+        else
+        {
+            byte[] sc = _covScratch ?? Array.Empty<byte>();
+            j.Cov = TexCoverageOf.OfBcn(stored[..DdsReader.LevelSize(info.W, info.H, info.Channels)],
+                                        info.W, info.H, info.Format, ref sc);
+            j.CovWhy = TexCoverageOf.Why($"DDS {info.Format}, {info.Channels} channel(s)", j.Cov);
+            _covScratch = sc;
+        }
         if (info.Format is DdsReader.Fmt.Bc1 or DdsReader.Fmt.Bc3)
             j.MeanOk = TexScan.MeanOfDxt(chain, info.W, info.H, info.Format == DdsReader.Fmt.Bc3, out j.Mean);
-        if (j.Cuts && !j.EnvMap) MipChain.Dds(stored, info.W, info.H, info.Present, info.Format);
+        if (j.Cuts && !j.EnvMap && !j.DataTexture) MipChain.Dds(stored, info.W, info.H, info.Present, info.Format);
+    }
+
+    /// <summary>A data texture's coverage, answered without a scan: its alpha holds values, so nothing in it cuts.</summary>
+    private static void DataVerdict(Job j, string container)
+    {
+        j.Cov = TexCoverage.Opaque;
+        j.CovWhy = $"{container} marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)";
     }
 
     /// <summary>The fast pass's preview: the DDS's own mips from the first one at or under <see cref="PreviewSide"/>
@@ -440,6 +468,22 @@ internal static unsafe partial class TexRegistry
         return true;
     }
 
+    /// <summary>A self-check's read of one resource: its bytes, or null with <paramref name="why"/> set when it
+    /// exists and cannot be read (null <paramref name="why"/>: no such resource), as <see cref="ReadResourceBytes"/> answers.</summary>
+    internal delegate byte[]? StandInRead(string resref, ushort resType, out string? why);
+
+    /// <summary>A self-check's stand-in for the engine's resource tables.</summary>
+    private sealed class ResourceStandInState { public StandInRead? Read; }
+    private static ResourceStandInState _resStandIn = new();
+
+    /// <summary>Answers every resource read while set: a self-check's own files by name and type, with no engine.
+    /// Null in a session.</summary>
+    internal static StandInRead? ResourceStandIn
+    {
+        get => _resStandIn.Read;
+        set => _resStandIn.Read = value;
+    }
+
     /// <summary>One small text resource (a <c>.txi</c>), read through the same location record and file
     /// handles a texture is. Game thread -- it reads the engine's resource tables -- and cold: the caller
     /// caches by name. Null when there is no such resource, which the caller reports.</summary>
@@ -452,6 +496,7 @@ internal static unsafe partial class TexRegistry
     internal static byte[]? ReadResourceBytes(string resref, ushort resType, out string? why)
     {
         why = null;
+        if (_resStandIn.Read is { } stand) return stand(resref, resType, out why);
         if (!ResLocate.Ready && !ResLocate.Attach(out why)) return null;
         Span<byte> name = stackalloc byte[ShaderResource.ResRefBytes + 1];
         ResRef(resref, name);
@@ -542,64 +587,93 @@ internal static unsafe partial class TexRegistry
         while (true)
         {
             int i;
+            uint name;
+            bool clamp, nearest, mip;
             lock (_lock)
             {
                 if (_samplerQ.Count == 0) break;
                 i = _samplerQ.Dequeue();
                 if (!_samplerWish[i] || _state[i] == TexState.Free) continue;
-                if (_name[i] == 0) continue;       // not uploaded yet; Upload reads _clamp/_nearest/_mipmap itself
+                name = _name[i];
+                if (name == 0) continue;       // not uploaded yet; Upload reads _clamp/_nearest/_mipmap itself
+                clamp = _clamp[i]; nearest = _nearest[i]; mip = _mipmap[i];
                 _samplerWish[i] = false;
             }
-            uint name;
-            bool clamp, nearest, mip;
-            lock (_lock) { name = _name[i]; clamp = _clamp[i]; nearest = _nearest[i]; mip = _mipmap[i]; }
-            if (name == 0) continue;
             uint target = VkTextures.NewName();
             if (target == 0)
             {
                 if (LoudOnce("clone")) _log?.Always($"TexRegistry: the sampler change on \"{_resref[i]}\" could not copy the texture -- it keeps the state it was minted with");
                 continue;
             }
-            ulong fresh;
-            lock (_lock)
-            {
-                DropHandle(i);
-                if (target != name) { _graveyard.Enqueue(name); _name[i] = target; }
-            }
-            if (target != name) VkTextures.Clone(name, target, VkSampler(clamp, nearest, mip));
-            fresh = MintHandle(target, _resref[i] ?? "");
-            lock (_lock) { _handle[i] = fresh; _samplerDone++; TableSerial++; if (fresh != 0) _mints++; }
+            VkTextures.Clone(name, target, VkSampler(clamp, nearest, mip));
+            ulong fresh = MintHandle(target, _resref[i] ?? "");
+            lock (_lock) if (!PublishClone(i, name, target, fresh)) continue;
             lock (_gate) _reminted.Enqueue(i);
         }
+    }
+
+    /// <summary>Moves slot <paramref name="i"/> from <paramref name="name"/> to its sampler copy, unless a reset or
+    /// the last release reached the slot while the copy was made: then the copy is freed. Caller holds <see cref="_lock"/>.</summary>
+    private static bool PublishClone(int i, uint name, uint target, ulong fresh)
+    {
+        if (_name[i] != name || _refs[i] == 0) { DropValue(fresh); _graveyard.Enqueue(target); return false; }
+        DropHandle(i);
+        _graveyard.Enqueue(name);
+        _name[i] = target; _handle[i] = fresh;
+        _samplerDone++; TableSerial++; if (fresh != 0) _mints++;
+        return true;
     }
 
     /// <summary>The anisotropy every linear mipmapped texture gets: the player's <c>post.aniso</c> level, bound at
     /// launch because a sampler is minted with its texture. Sampler creation clamps it to the device's ceiling.</summary>
     internal static int Aniso => Post.Aniso.Boot;
 
+    /// <summary>Is this the image the slot still wants: the same tenant, and no reset since the job read it? A
+    /// <see cref="TexId"/> outlives several images when a server's texture override changes its file. Caller holds <see cref="_lock"/>.</summary>
+    private static bool CurrentImage(TexId id, uint revision)
+        => Valid(id) && _imageRevision[id.Index] == revision;
+
     /// <summary>One finished job, uploaded and published, at the frame's own point.</summary>
     private static void Finish(Job j)
     {
         int i = j.Slot;
         if ((uint)i >= MaxSlots) return;
-        // Stale: the slot was evicted (or re-used) while the worker held the job, so this upload has no
-        // subject. The generation is the whole test -- no address, no identity probe.
-        bool stale;
-        lock (_lock) stale = (_gen[i] & 0xFFF) != j.Gen || _state[i] == TexState.Free;
-        if (stale) return;
-        if (j.Why != null) { Publish(new Landed(i, j.Gen, 0, 0, 0, TexCoverage.Unknown, false, false, j.Why)); return; }
+        TexId id = j.Id;
+        lock (_lock) if (!CurrentImage(id, j.Revision)) return;
+        if (j.Why != null) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, false, false, j.Why)); return; }
         uint name = Upload(j, out string? why);
-        if (name == 0) { Publish(new Landed(i, j.Gen, 0, 0, 0, TexCoverage.Unknown, false, false, why ?? "the driver refused the upload")); return; }
-        if (!j.Tail) lock (_lock) if ((_gen[i] & 0xFFF) == j.Gen) { _mean[i] = j.Mean; _meanOk[i] = j.MeanOk; }
+        if (name == 0) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, false, false, why ?? "the driver refused the upload", Retry: true)); return; }
+        if (!j.Tail) lock (_lock) if (CurrentImage(id, j.Revision)) { _mean[i] = j.Mean; _meanOk[i] = j.MeanOk; }
         FileCycle(j);
         FileArturo(j);
         ulong handle = MintHandle(name, j.Resref);
         if (FramePump.Debug)
             _log?.Always($"TexRegistry: [gpudebug] minted \"{j.Resref}\" tex {name} fmt 0x{j.GlFmt:x} {j.W}x{j.H} levels {j.Levels} handle 0x{handle:x}");
-        Publish(new Landed(i, j.Gen, name, handle, j.Bytes, j.Cov, j.BumpyShiny, j.EnvMap, null, j.Tail, j.CovWhy));
+        Publish(new Landed(id, j.Revision, name, handle, j.Bytes, j.Cov, j.BumpyShiny, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers));
     }
 
     private static void Publish(in Landed l) { lock (_gate) _landed.Enqueue(l); }
+
+    /// <summary>One upload's result filed on the game thread; a result for an image the slot no longer wants
+    /// frees what it made instead.</summary>
+    private static void FileArrival(in Landed l)
+    {
+        TexId id = l.Id;
+        if ((uint)id.Index >= MaxSlots) return;
+        lock (_lock)
+        {
+            if (!CurrentImage(id, l.Revision))
+            {
+                DropValue(l.Handle);
+                if (l.Name != 0) _graveyard.Enqueue(l.Name);
+                return;
+            }
+            _pend[id.Index] = PendNone;
+        }
+        if (l.Why != null) Fail(id.Index, l.Why, l.Retry);
+        else if (l.Preview) { LandPreview(id, l.Name, l.Handle, l.Cov); Enqueue(id.Index); }
+        else Land(id, l.Name, l.Bytes, l.Handle, l.Cov, l.BumpyShiny, l.EnvMap, l.CovWhy, l.PltLayers);
+    }
 
     // ---- the game thread's half ----
 
@@ -608,6 +682,8 @@ internal static unsafe partial class TexRegistry
     /// manager, so it belongs on this thread and nowhere else.</summary>
     internal static void Tick()
     {
+        ApplyResets();
+        OverrideReset.Tick();
         // The seven palettes, read where a resource read belongs: needed the first time a PLT record draws.
         // PltVerify loads them itself when Alloy is off, which is why this does not force it.
         if (Renderer.On && !PltPalettes.Loaded) PltPalettes.LoadDefaults();
@@ -621,19 +697,7 @@ internal static unsafe partial class TexRegistry
         {
             Landed l;
             lock (_gate) { if (_landed.Count == 0) break; l = _landed.Dequeue(); }
-            if ((uint)l.Slot >= MaxSlots) continue;
-            bool stale;
-            lock (_lock) stale = (_gen[l.Slot] & 0xFFF) != l.Gen || _state[l.Slot] == TexState.Free;
-            if (stale)
-            {
-                // The slot went while the upload was in flight: the name is ours and nothing references it.
-                if (l.Name != 0) lock (_lock) _graveyard.Enqueue(l.Name);
-                continue;
-            }
-            _pend[l.Slot] = PendNone;
-            if (l.Why != null) Fail(l.Slot, l.Why);
-            else if (l.Preview) { LandPreview(TexId.Make(l.Slot, l.Gen), l.Name, l.Handle, l.Cov); Enqueue(l.Slot); }
-            else Land(TexId.Make(l.Slot, l.Gen), l.Name, l.Bytes, l.Handle, l.Cov, l.BumpyShiny, l.EnvMap, l.CovWhy);
+            FileArrival(l);
         }
         while (true)
         {
@@ -653,9 +717,9 @@ internal static unsafe partial class TexRegistry
     {
         why = null;
         uint n = VkTextures.NewName();
-        MirrorJob(n, j);
-        if (VkTextures.Has(n)) return n;
-        why = $"Vulkan refused a {j.W}x{j.H} {j.Levels}-level 0x{j.GlFmt:x} image";
+        why = MirrorJob(n, j);
+        if (why == null && VkTextures.Has(n)) return n;
+        why ??= "the image was made and then gone";
         return 0;
     }
 
@@ -677,7 +741,7 @@ internal static unsafe partial class TexRegistry
     /// check drives it with a synthetic name.</summary>
     internal static void Land(TexId id, uint name, long bytes, ulong handle = 0,
                               TexCoverage cov = TexCoverage.Unknown, bool bumpyShiny = false,
-                              bool envMap = false, string? covWhy = null)
+                              bool envMap = false, string? covWhy = null, ushort pltLayers = 0)
     {
         TexNote(id, cov, envMap, covWhy);
         lock (_lock)
@@ -694,7 +758,9 @@ internal static unsafe partial class TexRegistry
             }
             // Released while it loaded: Release already filed it on the idle list, and filing it twice links it to itself.
             if (_state[i] == TexState.Idle) { IdleUnlink(i); _idleBytes -= _bytes[i]; }
+            MaskSettled(i);
             _cov[i] = cov;
+            _pltLayers[i] = pltLayers;
             _bumpyShiny[i] = bumpyShiny;
             CoverageSerial++; TableSerial++;
             if (bumpyShiny) _bumpyShinySeen++;
@@ -745,22 +811,28 @@ internal static unsafe partial class TexRegistry
     }
 
     /// <summary>The load failed. Loud once per resref, counted after that, and the slot keeps the white
-    /// stand-in as an explicit state -- never a quiet hole. Game thread.</summary>
-    internal static void Fail(int i, string why)
+    /// stand-in as an explicit state -- never a quiet hole. A <paramref name="retry"/> failure (the upload, not the
+    /// file) loads again when asked for after <see cref="RetryMs"/>. Game thread.</summary>
+    internal static void Fail(int i, string why, bool retry = false)
     {
         string name; TexKind kind;
         lock (_lock)
         {
-            _state[i] = TexState.Failed;
+            _retryAt[i] = retry ? _clk.Clock.NowMs + RetryMs : 0;
             _pend[i] = PendNone;
             TableSerial++;
             _failed++;
+            MaskSettled(i);
             name = _resref[i] ?? "?"; kind = _kind[i];
             MarkDependents(i);
+            // Released while it loaded: Failed must not stay linked on the idle list an acquire would not unlink.
+            if (_state[i] == TexState.Idle) Retire(i);
+            else _state[i] = TexState.Failed;
         }
-        if (LoudOnce($"tex:{name}"))
-            _log?.Always($"TexRegistry: \"{name}\" ({kind}) did not load -- {why}. "
-                + "For the rest of the session a diffuse slot naming it draws the WHITE STAND-IN, a map slot draws unbound (stock)");
+        if (_log is { } log && LoadFailedOnce(name))
+            log.Always($"TexRegistry: \"{name}\" ({kind}) did not load -- {why}. "
+                + (retry ? "Until it loads when asked for again, a diffuse slot naming it draws the WHITE STAND-IN, a map slot draws unbound (stock)"
+                         : "For the rest of the session a diffuse slot naming it draws the WHITE STAND-IN, a map slot draws unbound (stock)"));
     }
 
     // ---- handles ----
@@ -788,25 +860,105 @@ internal static unsafe partial class TexRegistry
 
     // ---- budget ----
 
-    /// <summary>ADR 0023's budget, read the same way: <c>texcache_mb</c> -1 is a quarter of probed VRAM, 0
-    /// evicts an idle slot as soon as it is idle.</summary>
-    private static long BudgetBytes()
+    /// <summary>ADR 0023's budget: the period's shared texture budget, which <see cref="TexBudget.BeginPeriod"/>
+    /// works out from <c>alloy.texcache</c> and the device's live figures.</summary>
+    internal static long BudgetBytes() => TexBudget.Bytes;
+
+    /// <summary>The bytes the world textures hold on the device, resident and idle.</summary>
+    internal static long HeldBytes { get { lock (_lock) return _residentBytes + _idleBytes; } }
+
+    /// <summary>References counted by <see cref="Tally"/> since the last <see cref="TakeSoleBytes"/>, and the slots they name.</summary>
+    private sealed class TallyState
     {
-        int mb = Renderer.TexCache.Boot;
-        if (mb > 0) return (long)mb << 20;
-        if (mb == 0) return 0;
-        long vram = AlloyRenderer.VramTotalMib > 0 ? AlloyRenderer.VramTotalMib : AlloyRenderer.VramFreeMib;
-        return vram > 0 ? (vram << 20) / 4 : 512L << 20;
+        public readonly int[] Refs = new int[MaxSlots];
+        public readonly int[] Slots = new int[MaxSlots];
+        public int N;
+    }
+    private static TallyState _tally = new();
+
+    /// <summary>Count one reference to <paramref name="id"/> toward <see cref="TakeSoleBytes"/>; a stale or null id counts
+    /// nothing. Game thread.</summary>
+    internal static void Tally(TexId id)
+    {
+        if (!Valid(id)) return;
+        int i = id.Index;
+        if (_tally.Refs[i]++ == 0) _tally.Slots[_tally.N++] = i;
     }
 
-    /// <summary>Trim the idle set back to the budget, oldest first off the LRU head. Game thread; the names
-    /// go to the graveyard for the drain.</summary>
+    /// <summary>Bytes of the tallied textures that hold no reference past the tallied ones, each counted once; the tally
+    /// starts over. Game thread, and allocates nothing.</summary>
+    internal static long TakeSoleBytes()
+    {
+        long sum = 0;
+        lock (_lock)
+            for (int k = 0; k < _tally.N; k++)
+            {
+                int i = _tally.Slots[k];
+                if (_refs[i] == _tally.Refs[i]) sum += _bytes[i];
+                _tally.Refs[i] = 0;
+            }
+        _tally.N = 0;
+        return sum;
+    }
+
+    /// <summary>The key the texture part gives the period's budget under, as <c>tex budget N MiB</c>.</summary>
+    internal const string BudgetKey = "tex budget";
+
+    /// <summary>The key the texture part gives under, as <c>tex over N MiB</c>, by how much the area's own textures pass the budget.</summary>
+    internal const string OverKey = "tex over";
+
+    /// <summary>The key the texture part gives the period's evicted models under, as <c>models evicted N</c>.</summary>
+    internal const string EvictedKey = "models evicted";
+
+    /// <summary>The frame line's texture part: the period's budget, the models it evicted, and by how many MiB
+    /// the current area's own textures pass the budget, given only when they do.</summary>
+    internal static string BudgetLine()
+    {
+        long over = TexBudget.OverBytes >> 20;
+        return $"{BudgetKey} {TexBudget.Bytes >> 20} MiB, {EvictedKey} {TexBudget.ModelsEvicted}"
+             + (over > 0 ? $", {OverKey} {over} MiB" : "");
+    }
+
+    /// <summary>A texture allocation of <paramref name="bytes"/> was refused for room: evict idle textures,
+    /// oldest first, until it fits the budget. Game thread, where every upload is seated.</summary>
+    internal static void RefusedForRoom(long bytes)
+    {
+        long room = BudgetBytes() - bytes;
+        lock (_lock)
+            while (_idleHead >= 0 && _residentBytes + _idleBytes > room)
+                Retire(_idleHead);
+    }
+
+    /// <summary>Every idle texture let go now, oldest first, whatever the budget: the bytes that freed. Game thread;
+    /// the names go to the graveyard for the drain.</summary>
+    internal static long EvictIdle()
+    {
+        lock (_lock)
+        {
+            long before = _idleBytes;
+            while (_idleHead >= 0) Retire(_idleHead);
+            return before - _idleBytes;
+        }
+    }
+
+    /// <summary>Trim back to the budget: idle textures oldest first off the LRU head, then, while still over,
+    /// the least recently used idle model with the textures only it held. Game thread; the names go to the
+    /// graveyard for the drain. What is left over the budget is what the area itself draws.</summary>
     private static void EvictPastBudget()
     {
         long budget = BudgetBytes();
-        lock (_lock)
-            while (_idleHead >= 0 && _residentBytes + _idleBytes > budget)
-                Retire(_idleHead);
+        while (true)
+        {
+            lock (_lock)
+            {
+                while (_idleHead >= 0 && _residentBytes + _idleBytes > budget)
+                    Retire(_idleHead);
+                if (_residentBytes + _idleBytes <= budget) { TexBudget.NoteOver(0); return; }
+            }
+            if (!ModelCache.EvictLeastRecent()) break;
+            TexBudget.CountEvicted();
+        }
+        lock (_lock) TexBudget.NoteOver(_residentBytes + _idleBytes - budget);
     }
 
     /// <summary>Terminal per session (<c>docs/owned-resource-lifetimes.md</c>): every name and handle this

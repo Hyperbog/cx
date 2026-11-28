@@ -17,6 +17,7 @@
 // END FIX14D-J4 PUBLICATION NOTES
 
 using System;
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Engine;
@@ -42,6 +43,9 @@ public sealed unsafe class StepGuardService : IExtenderService
     private const float MaxStep = 4f;
     /// <summary>TestDirectLine's bCheckCreatures: doors are always solid to it; creatures in the way are not a wall.</summary>
     private const int NoCreatures = 0;
+    // CX's wall/door guard uses zero radius; retain personal space for creature-inclusive sweeps.
+    private const float LineRadius = 0f;
+    private static long _nextStepSample;
 
     private static bool _live, _probeOk;
     private static int _steps, _walkRefusals, _driveRefusals;
@@ -166,6 +170,7 @@ public sealed unsafe class StepGuardService : IExtenderService
         _next = hooks.ChainWalkUpdateLocation(&OnWalkUpdateLocation, 50);
         if (_next == null) { log.Info("StepGuard: standing down (WalkUpdateLocation chain refused)"); return; }
         KnobSurface.Note(Report);
+        FrameRegistry.Global.Register(FramePhase.PostPresent, 52, Sample, "StepGuard.trace", log);
         log.Info("StepGuard: chained CNWCCreature::WalkUpdateLocation");
     }
 
@@ -256,12 +261,16 @@ public sealed unsafe class StepGuardService : IExtenderService
         return r;
     }
 
+    private static float SweepRadius(float personalSpace, int checkCreatures) =>
+        checkCreatures == NoCreatures ? LineRadius : personalSpace;
+
     private static int TestStep(CNWCArea area, IntPtr creature, Vector3 from, Vector3 to,
                                 float space, float height, int checkCreatures)
     {
         // TestDirectLine takes both Vectors by value.
         Vec3 a = Vec(from), b = Vec(to);
-        return _testLine(area.Ptr, creature, VectorArg.Of(&a), VectorArg.Of(&b), space, height, checkCreatures);
+        return _testLine(area.Ptr, creature, VectorArg.Of(&a), VectorArg.Of(&b),
+            SweepRadius(space, checkCreatures), height, checkCreatures);
     }
 
     // The native clock and gait can request more than the normal 10 cm
@@ -288,6 +297,19 @@ public sealed unsafe class StepGuardService : IExtenderService
         Vector3 accepted = new CNWCObject(creature.Ptr).Position;
         _log.Info(FormattableString.Invariant(
             $"[m11slide] outcome={outcome} redirected={(redirect.Path != IntPtr.Zero ? 1 : 0)} predicted={before}→{after} actual={actualBefore}→{actualAfter} accepted={accepted} path_count={creature.WaypointCount} correction={creature.CorrectionMs}"));
+    }
+
+    /// <summary>Once a second under General.StepLog, report player position and refusal count.</summary>
+    private static void Sample()
+    {
+        if (!General.StepLog.V) return;
+        long now = Stopwatch.GetTimestamp();
+        if (now < _nextStepSample) return;
+        _nextStepSample = now + Stopwatch.Frequency;
+        IntPtr cre = CameraService.PlayerCreature();
+        if (cre == IntPtr.Zero) return;
+        Vector3 v = new CNWCObject(cre).Position;
+        _log?.Info(FormattableString.Invariant($"StepGuard: at ({v.X:F2},{v.Y:F2},{v.Z:F2}) refused={_walkRefusals + _driveRefusals}"));
     }
 
     /// <summary>The engine's own <c>Vector</c> shape, which the by-value call arguments need.</summary>
@@ -355,6 +377,9 @@ public sealed unsafe class StepGuardService : IExtenderService
                      "interpolated motion can need its own collision sweep");
         check.Expect(!DistinctVisibleStep(desired, actual, desired, actual),
                      "identical desired and visible segments use one sweep");
+        check.Expect(SweepRadius(.65f, NoCreatures) == 0f &&
+                     SweepRadius(.65f, M11CheckCreatures) == .65f,
+                     "wall sweeps use the upstream radius; creature sweeps retain personal space");
         log.Info(check.Ok ? "StepGuard.SelfCheck: passed" : "StepGuard.SelfCheck: FAILED");
     }
 }

@@ -17,6 +17,8 @@ public sealed partial class KnobPanel
     public static readonly string[] KnobCategories = { "General", "Interface", "Graphics", "Audio", "Controls" };
     /// <summary>The row-column head's action resets the settings shown in the submenu.</summary>
     public const string ResetText = "Reset to defaults";
+    /// <summary>The disclosure row Advanced-tier rows sit behind, collapsed by default.</summary>
+    public const string AdvancedClosed = "▸ Advanced", AdvancedOpen = "▾ Advanced";
     /// <summary>Worn by a Restart-tier row, amber once its value has left the one it booted with.</summary>
     public const string BadgeText = "↻ restart";
     /// <summary>A confirming button's caption after its first press; it fires on a second press within
@@ -49,10 +51,10 @@ public sealed partial class KnobPanel
     internal Func<KnobGroup, Knob<bool>?> ResolveParent = g => g.Parent;
 
     // ---- rows ----
-    public enum RowKind { Note, Section, Knob, Status, Strip, Channel, Item, Heading }
+    public enum RowKind { Note, Section, Knob, Status, Strip, Advanced, Channel, Item, Heading }
 
     /// <summary>One laid-out line of the knob column: a section header, a note (the group's header text), the
-    /// status line, the parent-off strip, a control row (a knob's, or a consumer's with
+    /// status line, the parent-off strip, the Advanced disclosure, a control row (a knob's, or a consumer's with
     /// <see cref="K"/> null), one channel of an expanded swatch, or one entry of a list. Geometry is in
     /// list-content px -- the column's scroll offset and origin are added at draw and hit-test.</summary>
     public sealed class Row
@@ -86,9 +88,11 @@ public sealed partial class KnobPanel
         public bool Master;
         /// <summary>Which group of a shared submenu the row belongs to: its index into the panel's gates.</summary>
         public int Slot;
-        /// <summary>Whether the row shows a restart badge.</summary>
-        public bool Restart;
-        /// <summary>Width reserved after the label's first line for the badge.</summary>
+        /// <summary>An Advanced-tier row: compact, its help behind the marker.</summary>
+        public bool Adv;
+        /// <summary>The <c>(?)</c> marker (an Advanced row with help) and the ↻ badge (a Restart row).</summary>
+        public bool HasMark, Restart;
+        /// <summary>Width reserved after the label's first line for the marker and the badge.</summary>
         public float ExtraW;
         /// <summary>A swatch channel row: 0 R, 1 G, 2 B, 3 A; -1 otherwise.</summary>
         public int Channel = -1;
@@ -105,6 +109,8 @@ public sealed partial class KnobPanel
         public uint Rgba;
         public byte Byte;
         public bool OffDefault, Moved;
+        /// <summary>The help lines hold a waiting key row's clash warning, drawn in the warning colour.</summary>
+        public bool Warned;
         private bool _seeded;
         private bool _cb; private int _ci; private float _cf; private string? _cs; private uint _cu;
         /// <summary>Set by a panel edit of a knob whose T the cache cannot compare (a Custom knob).</summary>
@@ -144,6 +150,7 @@ public sealed partial class KnobPanel
                 return;
             }
             Value = K.Format();
+            if (K.Kind == KnobKind.Key && Value.Length == 0) Value = UnboundText;
             Selected = K.ChoiceIndex;
         }
     }
@@ -181,6 +188,9 @@ public sealed partial class KnobPanel
     public string[] Categories = KnobCategories;
     public int Category;
     public int Sub = -1;
+    /// <summary>The Advanced disclosure; closes when the submenu changes. Its rows draw compact, with the
+    /// <c>(?)</c> marker and a <see cref="Tooltip"/> where they have help.</summary>
+    public bool AdvOpen;
     /// <summary>One submenu: every group of the category that names it, in <see cref="KnobGroup.Order"/>.</summary>
     public sealed class SubMenu
     {
@@ -188,7 +198,7 @@ public sealed partial class KnobPanel
         public readonly KnobGroup[] Groups;
         public SubMenu(params KnobGroup[] groups) { Groups = groups; Name = groups.Length > 0 ? groups[0].Submenu : ""; }
     }
-    private SubMenu[] _subs = Array.Empty<SubMenu>();
+    internal SubMenu[] _subs = Array.Empty<SubMenu>();
     /// <summary>The laid-out rows; the draw walks these, hit-testing reads them. A layout swaps in a fresh list
     /// (never mutates in place), so a reader on another thread iterates a stable snapshot.</summary>
     private volatile List<Row> _rows = new();
@@ -225,7 +235,7 @@ public sealed partial class KnobPanel
     public Action<Row, string>? CommitLabel;
 
     public readonly ScrollColumn Cats = new(), SubCol = new(), List = new();
-    public readonly Dropdown Drop = new();
+    public readonly Tooltip Tip = new();
 
     private bool _moving; private float _mgx, _mgy;
     private Row? _grab;
@@ -243,7 +253,7 @@ public sealed partial class KnobPanel
     /// <summary>The row column's head: the title line, plus the path line when there are submenus.</summary>
     private float KHeadH => BodyLh + (SubFrac > 0f ? SmallLh : 0f) + 1.2f * Em;
     private float RowMinH => 3.3f * Em;
-    /// <summary>A row without help lines is compact.</summary>
+    /// <summary>A row without help lines (or an Advanced row) is compact.</summary>
     private float RowPlainH => 2.4f * Em;
     private float ChanH => 2f * Em;
     private float ItemH => 2.2f * Em;
@@ -278,9 +288,9 @@ public sealed partial class KnobPanel
     /// baked at <paramref name="em"/>. Keeps the last category / submenu selection.</summary>
     public void OpenAt(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
-        Open = true; _pressed = Modal; _grab = null; _moving = false; _editRow = null; _editText = ""; Collapsed = false;
+        Open = true; _pressed = Modal; _grab = null; _moving = false; _editRow = null; _editText = ""; Collapsed = false; _keyKnob = null;
         _confirm = null; _copied = null;
-        Drop.Close();
+        Drop.Close(); Tip.Cut();
         Measure(vpW, vpH, em, body, small);
         X = MathF.Round((vpW - W) / 2f); Y = MathF.Round((vpH - H) / 2f);
         Place();
@@ -304,9 +314,9 @@ public sealed partial class KnobPanel
 
     public void Close()
     {
-        Open = false; _pressed = false; _grab = null; _moving = false; _editRow = null; _editText = "";
+        Open = false; _pressed = false; _grab = null; _moving = false; _editRow = null; _editText = ""; _keyKnob = null;
         _confirm = null; _copied = null; _hoverRow = null;
-        Drop.Close(); Cats.MouseUp(); SubCol.MouseUp(); List.MouseUp();
+        Drop.Close(); Tip.Cut(); Cats.MouseUp(); SubCol.MouseUp(); List.MouseUp();
     }
 
     /// <summary>Seat the columns under the header for the current X/Y.</summary>
@@ -358,16 +368,16 @@ public sealed partial class KnobPanel
         return false;
     }
 
-    /// <summary>A submenu change folds the expanded swatch.</summary>
+    /// <summary>A submenu change: the disclosure closes and the expanded swatch folds.</summary>
     private void SelectSub(int s)
     {
-        Sub = s; _expanded = null; List.Reset();
+        Sub = s; AdvOpen = false; _expanded = null; List.Reset();
     }
 
     /// <summary>Lay out the chosen submenu's rows for the current geometry and faces, then publish the list. Per
-    /// group (a shared submenu heads each with its title): the strip when an ancestor or a hidden master is off,
-    /// the header note, the panel status line, the User rows (master boxed first) with their sections and
-    /// any expanded swatch's channels.</summary>
+    /// group (a shared submenu heads each with its title): the strip when an ancestor or its own chat-only master
+    /// is off, the header note, the panel status line, the User rows (master boxed first) with their sections and
+    /// any expanded swatch's channels. Advanced settings remain available outside this panel.</summary>
     internal void LayoutRows()
     {
         SyncColumnLook();
@@ -423,7 +433,7 @@ public sealed partial class KnobPanel
                 st.Slot = slot;
                 if (restore) st.K = hidden;
             }
-            string status = g.PanelStatus?.Invoke() ?? "";
+            g.Viewed?.Invoke(); string status = g.PanelStatus?.Invoke() ?? "";
             _statusText += status + ShowSig(g) + "\u0001";
             bool userRows = false;
             foreach (Knob k in g.Knobs) if (k.Tier == Tier.User) { userRows = true; break; }
@@ -436,7 +446,7 @@ public sealed partial class KnobPanel
                 if (k.Kind != KnobKind.Button && k.Kind != KnobKind.Link) _resettable = true;
                 Head(ref y);
                 AddSection(rows, ref y, k, ref section);
-                AddKnobRow(rows, ref y, k, k == g.Master, slot);
+                AddKnobRow(rows, ref y, k, k == g.Master, false, slot);
             }
         }
         _stripGates = stripGates.ToArray(); _stripWasOff = stripOff.ToArray();
@@ -467,7 +477,7 @@ public sealed partial class KnobPanel
                 float labelW = LabelW(r);
                 if (r.Ctl != KnobKind.Button) r.Label = Wrap(Body, r.Text, labelW);
                 r.Help = r.HelpText.Length > 0 ? Wrap(Small, r.HelpText, labelW) : Array.Empty<string>();
-                r.H = RowH(r);
+                r.H = RowH(r, false);
                 if (r.Ctl == KnobKind.Slider) r.Value = FormatValue(r);
             }
             y += r.H;
@@ -482,15 +492,16 @@ public sealed partial class KnobPanel
         List.Clamp();
         _rows = rows;
         _grab = null; _editRow = null; _hoverRow = null; _confirm = null;
+        Tip.Cut();
     }
 
     /// <summary>A control row's height: its label and help lines with padding, at least the plain or the
-    /// helped minimum.</summary>
-    private float RowH(Row r)
+    /// helped minimum (an Advanced row is always compact).</summary>
+    private float RowH(Row r, bool adv)
     {
         float h = 2f * RowPadY + (r.Label.Length > 0 ? r.Label.Length : 1) * BodyLh
                   + (r.Help.Length > 0 ? 0.1f * Em + r.Help.Length * SmallLh : 0f);
-        float min = r.Help.Length == 0 ? RowPlainH : RowMinH;
+        float min = adv || r.Help.Length == 0 ? RowPlainH : RowMinH;
         return h < min ? min : h;
     }
 
@@ -519,17 +530,19 @@ public sealed partial class KnobPanel
         y += rows[rows.Count - 1].H;
     }
 
-    private void AddKnobRow(List<Row> rows, ref float y, Knob k, bool master, int slot)
+    private void AddKnobRow(List<Row> rows, ref float y, Knob k, bool master, bool adv, int slot = 0)
     {
-        var r = new Row { Kind = RowKind.Knob, K = k, Ctl = k.Kind, Text = k.Label, Top = y, Master = master, Slot = slot };
+        var r = new Row { Kind = RowKind.Knob, K = k, Ctl = k.Kind, Text = k.Caption?.Invoke() ?? k.Label, Top = y, Master = master, Adv = adv, Slot = slot };
+        r.HasMark = adv && k.Help.Length > 0;
         r.Restart = k.Effect == Effect.Restart && k.Kind != KnobKind.Button && k.Kind != KnobKind.Link;
         r.CtlW = ControlW(r);
-        r.ExtraW = r.Restart ? 0.5f * Em + BadgeW : 0f;
+        r.ExtraW = (r.HasMark && Small != null ? 0.4f * Em + Tooltip.MarkerW(Small) : 0f) + (r.Restart ? 0.5f * Em + BadgeW : 0f);
         float labelW = LabelW(r);
         if (k.Kind != KnobKind.Button) r.Label = Wrap(Body, k.Label, labelW);
         if (k is KnobLink link) r.Help = Wrap(Small, link.Url, labelW + r.ExtraW);
-        else r.Help = k.Help.Length > 0 ? Wrap(Small, k.Help, labelW + r.ExtraW) : Array.Empty<string>();
-        r.H = RowH(r) + (master ? MasterTop + MasterBottom : 0f);
+        else r.Help = [.. (!adv && k.Help.Length > 0 ? k.Help : null) is { } h ? Wrap(Small, h, labelW + r.ExtraW) : [], .. k.Note?.Invoke() is { Length: > 0 } note ? note.Split(Knob.NoteBreak).SelectMany(l => Wrap(Small, l, labelW + r.ExtraW)) : []];
+        if (k.Kind == KnobKind.Key) KeyRowHelp(r, labelW + r.ExtraW);
+        r.H = RowH(r, adv) + (master ? MasterTop + MasterBottom : 0f);
         r.Refresh();
         y += r.H;
         rows.Add(r);
@@ -554,7 +567,7 @@ public sealed partial class KnobPanel
     }
 
     /// <summary>The width a row's label wraps to: the column less the control, the gap, the master inset and the
-    /// badge reserve.</summary>
+    /// marker / badge reserve.</summary>
     internal float LabelW(Row r)
     {
         float w = ListInnerW() - r.CtlW - Gap - r.ExtraW - (r.Master ? 2f * MasterPadX : 0f);
@@ -796,6 +809,10 @@ public sealed partial class KnobPanel
         y0 = cy - CtlH * 0.5f; y1 = cy + CtlH * 0.5f;
     }
 
+    /// <summary>The <c>(?)</c> marker's left edge on an Advanced row (after the label's first line).</summary>
+    private float MarkX(Row r)
+        => RowLeft(r) + (Body != null && r.Label.Length > 0 ? UiText.Measure(Body, r.Label[0]) : 0f) + 0.4f * Em;
+
     private bool In(float mx, float my, float x0, float x1, float y0, float y1) => mx >= x0 && mx < x1 && my >= y0 && my < y1;
 
     /// <summary>The Reset to defaults box, top-right of the knob column head.</summary>
@@ -822,9 +839,10 @@ public sealed partial class KnobPanel
         if (!Open) return false;
         if (Drop.Open)
         {
-            Row? dr = Drop.Tag as Row;
+            object? tag = Drop.Tag;
             Drop.MouseDown(mx, my, out int picked);
-            if (picked >= 0 && dr != null) PickChoice(dr, picked);
+            if (picked >= 0 && tag is Row dr) PickChoice(dr, picked);
+            else if (picked >= 0 && ReferenceEquals(tag, HeaderChoiceTag)) { HeaderChoice = picked; HeaderChoicePicked?.Invoke(picked); }
             _pressed = true;
             return true;
         }
@@ -836,10 +854,13 @@ public sealed partial class KnobPanel
         }
         _pressed = true; _grab = null; _moving = false;
         Row? armed = _confirm; _confirm = null;
+        if (KeyDismissed()) return true;
+        Tip.Cut();
         bool moved = _editRow != null && Commit();
         if (OverClose(mx, my)) { Close(); return true; }
         if (OverCollapse(mx, my)) { ToggleCollapse(); return true; }
         if (OverHeaderButton(mx, my)) { HeaderActionPressed?.Invoke(); return true; }
+        if (OverHeaderChoice(mx, my)) { OpenHeaderChoice(); return true; }
         if (my < Y + HeaderH) { _moving = true; _mgx = mx - X; _mgy = my - Y; return true; }
         if (Cats.MouseDown(mx, my) || SubCol.MouseDown(mx, my) || List.MouseDown(mx, my)) return true;
         int c = NavAt(Cats, Categories.Length, mx, my);
@@ -868,6 +889,7 @@ public sealed partial class KnobPanel
         if (moved) return true;   // a list gained or lost an item: every row under it moved since the press was aimed
         Row? r = RowAt(mx, my, out float top);
         if (r == null) return true;
+        if (r.Kind == RowKind.Advanced) { AdvOpen = !AdvOpen; LayoutRows(); return true; }
         if (r.Kind == RowKind.Strip && r.K is Knob<bool> sw) { sw.Set(true); LayoutRows(); return true; }
         if (r.Kind != RowKind.Knob && r.Kind != RowKind.Channel && r.Kind != RowKind.Item) return true;
         if (Greyed(r)) return true;
@@ -914,6 +936,7 @@ public sealed partial class KnobPanel
                 if (k is KnobLink link && CopyText(link.Url)) { _copied = r; _copiedAt = Clock(); }
                 break;
             }
+            case KnobKind.Key: KeyPress(r, top, mx, my); break;
         }
         return true;
     }
@@ -974,7 +997,7 @@ public sealed partial class KnobPanel
     }
 
     /// <summary>Motion: a header drag moves the panel, a grabbed slider or thumb tracks, the open list hovers;
-    /// otherwise the nav and row hover. True when consumed (a drag)
+    /// otherwise the nav hover, the row hover and the marker hover for the tooltip. True when consumed (a drag)
     /// or something to redraw changed.</summary>
     public bool MouseMove(float mx, float my)
     {
@@ -992,8 +1015,14 @@ public sealed partial class KnobPanel
         int hc = NavAt(Cats, Categories.Length, mx, my), hs = NavAt(SubCol, _subs.Length, mx, my);
         bool changed = hc != _hoverCat || hs != _hoverSub;
         _hoverCat = hc; _hoverSub = hs;
-        Row? r = RowAt(mx, my, out _);
+        Row? r = RowAt(mx, my, out float top);
         if (!ReferenceEquals(r, _hoverRow)) { _hoverRow = r; changed = true; }
+        if (r != null && r.HasMark && Small != null && r.K != null)
+        {
+            float x0 = MarkX(r), x1 = x0 + Tooltip.MarkerW(Small);
+            if (mx >= x0 && mx < x1) { Tip.Hover(r, r.K.Help, x0, top, top + r.H); return true; }
+        }
+        if (Tip.Leave()) changed = true;
         return changed && Contains(mx, my);
     }
 
@@ -1005,7 +1034,7 @@ public sealed partial class KnobPanel
         float step = WheelEm * Em;
         if (Cats.Contains(_lastMx, _lastMy)) { Cats.MouseWheel(dy, step); return true; }
         if (SubCol.Contains(_lastMx, _lastMy)) { SubCol.MouseWheel(dy, step); return true; }
-        if (List.Contains(_lastMx, _lastMy) || Contains(_lastMx, _lastMy)) { List.MouseWheel(dy, step); return true; }
+        if (List.Contains(_lastMx, _lastMy) || Contains(_lastMx, _lastMy)) { List.MouseWheel(dy, step); Tip.Cut(); return true; }
         return false;
     }
 
@@ -1088,125 +1117,6 @@ public sealed partial class KnobPanel
         if (next != ku.V) ku.Set(next);
     }
 
-    // ---- text entry ----
-    /// <summary>The panel wants typed text: a field edit, or an open searchable list.</summary>
-    public bool Editing => _editRow != null || Drop.Searching;
-    public string EditText => _editText;
-    public bool EditingRow(Row r) => ReferenceEquals(_editRow, r);
-
-    private void BeginEdit(Row r, string seed) { _editRow = r; _editText = seed; _grab = null; }
-
-    /// <summary>Longest text a box takes: a field or a consumer's label, and a list item (a chat shortcut holds a
-    /// whole emote).</summary>
-    public const int EditMax = 64, ItemMax = 240;
-
-    /// <summary>Typed text (finished UTF-8 from the host): appended, capped at <see cref="EditMax"/> chars
-    /// (<see cref="ItemMax"/> in a list item).</summary>
-    public void EditInsert(string s)
-    {
-        if (Drop.Searching) { Drop.Type(s); return; }
-        if (_editRow == null) return;
-        int max = _editRow.Kind == RowKind.Item ? ItemMax : EditMax;
-        foreach (char c in s)
-            if (_editText.Length < max && c >= ' ' && c != '\n' && c != '\r') _editText += c;
-    }
-
-    public void EditBackspace()
-    {
-        if (Drop.Searching) { Drop.Backspace(); return; }
-        if (_editRow != null && _editText.Length > 0) _editText = _editText.Substring(0, _editText.Length - 1);
-    }
-
-    /// <summary>Commit: a searching list accepts its top match; a consumer text row hands the text to
-    /// <see cref="CommitLabel"/> and a consumer slider parses it for <see cref="ApplyValue"/>; a knob's text goes
-    /// through its own Parse (a slider clamps, a swatch wants rrggbbaa, a channel row takes 0–255); a list item
-    /// replaces its entry, appends from the add box, or is removed by an empty commit. Else the old value stands.</summary>
-    public void CommitEdit() => Commit();
-
-    /// <summary><see cref="CommitEdit"/>; true when a list gained or lost an item, so every row below it moved.</summary>
-    private bool Commit()
-    {
-        if (Drop.Searching)
-        {
-            Row? dr = Drop.Tag as Row;
-            int i = Drop.Accept();
-            if (i >= 0 && dr != null) PickChoice(dr, i);
-            return false;
-        }
-        Row? r = _editRow; string t = _editText;
-        _editRow = null; _editText = "";
-        if (r == null) return false;
-        if (r.Kind == RowKind.Item) return CommitItem(r, t.Trim());
-        if (t.Length == 0) return false;
-        if (r.K == null)
-        {
-            if (r.Ctl == KnobKind.Text) CommitLabel?.Invoke(r, t);
-            else if (float.TryParse(t, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float v)) Apply(r, v);
-            return false;
-        }
-        if (r.Kind == RowKind.Channel)
-        {
-            if (int.TryParse(t, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int v)) SetChannel(r, v);
-            return false;
-        }
-        if (r.K.Parse(t)) r.Dirty = true;
-        return false;
-    }
-
-    /// <summary>A list item's edit as a set of the whole list, then a relayout; true when the item count changed.</summary>
-    private bool CommitItem(Row r, string t)
-    {
-        if (r.K is not Knob<TextList> kl) return false;
-        TextList v = kl.V;
-        TextList next = r.Item >= v.Count ? v.Add(t) : v.With(r.Item, t);
-        if (!next.Equals(v)) kl.Set(next);
-        LayoutRows();
-        return next.Count != v.Count;
-    }
-
-    /// <summary>Enter in a list's add box after an append: open the new add box, scrolled into view, so entries can be
-    /// typed one after another.</summary>
-    private void KeepAdding(Knob k)
-    {
-        Row? add = null;
-        foreach (Row r in _rows) if (r.Kind == RowKind.Item && r.Adds && ReferenceEquals(r.K, k)) add = r;
-        if (add == null) return;
-        if (add.Top + add.H > List.Offset + List.H) { List.Offset = add.Top + add.H - List.H; List.Clamp(); }
-        BeginEdit(add, "");
-    }
-
-    /// <summary>Escape: backs out of an edit, else closes an open list.</summary>
-    public void CancelEdit()
-    {
-        if (_editRow != null) { _editRow = null; _editText = ""; return; }
-        if (Drop.Open) Drop.Close();
-    }
-
-    /// <summary>SDL keycodes the panel acts on.</summary>
-    private const uint KeyEscape = 0x1B, KeyReturn = 0x0D, KeyKpEnter = 0x40000058, KeyBackspace = 0x08;  // not-an-offset: SDL key/event code
-
-    /// <summary>A key while the panel owns the keyboard. Escape backs out of an edit, then the list, then the panel.
-    /// Returns true when the panel is still open afterwards.</summary>
-    public bool Key(uint sdlKey)
-    {
-        if (!Open) return false;
-        switch (sdlKey)
-        {
-            case KeyEscape:
-                if (_editRow != null || Drop.Open) CancelEdit(); else Close();
-                break;
-            case KeyReturn: case KeyKpEnter:
-            {
-                Knob? adding = _editRow is { Kind: RowKind.Item, Adds: true } ar && _editText.Trim().Length > 0 ? ar.K : null;
-                Commit();
-                if (adding != null) KeepAdding(adding);
-                break;
-            }
-            case KeyBackspace: EditBackspace(); break;
-        }
-        return Open;
-    }
-
     // ---- draw (hot, zero-alloc) ----
 
     /// <summary>Draw the whole panel: chrome, the columns clipped to their boxes, their scrollbars, then the open
@@ -1231,12 +1141,13 @@ public sealed partial class KnobPanel
         skin.Flush();
     }
 
-    /// <summary>The open dropdown list, over everything the body pass drew.</summary>
+    /// <summary>The open dropdown list and the tooltip, over everything the body pass drew.</summary>
     private void EmitOver(VertexBatch b, Skin? skin)
     {
-        GlyphAtlas? body = Body;
-        if (body == null) return;
+        GlyphAtlas? body = Body, small = Small;
+        if (body == null || small == null) return;
         Drop.Draw(b, body, body.Ascent, C(ListBg), C(Selected), Tx, skin);
+        Tip.Draw(b, small, small.Ascent, C(ListBg), Tx, VpW, VpH, skin);
     }
 
     /// <summary>The panel itself: chrome, the three columns and their rows. <paramref name="rowArt"/> is the art of
@@ -1263,18 +1174,7 @@ public sealed partial class KnobPanel
         if (!Art(skin, NativeChrome.Close, closeX0, y + (HeaderH - CloseW) * 0.5f, closeX1, y + (HeaderH + CloseW) * 0.5f))
             UiText.Draw(b, body, "×", closeX0 + (CloseW - UiText.Measure(body, "×")) * 0.5f, hbase, Grip, closeX1);
         DrawCollapse(b, body, closeX0, hbase);
-        float titleClip1 = closeX0 - CollapseSpan - 0.6f * em;
-        if (HeaderAction.Length > 0)
-        {
-            HeaderButtonRect(out float hx0, out float hx1, out float hy0, out float hy1);
-            if (!Art(skin, NativeChrome.Button, hx0, hy0, hx1, hy1))
-            {
-                Fill(b, hx0, hy0, hx1, hy1, NavOn);
-                Outline(b, hx0, hy0, hx1, hy1, Frame2);
-            }
-            UiText.Draw(b, body, HeaderAction, hx0 + 0.9f * em, hbase, Tx, hx1 - 0.4f * em);
-            titleClip1 = hx0 - 0.6f * em;
-        }
+        float titleClip1 = DrawHeaderChoice(b, body, hbase, DrawHeaderButton(b, body, skin, hbase, closeX0 - CollapseSpan - 0.6f * em));
         UiText.Draw(b, body, Title, x + Pad, hbase, Tx, titleClip1);
         if (Collapsed) return;
 
@@ -1350,6 +1250,12 @@ public sealed partial class KnobPanel
                         UiText.Draw(b, small, r.Help[l], kx + Pad + 0.8f * em, sy0 + 0.5f * em + l * small.LineHeight + small.Ascent, Warn, colRight - 0.8f * em);
                     continue;
                 }
+                case RowKind.Advanced:
+                {
+                    Fill(b, kx + Pad, top + 0.8f * em, colRight, top + 0.8f * em + 1f, ColBorder);
+                    UiText.Draw(b, small, r.Text, kx + Pad, top + 1.4f * em + small.Ascent, ReferenceEquals(r, _hoverRow) ? Hi : Tx2, colRight);
+                    continue;
+                }
                 case RowKind.Channel:
                 {
                     r.Refresh();
@@ -1387,6 +1293,13 @@ public sealed partial class KnobPanel
                 if (r.Master) UiText.Draw(b, body, r.Label[l], left + 1f, lb, labelRgb, labelClip, alpha);
                 if (l == 0) pen = end;
             }
+            float base0 = rowTop + RowPadY + body.Ascent;
+            if (r.HasMark)
+            {
+                pen += 0.4f * em;
+                Tooltip.DrawMarker(b, small, pen, base0, ReferenceEquals(Tip.Key, r) ? Hi : Tx2);
+                pen += Tooltip.MarkerW(small);
+            }
             if (r.Restart)
             {
                 float bx0 = pen + 0.5f * em, bx1 = bx0 + BadgeW, by0 = cy - small.LineHeight * 0.5f, by1 = cy + small.LineHeight * 0.5f;
@@ -1395,7 +1308,7 @@ public sealed partial class KnobPanel
                 UiText.Draw(b, small, BadgeText, bx0 + 0.45f * em, cy - small.LineHeight * 0.5f + small.Ascent, bc, bx1, alpha);
             }
             float helpBase = rowTop + RowPadY + (r.Label.Length > 0 ? r.Label.Length : 1) * body.LineHeight + 0.1f * em + small.Ascent;
-            uint helpRgb = r.Ctl == KnobKind.Link ? Accent2 : Tx2;
+            uint helpRgb = r.Warned ? Warn : r.Ctl == KnobKind.Link ? Accent2 : Tx2;
             for (int l = 0; l < r.Help.Length; l++)
                 UiText.Draw(b, small, r.Help[l], left, helpBase + l * small.LineHeight, helpRgb, colRight, alpha);
 
@@ -1430,6 +1343,9 @@ public sealed partial class KnobPanel
                     if (!dart) Outline(b, bx0, by0, bx1, by1, open ? Accent2 : Frame2, alpha);
                     break;
                 }
+                case KnobKind.Key:
+                    DrawKeyBox(b, rowArt, body, r, top, cy, em, alpha);
+                    break;
                 case KnobKind.Text:
                 case KnobKind.Swatch:
                 {

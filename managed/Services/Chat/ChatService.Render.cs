@@ -36,24 +36,51 @@ public sealed unsafe partial class ChatService
         // Register the framework Window whose content IS the whole chatbox. UiHostService drives
         // DrawContent once per frame in z-order; the framework input layer (UiInputService) routes captured
         // input through the window's delegates. The chatbox owns many sub-windows internally (ChatLayout), so it
-        // stays one framework Window with a hit-test override (its UI extends outside any single rect -- popped-out
-        // strips, dropdowns) and self-manages focus; WantsKeyboard is driven via KeyboardMode -> RequestKeyboard.
-        _uiWindow = new Window(0, 0, 0, 0)
-        {
-            Focusable = false,
-            DrawContent = OnFrame,
-            OnMouseButton = OnMouseButton,
-            OnMouseMotion = OnMouseMotion,
-            OnMouseWheel = OnMouseWheel,
-            OnKey = OnChatKey,
-            OnText = InsertUtf8,
-            HitTestOverride = (px, py) => MouseOverUi((int)px, (int)py),
-        };
+        // stays one framework Window with a hit-test override (its UI extends outside any single rect -- channel
+        // lists) and self-manages focus; WantsKeyboard is driven via KeyboardMode -> RequestKeyboard.
+        _uiWindow = NewSurfaces().Below;
         UiHost.AddChordConsumer(new SlashChord());   // "/" opens a command line
         log.Info("ChatService: registered as a framework Window (content-draw + routed input), \"/\" opens a command line");
     }
 
+    /// <summary>Registers the two framework Windows the chatbox draws and takes input through: the one above NUI for
+    /// the chat windows set to draw there, first, and the one under NUI for the rest.</summary>
+    internal static (Window Below, Window Above) NewSurfaces()
+    {
+        Window above = Surface(true);
+        return (Surface(false), above);
+    }
+
+    /// <summary>The framework Window for the chat windows on <paramref name="above"/>'s side of NUI: their draw, routed
+    /// input, hit-test and open lists. The settings panel goes with the focused window's side.</summary>
+    private static Window Surface(bool above) => new(0, 0, 0, 0)
+    {
+        Focusable = false,
+        Layer = above ? UiLayer.AboveNui : UiLayer.BelowNui,
+        DrawContent = above ? OnFrameAbove : OnFrame,
+        OnMouseButton = OnMouseButton,
+        OnMouseMotion = OnMouseMotion,
+        OnMouseWheel = OnMouseWheel,
+        OnKey = OnChatKey,
+        OnText = InsertUtf8,
+        HitTestOverride = (px, py) => MouseOverUi((int)px, (int)py, above),
+        PopupOpen = () => PopupOpen(above),
+    };
+
+    /// <summary>The above-NUI chat surface's content draw: the frames and settings panel of the windows set above NUI.
+    /// The per-frame edges run once, in <see cref="OnFrame"/>.</summary>
+    private static void OnFrameAbove()
+    {
+        if (!GameGate.InGame) return;
+        ChatRenderer.Draw(true);
+        if (SettingsAbove()) DrawSettings();
+    }
+
+    /// <summary>Whether the settings panel draws and takes input above NUI: it belongs to the focused window.</summary>
+    private static bool SettingsAbove() => _layout != null && _layout.Focused.AboveNui;
+
     private static Window? _uiWindow;
+
     private static bool _booted;                  // first-frame viewport relayout done
     private static int _swapTid;                  // managed thread id of the frame-present thread (probe)
     private static bool _wasInModule;             // last frame's GameGate.InModule, for the module-unload edge
@@ -163,8 +190,8 @@ public sealed unsafe partial class ChatService
             }
             PollGameClock();
             KeepOnScreen();
-            ChatRenderer.Draw();
-            DrawSettings();
+            ChatRenderer.Draw(false);
+            if (!SettingsAbove()) DrawSettings();
             // Dialog and the quickbar draw themselves: each registers its own framework Window and UiHostService's
             // z-order roll-call invokes their content-draw after ours. No cross-call from here.
         }
@@ -308,11 +335,18 @@ public sealed unsafe partial class ChatService
     /// loaded, so a miss here is the bake having refused -- the UI face stands in.</summary>
     private static GlyphAtlas WindowAtlas(ChatWindow win, GlyphAtlas atlas)
     {
-        if (win.FontPx <= 0 && win.Typeface.Length == 0) return atlas;
-        return TextRig.BakedFace(win.Typeface.Length > 0 ? win.Typeface : FontRegistry.DefaultName, WindowFacePx(win)) ?? atlas;
+        if (FollowsUi(win)) return atlas;
+        return TextRig.BakedFace(FaceName(win), WindowFacePx(win)) ?? atlas;
     }
 
     private static float WindowFacePx(ChatWindow win) => TextRig.FacePx(win.FontPx);
+
+    /// <summary>The registry name a window's text draws with: its typeface, Default weight and Default style rows applied.</summary>
+    internal static string FaceName(ChatWindow win)
+        => FontRegistry.UiFace(win.Typeface, win.Weight, win.Style);
+
+    /// <summary>True when the window draws with the UI face: every font row of its own follows the UI.</summary>
+    internal static bool FollowsUi(ChatWindow win) => win.FontPx <= 0 && win.Typeface.Length == 0 && win.Weight == 0 && win.Style == 0;
 
     /// <summary>Bake a window's own face if it has one. COLD (a miss re-bakes the sheet): a gear pick, or the
     /// scale edge where the frame host re-bakes the UI atlas anyway. A refused bake logs and the window draws with
@@ -320,25 +354,22 @@ public sealed unsafe partial class ChatService
     /// back to the UI face once it fills; upgrade = release a window's previous face when nothing shares it.</summary>
     private static void EnsureFace(ChatWindow win)
     {
-        if (!TextRig.Ready || (win.FontPx <= 0 && win.Typeface.Length == 0)) return;
-        string face = win.Typeface.Length > 0 ? win.Typeface : FontRegistry.DefaultName;
+        if (!TextRig.Ready || FollowsUi(win)) return;
+        string face = FaceName(win);
         if (TextRig.Face(face, WindowFacePx(win)) == null)
             _log?.Info($"[chat] window face {face} @ {WindowFacePx(win)}px refused; drawing with the UI face");
     }
 
     private static RenderFrame BuildOneWindow(ChatWindow win, bool focused, GlyphAtlas atlas, int winIndex)
     {
-        bool footer = focused && IsTyping && win.HasSendable;
+        bool footer = focused && IsTyping && win.HasSendable && !win.ClickThrough;
         win.FooterVisible = footer;
         bool grip = (winIndex == _hoverIndex) || win.Dragging || _anyTabDrag;
         var frame = WindowRenderer.Build(win, focused ? _settings : _closedSettings, _store, WindowAtlas(win, atlas),
             footer, footer ? Edit.Text : "", footer ? Edit.Cursor : 0, grip,
             footer ? Edit.Selection : null, chrome: atlas);
         frame.ApplyResidual = focused && win.AnimEnabled;
-        frame.AnimEnabled = win.AnimEnabled;
-        frame.HoldSec = win.HoldSec;
-        frame.FadeSec = win.FadeSec;
-        frame.TauMs = win.TauMs;
+        frame.AboveNui = win.AboveNui;
         return frame;
     }
 

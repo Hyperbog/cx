@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -e
 cd "$(dirname "$0")"
+# On a machine with Nix, outside the dev shell, the toolchain is the flake's: enter it, so `./build.sh` is the
+# whole command there as everywhere else. `nix develop` and CI set IN_NIX_SHELL; a machine without nix uses its own.
+if [ -z "${IN_NIX_SHELL:-}" ] && command -v nix >/dev/null 2>&1; then
+  echo ">> entering the flake's dev shell (nix develop)..."
+  exec nix --extra-experimental-features 'nix-command flakes' develop --command ./build.sh "$@"
+fi
 # Up front, so a client that has this checkout's staged runtime loaded costs a second rather than a build.
 bash tools/no-loaded-runtime.sh
 mkdir -p build
@@ -55,6 +61,7 @@ missing=$(comm -23 \
       | grep -oP '^\s*\[\K\w+' | sort -u))
 if [ -n "$missing" ]; then
   echo "!! symbol constant with no Windows row (#447):" >&2
+  # shellcheck disable=SC2001 # a prefix on every line of a list, which ${//} cannot anchor
   echo "$missing" | sed 's/^/!!   /' >&2
   echo "!! every symbol in SymbolMap.cs resolves to Nm(), At(), LinuxOnly(\"why\") or Hole(\"why\")." >&2
   exit 1
@@ -75,6 +82,14 @@ fi
 if [ ! -f build/libcxthunk.a ] || [ native/cxthunk.c -nt build/libcxthunk.a ]; then
   cc -O2 -fPIC -fasynchronous-unwind-tables -c native/cxthunk.c -o build/cxthunk.o
   rm -f build/libcxthunk.a && ar rcs build/libcxthunk.a build/cxthunk.o
+fi
+
+# The release-notice verifier: Monocypher's Ed25519 and SHA-512 (third_party/monocypher, DirectPInvoke "cxsig").
+MC=third_party/monocypher
+if [ ! -f build/libcxsig.a ] || [ $MC/monocypher.c -nt build/libcxsig.a ] || [ $MC/monocypher-ed25519.c -nt build/libcxsig.a ]; then
+  cc -O2 -fPIC -I$MC -c $MC/monocypher.c -o build/monocypher.o
+  cc -O2 -fPIC -I$MC -c $MC/monocypher-ed25519.c -o build/monocypher-ed25519.o
+  rm -f build/libcxsig.a && ar rcs build/libcxsig.a build/monocypher.o build/monocypher-ed25519.o
 fi
 
 # CX-57: the pinned audio runtime (tools/deps.json, fetched by tools/deps.py: sha256-checked, cached in
@@ -99,49 +114,62 @@ if [ ! -f build/libcxaudio.a ] || [ native/cxaudio.cpp -nt build/libcxaudio.a ];
     -c native/cxaudio.cpp -o build/cxaudio.o
   rm -f build/libcxaudio.a && ar rcs build/libcxaudio.a build/cxaudio.o
 fi
-
-# CX-394: FSR 3.1 upscaling -- AMD's FidelityFX SDK 1.1.4 upscaler and Vulkan backend, patched, its shaders compiled
-# by glslang, and native/ffx/cxfsr.cpp's C API in front: static and PIC like xatlas (DirectPInvoke "cxfsr").
-bash tools/ffx/prepare.sh python3 glslang
-if [ ! -f build/libcxfsr.a ] || [ native/ffx/cxfsr.cpp -nt build/libcxfsr.a ] || [ native/ffx/compat.h -nt build/libcxfsr.a ] \
-   || [ build/ffx/shaders/.stamp -nt build/libcxfsr.a ]; then
-  echo ">> building FSR 3.1 (libcxfsr.a)..."
-  F=build/ffx/sdk
-  mkdir -p build/ffx/obj && rm -f build/ffx/obj/*.o
-  pids=()
-  for src in $(sed "s|^|$F/src/|" tools/ffx/sources.txt) native/ffx/cxfsr.cpp; do
-    # a 4-byte wchar_t outgrows the SDK's default context size; FFX_GCC drops its dllexport
-    c++ -std=c++17 -O2 -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti -w -DNDEBUG -include native/ffx/compat.h -DFFX_GCC \
-      '-DFFX_SDK_DEFAULT_CONTEXT_SIZE=(1024 * 256)' -DFFX_FSR3UPSCALER -DFFX_DOF -Ibuild/deps/Vulkan-Headers-vulkan-sdk-1.4.363.0/include \
-      -I$F/include -I$F/include/FidelityFX/host -I$F/src/shared -I$F/src/backends/shared -I$F/src/components -Ibuild/ffx/shaders \
-      -c "$src" -o "build/ffx/obj/$(basename "$src" .cpp).o" & pids+=($!)
-  done
-  for p in "${pids[@]}"; do wait "$p" || { echo "!! FSR 3.1 failed to compile (above)" >&2; exit 1; }; done
-  rm -f build/libcxfsr.a && ar rcs build/libcxfsr.a build/ffx/obj/*.o
+# The dlopen cx_managed.so links (native/cxssl.c, -Wl,--wrap=dlopen): libssl deep-binds, out of the engine's OpenSSL.
+if [ ! -f build/libcxssl.a ] || [ native/cxssl.c -nt build/libcxssl.a ]; then
+  echo ">> building the libssl wrapper (libcxssl.a)..."
+  cc -O2 -fPIC -c native/cxssl.c -o build/cxssl.o
+  rm -f build/libcxssl.a && ar rcs build/libcxssl.a build/cxssl.o
 fi
+
+# FSR 3.1 upscaling: AMD's FidelityFX SDK fetched, patched and its shaders generated, then libcxfsr.a built from it.
+bash tools/ffx/prepare.sh python3 glslang
+bash tools/ffx/build-lib.sh
 
 # The typed engine views (managed/Framework/Engine/Views.g.cs) are generated from EngineLayout's rows;
 # checked in because the Windows builds compile it without running python.
 python3 tools/engine/views.py
 
-# CX-192: every rule in CLAUDE.md that a script can check is a gate under tools/gates/ (after views.py: the
+# CX-192: every rule a script can check is a gate under tools/gates/ (after views.py: the
 # engine-views gate reads the generated members). CI and the Claude Code hook run the same runner.
-# --no-gates: the release build, whose tagged tree already passed ci / gates on its pull request.
+# --no-gates: the release build, whose tagged tree already passed them on its pull request, and the pull-request
+# build, whose gates and approved examples run in jobs of their own beside it.
 # The rules' own approved examples plant trees and, for the compiler rules, compile them, which needs the SDK the gates
 # job does not carry; the build that has it runs them.
+# They run once per exact tree: ./run-demo.sh starts with a ./build.sh of its own, and the tree it passed on is recorded.
 if [ "$1" != --no-gates ]; then
-  bash tools/gates/run.sh
-  bash tools/approved-examples.sh
+  TREE=$(python3 tools/codehash.py --tree)
+  if [ "$(cat build/CHECKED 2>/dev/null)" = "$TREE" ]; then
+    echo ">> the gates and approved examples already passed on this exact tree"
+  else
+    bash tools/gates/run.sh
+    bash tools/approved-examples.sh
+    echo "$TREE" > build/CHECKED
+  fi
 fi
 
-echo ">> building managed lib (C# NativeAOT -> cx_managed.so)..."
-CX_VERSION=$(git describe --tags --always 2>/dev/null || echo dev)
+# A tree whose code is the staged build's -- only comments in .cs files or Markdown moved -- keeps that build,
+# after the gates and the approved examples (some read comments: tools/vk/mutants.sh anchors on whole lines). Taken
+# before the publish, so an edit made while it runs is not stamped as built.
+CODE=$(python3 tools/codehash.py)
+bash tools/keep-staged.sh "$CODE" && exit 0
+
+# The AOT compiler's peak grows with its threads: past 10G unbounded on 12 cores, 3.6G at 2. One thread per 3 GiB
+# free when the build starts keeps it inside what the machine has; IlcMaxParallelism set by hand wins.
+if [ -z "${IlcMaxParallelism:-}" ]; then
+  IlcMaxParallelism=$(awk -v cpus="$(nproc)" '/^MemAvailable:/ {
+    n = int($2 / 1048576 / 3); if (n < 1) n = 1; if (n > cpus) n = cpus; print n }' /proc/meminfo)
+  export IlcMaxParallelism
+fi
+echo ">> building managed lib (C# NativeAOT -> cx_managed.so, $IlcMaxParallelism AOT thread(s))..."
+CX_VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
 # Quiet on success, but NEVER swallow a failure: discarding stderr here once hid a compile error behind a
 # stale staged .so, and run-demo.sh happily booted the old build.
-if ! dotnet publish managed/cx_managed.csproj -c Release -o build \
-     -p:InformationalVersion="$CX_VERSION" > build-managed.log 2>&1; then
+# No build server: VBCSCompiler outlives the compile and holds its memory while ILC runs.
+if ! dotnet publish managed/cx_managed.csproj -c Release -o build --disable-build-servers -p:UseSharedCompilation=false \
+     -p:InformationalVersion="$CX_VERSION" -p:IlcMaxParallelism="$IlcMaxParallelism" > build-managed.log 2>&1; then
   echo ">> managed build FAILED:"; grep -E "error|rror" build-managed.log | head -20; exit 1
 fi
+bash tools/ssl-by-name.sh build/cx_managed.so || exit 1
 
 echo ">> building native bootstrap (libcx.so)..."
 cc -shared -fPIC -O2 -o build/libcx.so native/bootstrap.c -ldl
@@ -171,6 +199,6 @@ chmod +x "$OUT/cx-launch"
 
 python3 -c "import shutil; shutil.make_archive('$OUT', 'zip', '$OUT')"
 # Written after the zip, so it ships in nothing: tools/where.sh reads it to say which commit the folder runs.
-{ git rev-parse HEAD; [ -n "$(git status --porcelain --untracked-files=no --ignore-submodules=all)" ] && echo dirty; } > "$OUT/BUILT_FROM" 2>/dev/null || true
+{ git rev-parse HEAD; [ -n "$(git status --porcelain --untracked-files=no --ignore-submodules=all)" ] && echo dirty; echo "code $CODE"; } > "$OUT/BUILT_FROM" 2>/dev/null || true
 echo ">> artifacts ($OUT/, $OUT.zip):"
 ls -1 "$OUT"

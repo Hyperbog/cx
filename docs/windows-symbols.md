@@ -112,8 +112,6 @@ deriving anything — required, or the RVAs point into a different build.
 | `CNWCArea::StopWeather(unsigned char)` | `0x7e69e0` | #615: the ReadBOOL-false callee of the same case; `+0x2f1 = 0`, `+0x2ec = 6000`, the same sound call with 0 |
 | `CNWCArea::ReloadBorder` | `0x7e1e40` | no string of its own; anchored through its ONE caller, `CNWCMessage::HandleServerToPlayerArea` (`0x76d910`, `__FUNCSIG__`-anchored), whose tail is three flag-bit branches in the same order on both builds — bit 1, bit 4, then bit 2 → this. Body confirmed: walks the scene at `area+0x248` calling `DeleteTile` then `SpawnTile` |
 | `CPanelQuickBar::Reposition()` | `0x860010` | #439: RTTI vftable `0xe52900` (`tools/abi/vtable-slots.py`) slot `+0x120` = Linux `+0x128` − 8 (#433). Body confirmed: reads `g_pGuiMan+0xb8`, spawns `"GUI_QBAR_ENDS"` once, ends in `SetPositionScreen((w-800)/2, 0)`; the CAurObject vcall inside shows the same skew (Linux `+0xa0`, Windows `+0x98`) |
-| `CGuiQuickButton::SetIcon(CGuiIcon*, CGuiIcon*)` | `0x86baa0` | `SetButtonItem` (`0x867760`)'s icon call; body frees `+0x130` (Linux `+0x150`) and attaches both icon models -- same shape as Linux @0x6a8cc0 |
-| `CGuiQuickButton::SetCountText(CExoString)` | `0x86b710` | `UpdateButtonCountText` (`0x86bef0`, `SetButtonItem`'s tail call) passes it the `"*"` copy by address; the Win64 callee destroys it |
 | `CPanelQuickBar::ClickButton(uchar)` | `0x85c3b0` | unique strings `"ClickButton"` + `"nButton < CPANELQUICKBAR_SLOTS_NUM_VISIBLE"`; reads the active set at `+0x6510` (Linux `+0x7298`), stride `0x2c8` |
 | `CGuiQuickButton::HandleLeftButton()` | `0x85c8f0` | `ClickButton`'s one call, on the active set's button |
 | `CGuiInGame::ShowCompass()` | `0x6fb490` | #439: the one user of `"pnl_compass"` + `"Viewport_Compass"`; builds the `CGuiCompassPanel` into `gui+0x68` (same), then `ResetGuiState(0x1000)` (`0x6fa7b0`) |
@@ -363,8 +361,24 @@ rect by pointer, so one signature serves both ABIs.
 | `nk_do_scrollbarv` | `0xdf6100` | `0xa65d10` | `nk_panel_end`'s callee whose float result is stored through `panel+0x20`; its only other caller is `nk_do_edit` |
 | `nk_do_scrollbarh` | `0xdf65c0` | `0xa65700` | the same, stored through `panel+0x18` |
 
-`nk_do_scrollbarv/h` take the track `nk_rect` by value: in xmm0/xmm1 on Linux, through a pointer in r8 on Windows. So
-`NuiScrollbarHide` declares one handler per ABI and no `[Fn]` row.
+`nk_do_scrollbarv/h` take the track `nk_rect` by value: in xmm0/xmm1 on Linux, through a pointer in r8 on Windows.
+`NuiScrollbarHide` declares one handler per ABI; an `NkRect` parameter, as `NkDrawListAddText` takes, fits both.
+
+## NUI colour tokens -- nuklear text on build `0x68e408bc`
+
+These were read off nwmain.exe's disassembly (capstone over the `.pdata` function bounds `tools/update/binfmt.py`
+reads), not a Ghidra decompilation; confirm them there when the Windows project is at hand. MSVC inlined `nk_draw_text` into `nk_widget_text` (`0xa75460`), so a
+push-time hook would miss most text on Windows; `nk_convert`'s text case is the funnel both binaries share.
+
+| function | Linux | Windows rva | how |
+|---|---|---|---|
+| `nk_font_text_width` | lva `0xde3fe0` | `0xa6ba50` | the width pointer `nk_font_atlas_bake` (`0xa82f20`, `nk_sdl_refresh_config`'s callee) stores into every baked font, beside the query at `0xa6b9a0`; no other reference |
+| `nk_draw_list_add_text` | nm `0xde3aa0` | `0xa7de20` | `nk_convert`'s case 0x10: font from `cmd+0x10`, the rect, text at `cmd+0x30`, length `+0x2c`, height `+0x28`, fg `+0x1c` |
+| `nk_edit_buffer` | nm `0xdfb350` | `0xa817d0` | `nk_edit_string`'s one callee that reads `ctx+0x6738`, calls `nk_widget` and `nk_do_edit`, and defaults a null filter to `nk_filter_default` |
+| NUI `text` widget draw | lva `0x8b2e20` | `0x9584c0` | the lambda the `_Func_impl` at vftable `0xe6e490` slot 2 tail-jumps to; the one NUI caller of both `nk_text` and `nk_text_colored` |
+
+`nk_user_font` reads the same on both: userdata `+0x0`, height `+0x8`, width `+0x10`. The text widget's draw takes
+`(any_data, Widget**, nk_context**)` on Linux and `(captures, Widget*, nk_context*)` on Windows; the hook only passes them on.
 
 ## NUI layout solve -- kiwi by name on build `0x68e408bc`
 
@@ -546,8 +560,7 @@ provenance, not a row.
 
 No debugger on the tester's side: `cx.log` (in `Documents\Neverwinter Nights\`, beside `nwn.ini`)
 has to answer "which symbol is wrong" on its own. `cx.cfg` goes beside `nwn.ini` (the engine may use a
-`Neverwinter Nights.0` instance folder; `cx.log` always lands in the unsuffixed one). `general.logs=1` must be set **before launch**
--- the gate closes at `settings:` and everything after is silent except the stand-down lines.
+`Neverwinter Nights.0` instance folder; `cx.log` always lands in the unsuffixed one).
 
 | Line | Meaning |
 |---|---|
@@ -570,7 +583,7 @@ the function it was read from. `tools/update/` now does the first pass
 (`docs/update-day.md`): it re-anchors every RVA it can prove and hands the rest over
 as `# TODO` lines, and those are what the method below is for. The Ghidra scripts used (`~/ghidra_scripts`: TracyFn
 = tracy string -> srcloc struct -> function, Qwords = MSVC vtable dump, GrepDecomp =
-regex over a decompiled name range) run headless over `nwmain.exe` in the `nwn-win` project, the
+regex over a decompiled name range) run headless over `nwmain.exe` in that same project, the
 way `tools/ghidra/headless.sh` runs the scripts in `tools/ghidra/`; the method is:
 
 1. Confirm the two binaries are the same build (`build.txt`), update the build lock.

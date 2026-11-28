@@ -267,6 +267,10 @@ public sealed partial class KnobPanel
             z.PanelStatus = () => "line one\nline two that is long enough to wrap in the column at seven twenty by twelve eighty for sure";
             p._subs = new[] { new SubMenu(g), new SubMenu(z) }; p.SelectSub(1); p.LayoutRows();
             check.Expect(p.Sub == 1 && p.Rows.Count == 1 && p.Rows[0].Kind == RowKind.Status && p.Rows[0].Help.Length >= 3 && !p._resettable, "a zero-knob group renders its status as the whole body, no reset box");
+            p.Sub = 7;
+            bool threw = false;
+            try { p.LayoutRows(); } catch (IndexOutOfRangeException) { threw = true; }
+            check.Expect(!threw && p.Sub == 1, "a tab past the end opens the last tab");
             // A ShowIf row: absent while its predicate says no, laid out once a pick turns it true.
             var cg = new KnobGroup("cx-panelshowif", "Controls", "ShowIf", null, null, true, Effect.Live, null, null, "", register: false);
             var pick = cg.Dropdown("pick", "Pick", new[] { "a", "b" }, "a", help: "Which one.");
@@ -528,6 +532,41 @@ public sealed partial class KnobPanel
             check.Expect(delta == 0, $"100 consumer-mode draws allocate nothing ({delta} bytes)");
             check.Expect(p.MouseDown(p.X + p.W + 5f, p.Y + 5f) && !p.Open && p.MouseUp(), "an off-panel press closes a modal panel and is owned");
         }
+
+        // Given the settings panel open
+        // When one of its rows shows a tooltip
+        // Then its window draws in the popup band, so the tooltip draws over NUI, and leaves it when the tooltip goes
+        {
+            Func<long> clock = Tooltip.Clock;
+            long t = 1_000_000;
+            Tooltip.Clock = () => t;
+            try
+            {
+                UiHost.Alone(() =>
+                {
+                    var p = new KnobPanel();
+                    Window w = KnobPanelService.NewWindow(p);
+                    UiLayer quiet = w.Band;
+                    p.Tip.Hover("row", "Help", 50f, 50f, 70f);
+                    t += System.Diagnostics.Stopwatch.Frequency * 5;
+                    UiLayer shown = w.Band;
+                    p.Tip.Cut();
+                    check.Expect(quiet != UiLayer.Popup && shown == UiLayer.Popup && w.Band == quiet,
+                        $"a shown settings tooltip lifts its window into the popup band and the window leaves it after: {quiet} -> {shown} -> {w.Band}");
+                });
+            }
+            finally { Tooltip.Clock = clock; }
+        }
+
+        // Examples: none, because found work: a player adjusting settings lost the panel under a server's NUI window, with no setting to lift it
+        // Given the settings panel open, with no tooltip or dropdown showing
+        // When a server's NUI window is on screen
+        // Then the settings window draws and takes clicks above NUI
+        UiHost.Alone(() =>
+        {
+            Window w = KnobPanelService.NewWindow(new KnobPanel());
+            check.Expect(w.Band == UiLayer.AboveNui && !w.CoveredByNui(true), $"the settings window draws above NUI: {w.Band}");
+        });
 
         log.Info(check.Ok ? "KnobPanel.SelfCheck: passed" : "KnobPanel.SelfCheck: FAILED");
     }

@@ -110,6 +110,8 @@ public sealed unsafe partial class RadialService : IExtenderService
         RadialPins.SelfCheck(log);
         SelfActions.SelfCheck(log);
         SelfCheck(log);
+        KeysApprovedExamples(log);
+        KeysRegressions(log);
 
         if (!SymbolMap.Require(log, "RadialService", RequiredSymbols)) return;
         if (!EngineLayout.Require(log, "RadialService", "CRadialMenu", "CGuiCallback", "CClientSpellMenu", "CGuiCreatureMenu", "CGuiIcon", "CGuiTextBubble", "StringGob", "CGuiMan")) return;
@@ -117,17 +119,7 @@ public sealed unsafe partial class RadialService : IExtenderService
         if (!SelfActions.Init(log)) log.Info("RadialService: self pins unavailable (SelfActions unit unresolved); rows grey, Show everywhere not offered");
         _guiMan = Native.Sym(SymbolMap.GuiMan);
 
-        _window = new Window(0, 0, 0, 0)
-        {
-            Focusable = false,
-            CapturesPointer = true,
-            DrawContent = Draw,
-            OnMouseButton = OnMouseButton,
-            OnMouseMotion = OnMouseMotion,
-            OnMouseWheel = OnMouseWheel,
-            OnKey = OnKey,
-            HitTestOverride = (px, py) => (_menu.Open && _menu.Contains(px, py)) || (_ctx.Open && _ctx.Contains(px, py)),
-        };
+        _window = NewWindow();
         FrameRegistry.Global.Register(FramePhase.PostPresent, ServicePriority, Service, "Radial.service", log);
 
         _orig = hooks.InstallRadialActivateInternal(&OnActivateInternal);
@@ -135,6 +127,20 @@ public sealed unsafe partial class RadialService : IExtenderService
         log.Info($"RadialService: ActivateInternal hooked (radial.enabled={(RadialKnobs.Enabled.V ? "on" : "off")}, cascade window registered); " +
                  $"StartLoadBar chained={(_loadBarSlot != null ? "yes" : "no")}");
     }
+
+    /// <summary>The cascade's window, registered with the UI host on creation; the self-checks build one of their own.</summary>
+    internal static Window NewWindow() => new(0, 0, 0, 0)
+    {
+        Layer = UiLayer.Popup,
+        Focusable = false,
+        CapturesPointer = true,
+        DrawContent = Draw,
+        OnMouseButton = OnMouseButton,
+        OnMouseMotion = OnMouseMotion,
+        OnMouseWheel = OnMouseWheel,
+        OnKey = OnKey,
+        HitTestOverride = (px, py) => (_menu.Open && _menu.Contains(px, py)) || (_ctx.Open && _ctx.Contains(px, py)),
+    };
 
     // ---- hooks (cold: the main thread, once per right-click) ------------------------------------
 
@@ -254,7 +260,7 @@ public sealed unsafe partial class RadialService : IExtenderService
 
 
     /// <summary>Close the cascade, drop the modal gate and every per-level handle, tear the held tree down. Idempotent;
-    /// the reason is the <c>logs=1</c> close line (leaf / esc / away / area / reenter / off / font).</summary>
+    /// the reason is the cx.log close line (leaf / esc / away / area / reenter / off / font).</summary>
     private static void Close(string reason)
     {
         bool wasOpen = _menu.Open;
@@ -322,12 +328,14 @@ public sealed unsafe partial class RadialService : IExtenderService
         return true;
     }
 
-    /// <summary>Every key is consumed while open (arrows never reach the camera, Esc never reaches the engine menu).</summary>
+    /// <summary>While open the menu keeps Enter and Escape (Esc never reaches the engine menu), and every key while a name
+    /// is typed; every other key goes on to the game, so the player can walk with the menu open.</summary>
     private static bool OnKey(uint sdlKey, int mods)
     {
         if (!_menu.Open) return false;
         if (!RadialKnobs.Enabled.V) { Close(CloseOff); return true; }
         if (_naming != null) { NameKey(sdlKey, mods); return true; }
+        if (!CascadeMenu.Takes(sdlKey)) return false;
         if (_ctx.Open) { CtxAct(_ctx.Key(sdlKey)); return true; }
         Act(_menu.Key(sdlKey), CloseEsc);
         return true;
@@ -438,7 +446,7 @@ public sealed unsafe partial class RadialService : IExtenderService
     /// creator-only descent prints no invoke line).</summary>
     private static bool Invoke(IntPtr m, int level, int slot, string label)
     {
-        if (_log != null && ExtenderLog.Enabled)
+        if (_log != null)
         {
             RadialSlot s = RadialTree.ReadSlot(m, slot);
             if (s.Fn != IntPtr.Zero)
@@ -933,24 +941,29 @@ public sealed unsafe partial class RadialService : IExtenderService
         _style = CascadeStyle.Current;
         _style.Alpha = RadialKnobs.Opacity.V;
         _style.AnimMs = RadialKnobs.Anim.V ? RadialKnobs.AnimMs.V : 0; _style.NowMs = Environment.TickCount64;
-        Skin? skin = Theme.IsNative && _skin.Arm(_log, "") ? _skin : null;
-        skin?.Begin();
-        _menu.Draw(b, atlas, atlas.Ascent, in _style, skin);
-        skin?.Flush();
-        TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
-        foreach (IconQuad q in _menu.Icons)
-        {
-            if (q.Handle != IntPtr.Zero) RadialIcons.Draw(q.Handle, q.X, q.Y, q.Size, q.Alpha);
-            else TextRig.DrawIcon(q.Resref, q.X, q.Y, q.Size, q.Size, q.Alpha);
-        }
+        var paint = new LevelPainter { Skin = Theme.IsNative && _skin.Arm(_log, "") ? _skin : null };
+        _menu.Render(ref paint, b, atlas, atlas.Ascent, in _style, paint.Skin);
         if (!_ctx.Open) return;
-        VertexBatch cb = _ctxBatch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);   // after the icons: the popup is on top of everything
-        cb.Reset(atlas.SolidU, atlas.SolidV);
+        VertexBatch cb = _ctxBatch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);   // after the menu: the popup is on top of everything
         cb.Outline = b.Outline;
-        skin?.Begin();
-        _ctx.Draw(cb, atlas, atlas.Ascent, in _style, skin);
-        skin?.Flush();
-        TextRig.DrawBatch(cb.AsSpan(), cb.VertexCount);
+        _ctx.Render(ref paint, cb, atlas, atlas.Ascent, in _style, paint.Skin);
+    }
+
+    /// <summary>One cascade level onto the screen: its skin frame, then its fills and text, then its icons.</summary>
+    private struct LevelPainter : ICascadeSink
+    {
+        public Skin? Skin;
+        public readonly void Begin() => Skin?.Begin();
+        public readonly void Paint(VertexBatch b, ReadOnlySpan<IconQuad> icons)
+        {
+            Skin?.Flush();
+            TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
+            foreach (IconQuad q in icons)
+            {
+                if (q.Handle != IntPtr.Zero) RadialIcons.Draw(q.Handle, q.X, q.Y, q.Size, q.Alpha);
+                else TextRig.DrawIcon(q.Resref, q.X, q.Y, q.Size, q.Size, q.Alpha);
+            }
+        }
     }
 
     /// <summary>PostPresent: serve what <see cref="Draw"/> queued -- a close, else one dwell descent. The draw runs
@@ -968,12 +981,12 @@ public sealed unsafe partial class RadialService : IExtenderService
         if (l < _menu.Depth && (uint)r < (uint)_menu.Level(l).Items.Length) Descend(l, r);
     }
 
-    /// <summary>The verification lines for a live session under <c>logs=1</c>: one per open, one per slot. The
+    /// <summary>The verification lines for a live session in cx.log: one per open, one per slot. The
     /// event-object and ctor-counter words are the §9.2/§9.1 live probes (should read 0 / a small per-open delta).</summary>
     private static void LogTree(IntPtr menu)
     {
         var log = _log;
-        if (log == null || !ExtenderLog.Enabled) return;
+        if (log == null) return;
         RootKind kind = RadialTree.Classify(menu);
         var (x, y) = RadialTree.Position(menu);
         int ctor = RadialTree.CtorCounter;

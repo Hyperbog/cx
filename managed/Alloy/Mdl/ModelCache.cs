@@ -91,6 +91,9 @@ public static partial class ModelCache
     private static long _hits, _misses, _parsed, _waitTicks, _evicted, _absent, _cycles, _missingSupers,
                         _overRelease, _timeouts, _nosource, _prefetched, _prefetchHits, _renamed, _stale,
                         _staleSource, _loaderDropped, _offerHits;
+    /// <summary>Models a worker refused that the source's game-thread <see cref="IModelSource.Recover"/> read instead.</summary>
+    private sealed class RecoveryState { public long Count; }
+    private static RecoveryState _recovery = new();
 
     // ---- lifecycle ----
 
@@ -374,6 +377,16 @@ public static partial class ModelCache
             Say("stale-source", $"ModelCache: {j.Name}: parsed against a source that has since been replaced -- dropped");
             return;
         }
+        if (j.Def == null && _source != null)
+        {
+            j.Def = _source.Recover(j.Token, out string? second);
+            if (j.Def != null)
+            {
+                _recovery.Count++;
+                Say("recovered", $"ModelCache: {j.Name}: the worker's read failed ({j.Why ?? "no model"}) -- read through the engine instead");
+            }
+            else if (second != null) j.Why = $"{j.Why ?? "no model"}; {second}";
+        }
         if (j.Def == null)
         {
             _absent++;
@@ -565,6 +578,15 @@ public static partial class ModelCache
         }
     }
 
+    /// <summary>Evict the least recently used idle model, for a budget or the recipe table; false when no model is idle.
+    /// Game thread, like <see cref="Trim"/>: its textures are released through <see cref="Evicting"/>.</summary>
+    internal static bool EvictLeastRecent()
+    {
+        if (_lru.Last == null) return false;
+        Evict(_lru.Last.Value, IndexOf(_lru.Last.Value));
+        return true;
+    }
+
     /// <summary>The victim's index in the sorted table. A binary search on its own name, which is unique in the
     /// table by construction, so this is O(log n) and not the linear scan the first cut used. A name that does
     /// NOT find its own slot would mean the sort key moved under the table, which is a broken mechanism and not
@@ -745,6 +767,8 @@ public static partial class ModelCache
     /// nothing else reads it.</summary>
     internal static int Finished { get { lock (Gate) return _done.Count; } }
     internal static int RefsOf(ModelDef m) => _bySlot.TryGetValue(m, out Slot? s) ? s.Refs : 0;
+    /// <summary>The cache keeps <paramref name="m"/> and nothing holds a reference to it: no area uses it.</summary>
+    internal static bool Idle(ModelDef m) => _bySlot.TryGetValue(m, out Slot? s) && s.Refs == 0;
     internal static int DepthOf(ModelDef m) => _bySlot.TryGetValue(m, out Slot? s) ? s.Depth : -1;
     internal static long Hits => _hits;
     internal static long Misses => _misses;
@@ -758,6 +782,7 @@ public static partial class ModelCache
     internal static long StaleSources => _staleSource;
     internal static long LoaderDropped => _loaderDropped;
     internal static long Resynced => _resynced;
+    internal static long Recovered => _recovery.Count;
     /// <summary>Log a named refusal, each CAUSE up to <see cref="LogCapPerCause"/> times: a quiet hole is never
     /// the answer, a flood is not either, and one shared budget let the chattiest cause hide the rest.
     /// <para><paramref name="cause"/> is a FIXED string per call site, never the reason text: a reason that
@@ -781,6 +806,7 @@ public static partial class ModelCache
         if (_prefetched + _offerHits != 0) s += $" offers {_prefetched + _offerHits} (parsed {_prefetched}, already cached {_offerHits}, waited-on {_prefetchHits})";
         if (_loaderDropped != 0) s += $" unasked {_loaderDropped}";
         if (_absent != 0) s += $" absent {_absent}";
+        if (_recovery.Count != 0) s += $" recovered {_recovery.Count}";
         if (_renamed != 0) s += $" namediffer {_renamed}";
         if (_stale != 0) s += $" stale {_stale}";
         if (_staleSource != 0) s += $" stalesource {_staleSource}";
@@ -825,6 +851,8 @@ public static partial class ModelCache
     /// <c>cx.cfg</c>.</summary>
     private static long BudgetBytes => BudgetOverride ?? ((long)ModelKnobs.Budget.V << 20);
     internal static long? BudgetOverride;
+    /// <summary>The source every parse reads through, so a self-check that installs its own can put it back.</summary>
+    internal static IModelSource? Source => _source;
 
     /// <summary>Reset every counter. The self-checks run against a clean slate; nothing else calls it.</summary>
     internal static void ResetCounters()
@@ -832,6 +860,7 @@ public static partial class ModelCache
         _hits = _misses = _parsed = _waitTicks = _evicted = _absent = _cycles = _missingSupers = 0;
         _overRelease = _timeouts = _nosource = _prefetched = _prefetchHits = _renamed = _stale = _offerHits = 0;
         _staleSource = _loaderDropped = _misplaced = _resynced = 0;
+        _recovery = new();
         RestoreResolveCounters(0, 0);
         _said.Clear();
         _drip = 0;

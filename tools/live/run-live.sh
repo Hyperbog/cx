@@ -47,10 +47,12 @@ WIDTH=1280
 HEIGHT=720
 UI_SCALE=""
 ANISO=""
+CAMERA_MODE=""
 OUT=""
 KEYS=""
 KEEP=0
 CFG_LINES=()
+MOVE_ALIASES=()
 CHAR="${LIVE_CHAR:-fighter}"
 LADDER_MODULE="cxladder"
 LADDER=0
@@ -85,6 +87,8 @@ while [ $# -gt 0 ]; do
         # settings.tml, for a stock-renderer session, and to cx.cfg as post.aniso, which is what Alloy's own
         # samplers read -- a flag that reached only one of the two compared identical frames.
         --aniso)         ANISO="$2"; shift 2 ;;
+        # The game's camera mode (settings.tml camera.mode: 0 chase, 1 top-down, 2 driving).
+        --camera-mode)   CAMERA_MODE="$2"; shift 2 ;;
         # The main menu is the one screen +TestNewModule skips, and it is a GUI session of its own:
         # its own scenes, its own panel models, its own fonts. Nothing else about the run changes.
         --menu)          MENU=1; shift ;;
@@ -92,6 +96,11 @@ while [ $# -gt 0 ]; do
         # so the haks are there at once and the client's own writes never reach the original.
         # The run is graded as --menu is: keys start at the first present, and the script drives the login.
         --connect)       CONNECT="$2"; MENU=1; shift 2 ;;
+        # Move the user directory's folder for an nwn.ini [Alias] (NWSYNC, OVERRIDE, ...) to $OUT/moved/ and point
+        # the alias there, as a player who keeps it off the default drive does. Repeatable.
+        --move-alias)    MOVE_ALIASES+=("$2"); shift 2 ;;
+        # Run this staged runtime instead of the one beside the script: an older build, as the control for a fix.
+        --stage)         STAGE_DIR="$2"; shift 2 ;;
         # The stock client, no CX loaded: for checking that what a server sends a CX client is harmless to one without it.
         # It waits on the module script's own enter marker in the engine log and grades no CX log line.
         --stock)         STOCK=1; shift ;;
@@ -136,10 +145,12 @@ if [ "$LADDER" = 1 ] && [ "$SECONDS_IN" -lt 60 ]; then
     SECONDS_IN=60
 fi
 
-STAGE="$ROOT/cx-linux-x64"
+STAGE="${STAGE_DIR:-$ROOT/cx-linux-x64}"
 GAME_BIN="$NWN_DIR/bin/linux-x86/nwmain-linux"
 [ -f "$STAGE/libcx.so" ]   || { echo "run-live: no build staged -- run ./build.sh in $ROOT" >&2; exit 2; }
 [ -f "$STAGE/cx-launch" ]  || { echo "run-live: $STAGE/cx-launch missing" >&2; exit 2; }
+. "$ROOT/tools/live/harness-lib.sh"
+[ "$STOCK" = 1 ] || stale=$(stage_stale "$STAGE" "$ROOT") || { echo "$stale" >&2; exit 2; }
 [ -f "$GAME_BIN" ]         || { echo "run-live: client not found: $GAME_BIN (set NWN_DIR)" >&2; exit 2; }
 command -v gamescope >/dev/null || { echo "run-live: gamescope not installed" >&2; exit 2; }
 
@@ -161,14 +172,16 @@ RUN_TAG="run-live:$$:$OUT"
 
 FAKE_HOME="$OUT/home"
 USER_DIR="$FAKE_HOME/.local/share/Neverwinter Nights"
-CX_LOG="$FAKE_HOME/cx.log"
+# CX writes cx.log into the game's LOGS folder: the user directory's logs/, or where --move-alias LOGS puts it.
+LOG_DIR="$USER_DIR/logs"
+CX_LOG="$LOG_DIR/cx.log"
 export XTOOL_LOG="$CX_LOG"
 ENGINE_OUT="$OUT/engine-stdout.log"
 GS_LOG="$OUT/gamescope.log"
 SHOTS="$OUT/shots"
 mkdir -p "$USER_DIR/localvault" "$FAKE_HOME/.cache" "$FAKE_HOME/.config" "$SHOTS"
 # A reused --out must not join its last session's log into this one's verdict.
-rm -f "$CX_LOG" "$FAKE_HOME"/cx.[0-9].log
+rm -f "$CX_LOG" "$LOG_DIR"/cx.[0-9].log
 
 # ---- the throwaway user directory -------------------------------------------------------------
 # nwn.ini is nothing but absolute Alias paths, so it is copied with every one of them rewritten --
@@ -196,6 +209,19 @@ if [ -n "$CONNECT" ]; then
             || { echo "run-live: --connect needs a reflink copy of $d (a copy-on-write filesystem)" >&2; exit 2; }
     done
 fi
+for name in "${MOVE_ALIASES[@]}"; do
+    lower=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')
+    moved="$OUT/moved/$lower"
+    mkdir -p "$OUT/moved"
+    rm -rf "${moved:?}"
+    if [ -d "$USER_DIR/$lower" ]; then mv "$USER_DIR/$lower" "$moved"; else mkdir -p "$moved"; fi
+    touch "$USER_DIR/nwn.ini"
+    grep -q '^\[Alias\]' "$USER_DIR/nwn.ini" || printf '[Alias]\n' >> "$USER_DIR/nwn.ini"
+    sed -i "/^$name=/d" "$USER_DIR/nwn.ini"
+    sed -i "/^\[Alias\]/a $name=$moved" "$USER_DIR/nwn.ini"
+    echo "run-live: alias      $name=$moved"
+    if [ "$name" = LOGS ]; then LOG_DIR="$moved"; CX_LOG="$LOG_DIR/cx.log"; export XTOOL_LOG="$CX_LOG"; fi
+done
 rm -f "$USER_DIR/localvault/"*.bic
 # A joined server picks its own character; a lone local one would be submitted to it unasked.
 [ -z "$CONNECT" ] && cp -f "$PREGEN" "$USER_DIR/localvault/"
@@ -209,7 +235,7 @@ if [ -n "$SAVES_DIR" ]; then
     echo "run-live: saves      $(find "$USER_DIR/saves" -mindepth 1 -maxdepth 1 -type d | wc -l) from $SAVES_DIR"
 fi
 
-python3 - "$USER_DIR/settings.tml" "$WIDTH" "$HEIGHT" "${SECOND_STORY:-}" "${UI_SCALE:-}" "${ANISO:-}" <<'PY'
+python3 - "$USER_DIR/settings.tml" "$WIDTH" "$HEIGHT" "${SECOND_STORY:-}" "${UI_SCALE:-}" "${ANISO:-}" "${CAMERA_MODE:-}" <<'PY'
 # Windowed at the harness size, no intro movies, no vsync (we want frames as fast as the GPU gives
 # them, and a headless gamescope has no refresh to sync to). Written as a whole-table rewrite so the
 # shape of the user's file does not matter.
@@ -218,6 +244,7 @@ path, w, h = sys.argv[1], sys.argv[2], sys.argv[3]
 ss = sys.argv[4] if len(sys.argv) > 4 else ""
 ui_scale = sys.argv[5] if len(sys.argv) > 5 else ""
 aniso = sys.argv[6] if len(sys.argv) > 6 else ""
+camera_mode = sys.argv[7] if len(sys.argv) > 7 else ""
 try:
     t = open(path).read()
 except FileNotFoundError:
@@ -248,7 +275,7 @@ for table, key, value in [
     ("\t\t[graphics.movies.intro]", "enabled", "false"),
     ("\t\t[graphics.intro.splash]", "enabled", "false"),
     ("\t[masterserver]", "enabled", "false"),
-] + ([("\t[graphics.second-story-tiles]", "mode", ss)] if ss else []) + ([("[ui]", "scale", ui_scale), ("[ui]", "unconstrain-scale", "true")] if ui_scale else []) + ([("\t\t[graphics.video.anisotropic-filtering]", "mode", aniso)] if aniso else []):
+] + ([("\t[graphics.second-story-tiles]", "mode", ss)] if ss else []) + ([("[ui]", "scale", ui_scale), ("[ui]", "unconstrain-scale", "true")] if ui_scale else []) + ([("\t\t[graphics.video.anisotropic-filtering]", "mode", aniso)] if aniso else []) + ([("[camera]", "mode", camera_mode)] if camera_mode else []):
     t = put(table, key, value, t)
 open(path, "w").write(t)
 PY
@@ -272,9 +299,7 @@ if [ -n "$SHOWCASE" ]; then
 fi
 
 # ---- cx.cfg -------------------------------------------------------------------------------------
-# general.logs=1 is not a nicety: every marker this harness grades on is a CX log line.
 {
-    echo "general.logs=1"
     # --aniso is Alloy's sampler level too, not only the engine's option; an explicit --cfg line after it wins.
     [ -n "$ANISO" ] && echo "post.aniso=$ANISO"
     for l in ${CFG_LINES+"${CFG_LINES[@]}"}; do echo "$l"; done
@@ -416,7 +441,8 @@ echo "run-live: client pid $CLIENT_PID"
 # holds it -- the area edge itself.
 AREA_MARK='LightmapBake: hold released|LightmapBake: AreaLoaded send passed through'
 AREA_MARK_NOHOLD='\[areaedge\] AreaLoaded send|PartTable: AreaLoaded send'
-# Alloy off runs no shadow bake and no part table, so neither mark exists: the session gate seeing a module is the edge left.
+# Alloy off (alloy.enabled=0, or a seam stand-down: both log "AlloyRenderer: stood down") runs no shadow bake and no part
+# table, so neither mark exists: the session gate seeing a module is the edge left.
 AREA_MARK_ENGINE='\[uigate\] win=0x[1-9a-f][0-9a-f]* .*inModule=True'
 FRAME_MARK='first frame presented -- hook is LIVE'
 if [ "$STOCK" = 1 ]; then
@@ -424,7 +450,7 @@ if [ "$STOCK" = 1 ]; then
     AREA_MARK='CX(SHOW|NUI|LADDER): enter '
 fi
 # A long session rolls cx.log, so a mark may already sit in an older part.
-log_has() { grep -q "$@" "$CX_LOG" "$FAKE_HOME"/cx.[0-9].log 2>/dev/null; }
+log_has() { grep -q "$@" "$CX_LOG" "$LOG_DIR"/cx.[0-9].log 2>/dev/null; }
 reached=0
 area_epoch=""
 peak_rss=0
@@ -443,7 +469,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
         break
     fi
     if [ "$MENU" = 0 ] && { log_has -E "$AREA_MARK" \
-       || { log_has '\[alloygate\] alloy.enabled=0 -- the engine renders' && log_has -E "$AREA_MARK_ENGINE"; } \
+       || { log_has 'AlloyRenderer: stood down' && log_has -E "$AREA_MARK_ENGINE"; } \
        || { log_has 'the AreaLoaded send did not resolve' && log_has -E "$AREA_MARK_NOHOLD"; }; }; then
         reached=1
         area_epoch=$(date +%s.%N)
@@ -615,7 +641,7 @@ live_sweep "$RUN_TAG"
 if [ "$STOCK" = 1 ]; then
     cp -f "$CX_LOG" "$OUT/cx.log" 2>/dev/null
 else
-    "$ROOT/tools/live/session-log.sh" "$FAKE_HOME" "$OUT"
+    "$ROOT/tools/live/session-log.sh" "$LOG_DIR" "$OUT"
 fi
 grep -v '^\[cx\]' "$GS_LOG" > "$ENGINE_OUT" 2>/dev/null
 # nwclientLog1.txt is where the hosted module's own WriteTimestampedLogEntry lands in a +TestNewModule
@@ -716,7 +742,13 @@ if [ "$LADDER" = 1 ]; then
     fi
     downed=$(grep -oE 'CXLADDER: combat-result [0-9]+/' "$LADDER_MARKS" | tail -1 | grep -oE '[0-9]+')
     [ "${downed:-1}" != 0 ] || fails+=("LADDER: combat-result 0/3 -- the fight started but nothing went down")
+    # The ladder's areas fill a sliver of the recipe table, so any recipe fault is a count leaked or a table broken.
+    roomlines=$(recipe_fault_lines "$OUT/cx.log")
+    [ -z "$roomlines" ] || fails+=("LADDER: the frame line says $roomlines -- the ladder never fills the recipe table")
     [ -s "$LADDER_MARKS" ] || fails+=("LADDER: no CXLADDER marker anywhere -- did OnClientEnter run? see $OUT/nwserverLog1.txt")
+    # The return to the first area must cost at most 1.5x the first visit's GPU time per frame (tools/live/revisit.py's SLOWER).
+    revisit=$(python3 -I "$ROOT/tools/live/revisit.py" "$OUT/cx.log") || fails+=("REVISIT: $revisit")
+    [ -n "$revisit" ] && echo "run-live: $revisit"
 fi
 
 {
@@ -731,6 +763,7 @@ fi
     echo "screenshots     $shots in $SHOTS"
     echo "world lit       ${world_lit:-?}% of the settled frame's centre (floor ${MIN_LIT}%), luma spread ${world_spread:-?}"
     echo "crash reports   $crashes"
+    shutdown_crash_line "$crashes" "$(find "$CRASH_DIR" -name '*.nwcrash.txt' 2>/dev/null | wc -l)"
     echo "sound server    $([ "$audio_clients" = unchecked ] && echo 'unchecked (no pw-dump or jq)' || echo "${audio_clients:-not reached}")"
     echo "leftovers       ${survivors:-none}"
     if [ "$LADDER" = 1 ]; then

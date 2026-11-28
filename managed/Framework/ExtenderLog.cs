@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Runtime.CompilerServices;
 
 namespace CX.Framework;
 
@@ -9,13 +8,7 @@ namespace CX.Framework;
 /// microseconds before a crash can be lost -- unless <see cref="Synchronous"/> or <see cref="AlwaysNow"/> wrote it.</summary>
 public sealed class ExtenderLog
 {
-    private static readonly LogParts _parts = new(OperatingSystem.IsWindows() ? Native.DefaultUserDirectory() : HostEnv.Home);
-
-    /// <summary>The one gate every line passes: <c>general.logs=1</c> keeps it open, the default closes it once
-    /// <see cref="Settings.Load"/> has read cx.cfg, and <c>General.Logs</c> flips it live. Off means off at the CALL
-    /// SITE too -- an interpolated argument goes through <see cref="Line"/>, whose holes the compiler never
-    /// evaluates when this is false, so a census behind a closed gate is never walked at all.</summary>
-    public static bool Enabled = true;
+    private static readonly LogParts _parts = new(UserFolders.Logs);
 
     /// <summary>Every line is on disk before its call returns: set by <c>alloy.gpudebug=1</c>, so the log of a crash
     /// ends at the crash. Costs a file write per line on the caller's thread, and the roll when one falls due.</summary>
@@ -25,23 +18,25 @@ public sealed class ExtenderLog
     private static readonly AutoResetEvent _wake = new(false);
     private static readonly object _fileLock = new();
     private static Thread? _writer;
+    private static long _queued;
+    private static long _written;
 
-    /// <summary>A self-check's ear: an instance with a tap sends its lines here instead of to the file, so a
-    /// check gives its own instance one and no other line is diverted.</summary>
+    /// <summary>How long <see cref="Flush"/> waits for the writer before it gives up.</summary>
+    private const int FlushBudgetMs = 2000;
+
+    /// <summary>A self-check's ear: an instance with a tap sends its lines here instead of to the file, so a check
+    /// gives its own instance one and no other line is diverted.</summary>
     internal Action<string>? Tap;
 
-    public void Info(string message)
-    {
-        if (!Enabled) return;
-        Always(message);
-    }
+    /// <summary>One line to cx.log; the same write as <see cref="Always"/>.</summary>
+    public void Info(string message) => Always(message);
 
-    /// <summary>A boot line that bypasses the <c>logs</c> gate: a feature standing down is the line a stock
-    /// install's bug report needs, and a stock install has the gate closed.</summary>
+    /// <summary>One line to cx.log, queued for the writer thread (or the tap).</summary>
     public void Always(string message)
     {
         if (Tap != null) { Tap(message); return; }
         _queue.Enqueue($"{DateTime.Now:O} [cx] {message}");
+        Interlocked.Increment(ref _queued);
         if (_writer == null)
         {
             _writer = new Thread(Drain) { IsBackground = true, Name = "cx-log" };
@@ -56,13 +51,6 @@ public sealed class ExtenderLog
     {
         Always(message);
         WriteQueued();
-    }
-
-    /// <summary>The interpolated-string overload the compiler prefers for <c>$"..."</c> arguments.</summary>
-    public void Info([InterpolatedStringHandlerArgument] ref Line line)
-    {
-        if (!Enabled) return;
-        Info(line.ToStringAndClear());
     }
 
     private static void Drain()
@@ -81,66 +69,79 @@ public sealed class ExtenderLog
     {
         lock (_fileLock)
         {
+            long n = 0;
             while (_queue.TryDequeue(out var l))
             {
                 Console.Error.WriteLine(l);
                 _parts.Write(l);
+                n++;
             }
             _parts.Flush();
+            Interlocked.Add(ref _written, n);
         }
     }
 
-    /// <summary>Block until everything queued so far is on disk. Off-device only (the self-checks).</summary>
-    public static void Flush()
+    /// <summary>The folder cx.log is written to now.</summary>
+    internal static string Dir { get { lock (_fileLock) return _parts.Dir; } }
+
+    /// <summary>Carry cx.log, with every line this launch wrote so far, into <paramref name="dir"/> and go on there.</summary>
+    internal static void MoveTo(string dir)
     {
+        WriteQueued();
+        lock (_fileLock) _parts.MoveTo(dir);
+    }
+
+    /// <summary>Everything queued so far onto disk, then cx.log as it stands copied to cx-report.log beside it.</summary>
+    internal static LogParts.Saved SaveReport()
+    {
+        WriteQueued();
+        lock (_fileLock) return _parts.SaveReport();
+    }
+
+    /// <summary>Wait until every line queued before the call is on disk, or false once the writer has taken longer
+    /// than the budget. Off-device only (the self-checks): a caller that reads the file asks <see cref="Checker.ExpectFlushed"/>.</summary>
+    public static bool Flush(int budgetMs = FlushBudgetMs)
+    {
+        long want = Interlocked.Read(ref _queued);
         _wake.Set();
-        for (int i = 0; i < 200 && !_queue.IsEmpty; i++) BlockingWait.Sleep(1, "self-checks only, never a frame hook");
+        long end = Environment.TickCount64 + budgetMs;
+        while (Interlocked.Read(ref _written) < want && Environment.TickCount64 < end)
+            BlockingWait.Sleep(1, "self-checks only, never a frame hook");
+        return Interlocked.Read(ref _written) >= want;
     }
 
-    /// <summary>Interpolation handler: when <see cref="Enabled"/> is false, <c>shouldAppend</c> tells the
-    /// compiler to skip every hole, so the expressions inside <c>$"..."</c> never run.</summary>
-    [InterpolatedStringHandler]
-    public ref struct Line
-    {
-        private DefaultInterpolatedStringHandler _h;
-        private readonly bool _on;
-        public Line(int literalLength, int formattedCount, out bool shouldAppend)
-        {
-            _on = Enabled;
-            shouldAppend = _on;
-            if (_on) _h = new DefaultInterpolatedStringHandler(literalLength, formattedCount);
-        }
-        public void AppendLiteral(string s) => _h.AppendLiteral(s);
-        public void AppendFormatted<T>(T v) => _h.AppendFormatted(v);
-        public void AppendFormatted<T>(T v, string? format) => _h.AppendFormatted(v, format);
-        public void AppendFormatted<T>(T v, int alignment) => _h.AppendFormatted(v, alignment);
-        public void AppendFormatted<T>(T v, int alignment, string? format) => _h.AppendFormatted(v, alignment, format);
-        public void AppendFormatted(ReadOnlySpan<char> v) => _h.AppendFormatted(v);
-        public void AppendFormatted(string? v) => _h.AppendFormatted(v);
-        public void AppendFormatted(object? v, int alignment = 0, string? format = null) => _h.AppendFormatted(v, alignment, format);
-        public string ToStringAndClear() => _on ? _h.ToStringAndClear() : "";
-    }
+    /// <summary>Lines queued and not yet on disk.</summary>
+    internal static long Unwritten => Interlocked.Read(ref _queued) - Interlocked.Read(ref _written);
 
-    /// <summary>Off-device: a disabled log must not evaluate its holes, an enabled one must; the queue must reach
-    /// the file; and an <see cref="AlwaysNow"/> line is in the file before it returns. Oracle: the file's own bytes.</summary>
+    /// <summary>Everything queued so far onto disk on the calling thread: the host's last word before it returns.</summary>
+    public static void FlushNow() => WriteQueued();
+
+    /// <summary>Off-device: a tapped log hears its lines and the file does not; an <see cref="AlwaysNow"/> line is
+    /// in the file before it returns. Oracle: the file's own bytes and the literals written here.</summary>
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
     public static void SelfCheck(ExtenderLog log)
     {
-        int evaluated = 0;
-        int Hole() { evaluated++; return evaluated; }
-        bool saved = Enabled;
-        Enabled = false;
-        log.Info($"ExtenderLog.SelfCheck: must not appear {Hole()}");
-        bool ok = evaluated == 0;
-        Enabled = true;
-        log.Info($"ExtenderLog.SelfCheck: hole {Hole()}");
-        ok &= evaluated == 1;
-        Flush();
-        Enabled = saved;
+        var heard = new List<string>();
+        var ear = new ExtenderLog { Tap = heard.Add };
+        string quiet = $"ExtenderLog.SelfCheck: tapped, never in the file {Environment.TickCount64}";
+        ear.Info("plain");
+        ear.Info(quiet);
+        bool flushed = Flush();
+        bool honest;
+        lock (_fileLock)
+        {
+            log.Info("ExtenderLog.SelfCheck: a line the held writer cannot write yet");
+            honest = !Flush(20);
+        }
+        flushed &= Flush();
+        bool tapped = heard.Count == 2 && heard[0] == "plain" && heard[1] == quiet && !TailHas(quiet);
         string mark = $"ExtenderLog.SelfCheck: on disk before return {Environment.TickCount64}";
         log.AlwaysNow(mark);
         bool now = TailHas(mark);
-        log.Info(ok && now ? "ExtenderLog.SelfCheck: passed"
-                 : !ok ? "ExtenderLog.SelfCheck: FAILED -- the disabled log evaluated its holes"
+        log.Info(now && tapped && flushed && honest ? "ExtenderLog.SelfCheck: passed"
+                 : !honest ? "ExtenderLog.SelfCheck: FAILED -- the log flush said done while the held writer had a line to write"
+                 : !flushed ? $"ExtenderLog.SelfCheck: FAILED -- the log flush gave up with {Unwritten} line(s) not yet written"
+                 : !tapped ? $"ExtenderLog.SelfCheck: FAILED -- a tapped log heard [{string.Join("|", heard)}]"
                  : "ExtenderLog.SelfCheck: FAILED -- an AlwaysNow line was not in the file when the call returned");
     }
 

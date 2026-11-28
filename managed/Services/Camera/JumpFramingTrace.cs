@@ -26,7 +26,7 @@ internal static class JumpFramingTrace
     private static int _lines, _jump;
     private static long _nextAirSample, _settledAt;
 
-    internal static bool Enabled => ExtenderLog.Enabled && _lines < LineLimit;
+    internal static bool Enabled => _lines < LineLimit;
     internal static bool CaptureEnabled => Enabled || JumpTimingTrace.Active;
 
     internal static void Solved(ExtenderLog log, IntPtr camera, DbId dbCamera, IntPtr player, bool airborne,

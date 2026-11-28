@@ -7,7 +7,7 @@ namespace CX.Framework;
 /// <summary>
 /// The boot read of <c>cx.cfg</c> (ADR 0025): one flat <c>key=value</c> file, read once pre-main, that every
 /// <see cref="Knob{T}"/> binds its saved value from and <see cref="KnobFile"/> writes back. The PATH is latched
-/// here, not lazily: <see cref="Native.ConfigPath"/> answers differently before and after the engine exists and
+/// here, not lazily: <see cref="EngineLink.ConfigPath"/> answers differently before and after the engine exists and
 /// boot knobs are read at both moments, so <see cref="Load"/> runs once, pre-main, beside <c>nwn.ini</c>.
 /// </summary>
 public static class Settings
@@ -20,7 +20,7 @@ public static class Settings
     private static string _path = "";
 
     /// <summary>The file <see cref="Load"/> actually read, resolved at that one pre-main moment. Reported
-    /// rather than re-resolved: <see cref="Native.ConfigPath"/> answers differently once the engine exists,
+    /// rather than re-resolved: <see cref="EngineLink.ConfigPath"/> answers differently once the engine exists,
     /// so asking it again at command time would name a file nothing reads.</summary>
     public static string Path => _path;
 
@@ -37,16 +37,34 @@ public static class Settings
         Loaded = true;
         // ReadTextNow, ungated: waiting for the engine user dir here would mean the capability gates never
         // see their own settings.
-        ConfigFile.ForEachPair(ConfigFile.ReadTextNow(FileName, log, out _path), (k, v) => _values[k] = v);
+        Read(ConfigFile.ReadTextNow(FileName, log, out _path));
         if (_values.Count > 0) log?.Info($"settings: {_values.Count} key(s) from {_path}");
         // On-device only: off-device the path is the real user's, and the demo never writes it.
-        if (!File.Exists(_path) && Native.Sym(SymbolMap.AppManager) != IntPtr.Zero) KnobFile.ArmFirstRun();
-        // Off-device (run-demo: no engine symbols resolve) the log stays open -- it is the self-check gate.
-        // general.logs is General.Logs's key, read here before any knob exists (spec §2): the launch lines.
-        bool logs = Raw("general.logs") is string raw && KnobCodec<bool>.Parse!(raw) is (true, true)
-                    || Native.Sym(SymbolMap.AppManager) == IntPtr.Zero;
-        if (!logs) log?.Info($"settings: general.logs=0 -- silent from here; set general.logs=1 in {_path} (or /general logs 1) for diagnostics");
-        ExtenderLog.Enabled = logs;
+        if (!File.Exists(_path) && EngineLink.InClient()) KnobFile.ArmFirstRun();
+    }
+
+    /// <summary>Keys an older CX wrote for a setting that is gone: dropped on read, so the next write leaves them out.</summary>
+    private static readonly string[] RetiredKeys = ["general.logs", "walls.margin", "walls.armin", "walls.armout", "walls.armradius", "walls.fade", "walls.floor", "walls.radius"];
+
+    /// <summary>Take every pair of <paramref name="text"/>, in <c>cx.cfg</c>'s own format, into the loaded table,
+    /// less the <see cref="RetiredKeys"/>.</summary>
+    internal static void Read(string text) => ConfigFile.ForEachPair(text, (k, v) =>
+    {
+        if (Array.FindIndex(RetiredKeys, r => string.Equals(r, k, StringComparison.OrdinalIgnoreCase)) < 0) _values[k] = v;
+    });
+
+    /// <summary>Drop <paramref name="key"/> from the loaded table: a self-check takes back what it fed <see cref="Read"/>.</summary>
+    internal static void Forget(string key) => _values.Remove(key);
+
+    /// <summary>One key straight from the file, before <see cref="Load"/>: what the host's first line reads.</summary>
+    public static string? Peek(string key)
+    {
+        string? found = null;
+        ConfigFile.ForEachPair(ConfigFile.ReadTextNow(FileName, null, out _), (k, v) =>
+        {
+            if (string.Equals(k, key, StringComparison.OrdinalIgnoreCase)) found = v;
+        });
+        return found;
     }
 
     /// <summary>The value as loaded, or null when unset. The knob registry's bind: a <see cref="Knob{T}"/>
@@ -71,6 +89,7 @@ public static class Settings
 
     /// <summary>The prefixed read, off-device. Runs against the live table, so it uses keys no real setting
     /// claims and leaves none behind.</summary>
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
     public static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);

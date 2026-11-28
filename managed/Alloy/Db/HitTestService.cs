@@ -22,6 +22,8 @@ public sealed class HitTestService : IExtenderService
         // only place it is ever checked. It builds and frees records in the real tables, which is safe HERE
         // and nowhere else -- see HitTestCheck.Run's own precondition.
         HitTestCheck.Run(log);
+        MeshBvhWorkerApprovedExamples.SelfCheck(log);
+        MeshBvhWorkerApprovedExamples.FoundSelfCheck(log);
         HitProbe.Install(log, hooks);
         TooltipProbe.Install(log, hooks);
         FrameRegistry.Global.Register(FramePhase.PostPresent, 35, Period, "HitTest.period", log);
@@ -32,7 +34,6 @@ public sealed class HitTestService : IExtenderService
         if (++_frames < LogEvery) return;
         _frames = 0;
         if (_log != null) HitTestCheck.Pump(_log);
-        if (!ExtenderLog.Enabled) { HitProbe.ResetPeriod(); return; }
         string s = HitProbe.Period();
         if (s.Length > 0) _log?.Info(s);
         string trig = DbTriggers.Stats();

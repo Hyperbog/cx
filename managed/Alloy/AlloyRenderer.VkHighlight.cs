@@ -31,6 +31,8 @@ public sealed unsafe partial class AlloyRenderer
         public int Cur;
         /// <summary>Last frame's resolve ran, so its history and <see cref="PrevVp"/> are this frame's to reproject.</summary>
         public bool HadHist;
+        /// <summary>The history pair's move-backs as last seen.</summary>
+        public int HistMoves;
         public Matrix4x4 PrevVp;
         public int W, H;
         public CommandList? Side;
@@ -52,6 +54,7 @@ public sealed unsafe partial class AlloyRenderer
         int n = Highlight.GatherVk(groups);
         if (n == 0) return true;
         if (!VkHlEnsure(vk, s, viewport[2], viewport[3], log)) { Highlight.UnmaskVk(); return true; }
+        VkHlFollow(vk, s);
         VkProg plain = s.Mask!;
         CommandList side = s.Side!;
         side.Reset();
@@ -63,6 +66,7 @@ public sealed unsafe partial class AlloyRenderer
         VkProg? prog = null;
         Vector3 bound = new(float.NaN);
         var push = new VkBatchPush { AlphaCut = -1f };
+        float pull = WorldDepth.Pull(near, far);
         for (int k = 0; k < n; k++)
         {
             (int j, int g, Vector3 colour, bool cutout) = Highlight.VkDraw(k);
@@ -109,6 +113,7 @@ public sealed unsafe partial class AlloyRenderer
             }
             push.AlphaCut = p == plain ? -1f : AlloyClasses.Discard(_gCls[g]);
             push.DrawBase = j;
+            push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
             side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
             side.DrawIndexed(_dCount[j], 1, (int)(_dOff[j] / sizeof(ushort)), _dBase[j]);
             s.Drawn = true;
@@ -192,6 +197,24 @@ public sealed unsafe partial class AlloyRenderer
         s.W = w; s.H = h;
         s.HadHist = false;
         return !s.Target.IsNull && !s.Hist0.IsNull && !s.Hist1.IsNull;
+    }
+
+    /// <summary>A history image moved back to device memory and holds nothing: this frame's resolve stands alone.</summary>
+    private static void VkHlFollow(VkBackend vk, VkHlState s)
+    {
+        if (vk.MovedBack(ref s.HistMoves, s.Hist0, s.Hist1)) s.HadHist = false;
+    }
+
+    /// <summary>The highlight history over <paramref name="h0"/> and <paramref name="h1"/> is dropped once
+    /// <paramref name="moved"/> has run between two frames' follows.</summary>
+    internal static bool VkHlDropsForCheck(VkBackend vk, ImageId h0, ImageId h1, Action moved)
+    {
+        var s = new VkHlState { Dev = vk, Hist0 = h0, Hist1 = h1 };
+        VkHlFollow(vk, s);
+        s.HadHist = true;
+        moved();
+        VkHlFollow(vk, s);
+        return !s.HadHist;
     }
 
     /// <summary>The mask, resolve and composite programs, made once per device, by the loading hold's prewarm or the first

@@ -56,7 +56,7 @@ There is also a headless trigger for offline work: put `alloy.dumpshaders=1` in
 2. Edit `cx_shader_dump/<resref>.shd`.
 3. Place it where your client's resource chain will find it — an `override/` directory
    for local play, a hak for a module you control.
-4. Restart the client and read `~/cx.log`. An override that loaded says so:
+4. Restart the client and read `cx.log` in the game's `logs` folder. An override that loaded says so:
    `shader override: <resref>.shd from resman (N bytes)`.
 
 ### Sizing tokens
@@ -161,9 +161,9 @@ These are the stage resrefs. The libraries they include are listed by the dump; 
 | `cx_toon_fs` | fragment | The post stack's cel stage: the client's Toon video option and its three sliders -- a plane-fit depth and colour ink, and an opt-in luminance posterise. Display space in and out. |
 | `cx_sharpen_fs` | fragment | CX-93: the post stack's sharpen stage -- the client's Sharpen video option. The stock effect's asymmetric edge darkening plus its global lift, without its own AA (the stack has SMAA/TAA ahead of it). Display space in and out. |
 | `cx_vibrance_fs` | fragment | CX-93: the post stack's vibrance stage -- the client's Vibrance video option at the engine's own amount (`uVibrance`), saturating the greyest pixels hardest and restoring luminance. Display space in and out. |
-| `cx_fbpost_fs` | fragment | #352: the hosted content post chain. Its `// $VANILLA-MAIN fsfbpostpr` region runs the resource chain's `fsfbpostpr.shd` whole, its `main()` and every include it reaches, so a hak or NWSync fork of that file or of `inc_postpr.shd` is what runs: a fork that draws over the frame from its own `main()` (a spell telegraph off the scriptable uniforms, a world position through `m_view_inv` and the depth) runs too. The stage stands down when nothing supplies it. Display space in and out. A native version of the chain (`cx_fsfbpostpr`, see "Native stages, images and passes") runs in this region in its place, built with `CX_NATIVE`. |
+| `cx_fbpost_fs` | fragment | #352: the hosted content post chain. Its `// $VANILLA-MAIN fsfbpostpr` region runs the resource chain's `fsfbpostpr.shd` whole, its `main()` and every include it reaches, so a hak or NWSync fork of that file or of `inc_postpr.shd` is what runs: a fork that draws over the frame from its own `main()` (a spell telegraph off the scriptable uniforms, a world position through `m_view_inv` and the depth) runs too. The stage stands down when nothing supplies it. Display space in and out. The region's `gl_FragColor` writes `CxVanOut`, which an override of this wrapper declares beside `FragmentColor` and returns; one that declares no `CxVanOut` gets the working colour. A native version of the chain (`cx_fsfbpostpr`, see "Native stages, images and passes") runs in this region in its place, built with `CX_NATIVE`. |
 | `cx_taa_fs` | fragment | #389: the taa stage's copy-out of the history the accumulator resolved (`uHist`). The accumulator itself is embedded, not overridable. |
-| `cx_ssao_fs` | fragment | Ambient occlusion (#379, ADR 0056): GTAO visibility times a view-angle grey from the prepass depth, R8, read by the lit stage's ambient and direct terms. Not a post stage: runs before the colour pass. The pass sets no sampler uniform: the depth is `layout(binding = 0) uniform sampler2D uDepth`, which `cx_ssaolib.glsl` declares. |
+| `cx_ssao_fs` | fragment | Ambient occlusion (#379, ADR 0061): GTAO visibility times a view-angle grey from the prepass depth, R8, read by the lit stage's ambient and direct terms. Not a post stage: runs before the colour pass. The pass sets no sampler uniform: the depth is `layout(binding = 0) uniform sampler2D uDepth`, which `cx_ssaolib.glsl` declares. |
 | `cx_ssaoblur_fs` | fragment | The depth-aware 4x4 blur that folds the AO pass's dither pattern away. Reads the raw visibility as `layout(binding = 1) uniform sampler2D uSrc`; a fork that drops the binding shares unit 0 with `uDepth`, and the device refuses it (logged; visibility ships unblurred). |
 | `cx_halo_vs` | vertex | Light flares: one instanced billboard per authored flare element of every light vanilla would flare (`Halos.Flares`: lit, dynamic or affecting dynamics, near the scene focus, flare colour shifts and textures, outside fog of war). SSBO binding 8, three vec4 per element: position/occlusion softness, display colour + shift/flareradius, this element's flaresizes and flarepositions entries plus the occlusion-probe flag. The list is grouped by texture and drawn one range at a time with the group's start as the draw's `firstInstance`, so the stage indexes from `(gl_BaseInstance + gl_InstanceID) * 3` — drop that and every group past the first draws the wrong element. Sized and placed as vanilla's flare quad (screen-space size, cos² off the view axis, reach to zero at `flareradius`, each channel clamped before linearising), and it hands the fragment stage `vOcc`, the NDC step from the element to the light. |
 | `cx_halo_fs` | fragment | The flare look: the element's own texture on unit 0 (`uFlare`, `uTextured` 0 where content named none that is resident, which falls back to a procedural gaussian core, soft skirt, faint streaks and chromatic spread), times the per-pixel occlusion against `uSceneDepth` sampled at the light (`vOcc`, soft over one radius). Additive over the linear frame, so no encode. |
@@ -174,7 +174,7 @@ These are the stage resrefs. The libraries they include are listed by the dump; 
 | `cx_snow_fs` | fragment | The snowflake: a soft disc, the same contact fade. Alpha over the linear frame. |
 | `cx_splash_vs` | vertex | CX-102: rain splashes -- one instanced quad per crown part, the crown's landing point read out of the cover map's own depth (`uCoverDepth`, the plain-depth view of the layer `cx_weather_vs` only compares against), so an impact lands on a roof, a ledge or the ground and never under shelter. A crown stands only on a plane: a landing point off the plane of its four neighbouring cover texels is an edge and draws nothing, nor does a face steeper than about 80 degrees, and the crown's ring, sheet and beads are laid out in that plane, along its normal. A footstep crown takes the plane under the foot the same way, unless the cover map's hit there is a roof over it. A landing point the frame shows nothing at (`uSceneDepth` lies well past it -- a wall the keyhole dissolved) draws nothing either. `gl_InstanceID / CX_SPLASH_PARTS` is the crown, the remainder its part: index 0 the ring, 1 the crown's sheet of water (an upright quad turned to the camera, the cup drawn in `cx_splash_fs`) or a puddle's rebound column, the rest round beads thrown off the lip. The ring is strictly world-sized and fades with its screen size; every part fades out inside the first metre from the lens (`CX_SPLASH_NEAR`), so a camera inside a wall does not smear the crowns landing on it; a sub-pixel sheet or bead widens to about a pixel and gives the area back as scatter. The water standing at the landing point (`uWxStand`, the deferred twin's G3) decides the crown (`CxSplashByWater`): a full crown off bare ground, a lower, thinner one as water stands deeper, and in a formed puddle a ring and a short, thick rebound column. Same per-vertex light rig as the drops. No buffer, no attributes. |
 | `cx_splash_fs` | fragment | One crown part: a thin expanding ring as premultiplied scatter; the crown's sheet or a rebound column as water, its walls reflecting the sky brightest edge-on and see-through face-on (`CxCrownSheet`); or a lip bead as the falling drop's water bead (`CxWxBead`). No contact fade -- a splash sits ON the surface, and the depth test is what hides it behind an occluder. |
-| `cx_sky_fs` | fragment | CX-88: the sky, as the ENVIRONMENT a content sky stage runs in -- the names `inc_common`/`inc_uniforms`/`inc_standard` give a sky fragment stage, from Alloy's values and under the engine's own names. The `// $VANILLA-MAIN $SKYFS$` region is replaced at build with the material's own `customShaderFS` (e.g. a content `fst_sky`), main renamed; `$SKYFS$` is expanded by the extender, so leave it a token. The wrapper samples the diffuse, calls the stage, and takes its DISPLAY-space result to linear -- which is why there is no decode pass. The vertex half is `cx_own_vs`. A stage's **native version** (`cx_<stage>`, see "Native stages, images and passes") is hosted in this same region, built with `CX_NATIVE`: the clamp and the encode come off and the stage hands back linear HDR. |
+| `cx_sky_fs` | fragment | CX-88: the sky, as the ENVIRONMENT a content sky stage runs in -- the names `inc_common`/`inc_uniforms`/`inc_standard` give a sky fragment stage, from Alloy's values and under the engine's own names. The `// $VANILLA-MAIN $SKYFS$` region is replaced at build with the material's own `customShaderFS` (e.g. a content `fst_sky`), main renamed; `$SKYFS$` is expanded by the extender, so leave it a token. The wrapper samples the diffuse, calls the stage, and takes its DISPLAY-space result to linear -- which is why there is no decode pass. The stage's `gl_FragColor` writes `CxVanOut`, which an override of this wrapper declares and reads; one that declares no `CxVanOut` reads `FragmentColor`. The vertex half is `cx_own_vs`. A stage's **native version** (`cx_<stage>`, see "Native stages, images and passes") is hosted in this same region, built with `CX_NATIVE`: the clamp and the encode come off and the stage hands back linear HDR. |
 | `cx_pass_cs` | compute | The wrapper a native stage's **pass** runs in: the whole-stage environment (`cx_stageenv`, the same one `cx_sky_fs` carries) plus the `// $VANILLA-MAIN $PASSCS$` region, replaced at build with the content compute stage a `#pragma cx_pass` line names, main renamed. `$PASSCS$` is expanded by the extender, so leave it a token. Overriding this replaces the environment a pass runs in, not the pass. |
 
 One more file appears in the dump: `cx_ownlit_bl_ref.shd`. It is **reference
@@ -297,9 +297,13 @@ works out its own colour calls it after it has both. Where the engine would ligh
   result is drawn as it leaves it.
 
 A pair whose statements after the call change the colour, or one that reads the engine's per-light arrays, draws forward only:
-the deferred path has no lit colour to give it. Statements that only set the alpha and discard on it do not count, so such
-a pair stays deferred. The alpha you leave in `FragmentColor` (or `gl_FragColor`) is
-the part's coverage. `#define KEYHOLING 0` keeps the part from dissolving, as it does in the engine.
+the deferred path has no lit colour to give it. Statements that only set the alpha and discard on it do not count, and
+neither does the hand-off `gl_FragColor = FragmentColor;`, so such a pair stays deferred. These facts are read off the
+branch Alloy compiles: a conditional on `CX_ALLOY` or a capability macro such as `CX_SELFILLUM` alone (`#ifdef`,
+`#ifndef`, `#if defined(...)`, `#if !defined(...)`, with their `#else`, `#elif` and nesting) counts only its CX side,
+so an edit after the call under `#ifndef CX_ALLOY` keeps the deferred twin. Any other conditional counts both ways,
+which is how an older build reads a capability it does not have. The alpha you leave in
+`FragmentColor` (or `gl_FragColor`) is the part's coverage. `#define KEYHOLING 0` keeps the part from dissolving, as it does in the engine.
 
 **Its own depth.** A pair whose vertex half runs, or whose fragment half makes its own coverage (a discard, a
 written alpha, `ENVIRONMENT_MAP 1` or `NO_TEXTURE 1`), places or cuts its own depth. Its parts go through the
@@ -327,6 +331,28 @@ Alloy's values:
 - `inc_scriptable`'s block, set by name from the engine's own constants;
 - the stock helpers (`ApplyColorSpace`, `ColorToBrightness`, `AlphaDiscard`, `SetupTSB`, the noise and hash
   functions and so on).
+
+**Self-illumination.** A fragment half also has `vec3 cxSelfIllum`, a CX name the stock client does not declare.
+Write it under `#ifdef CX_SELFILLUM`, the macro defined beside it, not `CX_ALLOY`: a build that predates the term
+defines `CX_ALLOY` and would fail to compile the write, while under `CX_SELFILLUM` it compiles the stock branch. It is **linear** light: zero when your `main()` starts, and what you leave in it
+when `ApplyStandardShader()` is called is added to the lit colour where the self-illumination map's is, after the
+lights and before the dissolve and the fog, forward, deferred and on a GUI part alike. A glow the stock stage adds
+after the call in display space moves ahead of it, with the stock add kept for the stock client:
+
+```glsl
+#ifdef CX_SELFILLUM
+    cxSelfIllum = ApplyColorSpace(display * glow);
+#endif
+    ApplyStandardShader();
+#ifndef CX_SELFILLUM
+    FragmentColor.rgb += display * glow;
+#endif
+```
+
+A write after the call comes too late to be added, and is itself an edit after the call. A stage that never names
+`cxSelfIllum` compiles as if it did not exist, so an override of `cx_content_f.shd` that predates it still builds
+those stages, and a stage guarded on `CX_SELFILLUM` takes its stock branch under it: Alloy settles a capability only
+when the environment in use defines it.
 
 "View space" is world space with the eye at the origin, so `normalize(vPosView)` is the view direction and
 `m_view_inv * vPosView` is the world position, as they are in the engine. The full map is `cx_content_f.glsl`,
@@ -363,8 +389,9 @@ rules:
 - A pair that samples only `texUnit0` compiles as the engine compiles it, fed `m_mvp`, `m_mv`, `m_texture`, `globalColor`,
   `screenParams` and `texUnit0`. A load screen runs this way.
 - A pair with a stock vertex half that samples any later unit runs its fragment half inside the GUI's own program. It
-  reads the same parameters, object values and `texUnit1`..`texUnit10` as in an area, and lights by the GUI's light. It
-  has no fog, keyhole, area light or probe, and a stage's own light loop finds no lights. `texUnitNoise` samples the
+  reads the same parameters, object values and `texUnit1`..`texUnit10` as in an area, and lights by the GUI's light.
+  When it sets its own material or calls `SetupSpecularity`, it also gets stock's specular highlight from that light
+  and its reflection weighted by its shine; one that does neither shades as a stock GUI part does. It has no fog, keyhole, area light or probe, and a stage's own light loop finds no lights. `texUnitNoise` samples the
   diffuse there.
 - A pair that samples past `texUnit0` with its own vertex half draws its baked texture. `GuiContent` says so in the log.
 
@@ -538,7 +565,7 @@ from the whole-stage environment `cx_stageenv`, one upload for both.
 - `/alloy` prints the passes' GPU time as `native passes …`, and the `native stages:` clause of the `[alloy]`
   period line names each stage, how many passes ran this period, how many frames ran with no history (`cxFresh`
   1; a steady view has none) and how much image memory it holds.
-- `/alloy snap` writes the frame's finished scene colour into `cx_snap/` as one `<set>_vkscene.pfm` (float
+- `/alloy snap` writes the frame's finished scene colour into `cx_snap/` in the game's `logs` folder as one `<set>_vkscene.pfm` (float
   RGB, rows bottom-up; `tools/snap/snap_stats.py` reads it), and every live stage's images, level 0, beside it as
   `<set>_native_<image>.cxi`: a `CXI <w> <h> <d>` line, then float RGBA, rows bottom-up. `cx.log` gets a
   `[snap]` line per pass and per program a host draws, with what its frame uniforms, samplers and images hold at
@@ -780,7 +807,7 @@ uniform block.
 order — and, from the C# side, a block whose std140 offsets no longer match the ones
 `AlloyRenderer`'s `Pb*` constants stage. The block is a byte layout filled once per pass, so a
 member added, removed or moved in an override reads every term after it out of its
-neighbour's bytes: a silent frame, not a link error. `ShaderContract.PassCheck` computes the
+neighbour's bytes: a silent frame, not a link error. `RendererContract.PassCheck` computes the
 layout from the GLSL itself, so reformatting and comment changes are free and a reorder is not.
 
 The block grows at the end, never in the middle. CX-188's budget work added the last three
@@ -833,7 +860,8 @@ forward loop's own taps instead. One that fails to link stands `light.deferred` 
 ## Where this is enforced
 
 The guard predicates live in `managed/Alloy/Core/ShaderContract.cs`
-(`RecordSafe`, `CutoutSafe`, `SkinSafe`, `LinearSafe`, `ResolveSafe`, `DisplaySafe`, `DepthSafe`) and
+(`RecordSafe`, `CutoutSafe`, `SkinSafe`, `LinearSafe`, `ResolveSafe`, `DisplaySafe`), `managed/Alloy/Core/RendererContract.cs`
+(`DepthSafe`, `SlotSafe`, `BlocksSafe`) and
 `managed/Alloy/Pass/CasterPass.cs` (`CastVsSafe`, `CastFsSafe`). Each is asserted
 in both directions by the SelfCheck suites — the embedded stages pass, and deliberately
 broken text is refused — and `run-demo.sh` fails the build if any suite fails. The one

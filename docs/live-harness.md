@@ -12,15 +12,19 @@ runs the framework in a stub host with no GPU and no engine, cannot tell you.
     tools/live/run-live.sh --ladder                    # the scripted ladder below (70 s)
 
 Options: `--module NAME` `--seconds N` `--cfg 'key=value'` (repeatable) `--out DIR` `--keys SCRIPT`
-`--char NAME` `--width W` `--height H` `--boot-timeout N` `--min-lit N` `--keep` `--ladder`.
+`--char NAME` `--width W` `--height H` `--boot-timeout N` `--min-lit N` `--keep` `--ladder` `--camera-mode N` (0 chase, 1 top-down, 2 driving).
+`--move-alias NAME` (repeatable) moves the run's folder for that `nwn.ini` alias (`NWSYNC`, `OVERRIDE`) to `$OUT/moved/` and points
+the alias there, as a player who keeps it off the default drive does. `--stage DIR` runs another staged `cx-linux-x64/`, such as an
+older build as the control for a fix.
 `--stock` runs the client without CX, to check that what a server sends a CX client does no harm to one without it. It needs
 OpenAL on the nix-ld path (`nixpkgs#openal.out`), which `cx-launch` otherwise brings, and grades no CX log line.
 `--connect HOST:PORT` joins a running server instead of hosting a module. It needs a copy-on-write filesystem: the run gets
 reflink copies of your `nwsync`, `hak`, `tlk` and `override`, and your originals stay untouched. It logs in with the copied `cdkey.ini`,
 under the player name `CX Harness` when `settings.tml` has none. It is graded as `--menu` is, so `--keys` drives the login, and it refuses `--stock`.
 A `--keys` step `waitlog:<regex>:<timeout ms>` blocks until a `cx.log` line after the last match matches, so a login with uneven timing waits on the client rather than a guess; a timeout stops the script. `perf-save.sh --connect HOST:PORT --login SCRIPT` measures on a server.
+In a `--connect` run the start camera differs per login, so a fixed `scroll:` can land inside the character or do nothing. Frame a shot with several `hold:Left:700` turns and zoom notches, one shot each. Never send `key:Escape` to close chat: with chat already closed it opens the Options panel over every later shot.
 Exit code 0 is PASS, 1 is FAIL, 2 is a setup problem (no build staged, no client, a client already
-running). It works from any worktree: it runs the `cx-linux-x64/` staged next to it, so build first.
+running, a stage built before `tools/live` or the runtime sources changed). It works from any worktree: it runs the `cx-linux-x64/` staged next to it, so build first.
 
 ## NixOS outside the Steam runtime
 
@@ -35,6 +39,12 @@ export PATH="$(nix build --no-link --print-out-paths nixpkgs#gamescope)/bin:$PAT
 export NIX_LD_LIBRARY_PATH="$(nix build --no-link --print-out-paths nixpkgs#libglvnd)/lib:/run/opengl-driver/lib:$NIX_LD_LIBRARY_PATH"
 tools/live/run-live.sh --nui
 ```
+
+`tools/live/run-proton-live.sh` and `run-proton.sh` pick Proton the same way (`tools/live/proton.sh`): `PROTON` when set,
+else Steam's Proton Experimental, else the GE-Proton the flake pins (the `.#win` shell's, or fetched with
+`nix build` outside it). On NixOS they run it under `steam-run`
+(`programs.steam`). Under GE-Proton in the headless harness, the client exits before CX loads: a run there writes no
+`cx.log`, so a Windows live check needs Proton Experimental installed in Steam.
 
 `tools/live/run-proton-live.sh` also needs freetype, libX11 and libXext on the same path, because Proton's wine loads them
 through nix-ld. Without freetype, wine stops with "cannot find FreeType". Without libXext, the client never presents a frame.
@@ -74,7 +84,7 @@ which matters because CX resolves `cx.cfg` two different ways: boot settings thr
 `Native.DefaultUserDirectory` (the XDG path, before the engine exists) and everything after through
 the engine's own resolved user directory. Pointing both at the same throwaway directory is what makes
 the two agree -- see the `run-demo-reads-real-cfg` lesson, where only one of them was isolated and the
-headless run silently bound the user's real knob values. `cx.log` follows `$HOME`. The copied files are
+headless run silently bound the user's real knob values. `cx.log` follows the user directory's `logs/` (or `--move-alias LOGS`). The copied files are
 `cdkey.ini`, `nwnplayer.ini`, `settings.tml` and `nwn.ini`; `nwn.ini` is nothing but absolute `Alias`
 paths, so every one of them is rewritten to the throwaway directory, which is what keeps the engine's
 `saves/`, `cache/`, `logs/` and `crashreport/` inside `$OUT`.
@@ -98,7 +108,7 @@ sequence walks the whole path and the clicks that land on nothing cost a few idl
 path fails the harness escalates `WM_DELETE_WINDOW` -> `SIGTERM` -> `SIGKILL`; the summary names
 whichever ended the process. The engine only catches SIGSEGV, SIGABRT and SIGFPE
 (`CrashReporter_Linux`), so a SIGKILL cannot be confused with a crash -- and crashes are counted
-*before* shutdown starts, for the same reason.
+*before* shutdown starts, for the same reason. A report the engine writes during shutdown gets its own `shutdown crash` line in the summary, not graded: read that line, never the raw `crashreport/` folder, as the verdict.
 
 ## What a PASS means
 
@@ -151,7 +161,10 @@ Each of `enter walk talk combat area2 area1 done` is a graded clause: a missing 
 naming the rung, and a rung that detects its own failure (a blueprint or waypoint that is not there)
 writes `CXLADDER: <rung>-FAILED: ...` and fails the run with its reason. The two audit lines are
 graded too -- a `walked` under 1 m and a `combat-result 0/3` both fail, because a rung that ran is not
-a rung that did anything. `$OUT/ladder-markers.txt` holds every marker the run saw and the summary
+a rung that did anything. The ladder's areas fill a sliver of the recipe table, so a frame line saying
+`RECIPES SPILLED`, `models evicted for recipes`, `RECIPES EVICTED IN USE` or `RECIPES RETIRED TWICE` fails
+the run too: a boot self-check's counts leaked into the session, or the table broke. The grade reads those keys
+from the `dbfeed: recipe fault keys:` line the client logs at boot, and a frame line with no such line fails. `$OUT/ladder-markers.txt` holds every marker the run saw and the summary
 repeats them.
 
 **Where the markers land.** `WriteTimestampedLogEntry` is a server-side call, but `+TestNewModule`
@@ -196,6 +209,27 @@ for the transition) and the walkable ground the coordinates are taken from; the 
 
 `--seconds` below 60 is raised to 60, because the ladder's last rung is at t+48 and a shorter soak
 would grade rungs the run never reached.
+
+**The revisit grade.** `tools/live/revisit.py` splits `cx.log` into area visits at TexStream's `[load]`
+lines. A run fails when the return to the first area draws more than 1.5 times the first visit's median
+GPU time per frame, or when it logged no `[vkgpu]` line. `--cfg 'alloy.vramcap=<MiB>'` shrinks the card,
+so the session overflows device memory on any GPU.
+
+Measured 2026-11-22 on an RTX 3070 (8438 MiB, two device-local heaps), stock ladder, at commit `cdf09578`:
+
+| `alloy.vramcap` | Peak use / budget, MiB | Area 2, ms | First visit, ms | Return, ms | Revisit |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 2759 / 6864 | 2.2 | 2.53 | 1.71 | PASS |
+| 2560 | 2355 / 2560 | 2.2 | 2.54 | 1.72 | PASS |
+| 2048 | 2052 / 2048 | 2.2 | 2.55 | 1.71 | PASS |
+| 1536 | 1610 / 1536 | 5.3 | 3.76 | 1.99 | PASS |
+| 1024 | 1176 / 1024 | 6.0 | 4.39 | 2.55 | PASS |
+| 512 | 645 / 512 | 6.0 | 4.38 | 2.54 | PASS |
+
+Overflow starts at 2048 MiB, but no cap makes the revisit fail. The first visit runs the walk, talk,
+combat and spell rungs, and the return is the idle `done` phase. Uncapped, the return costs 30% less,
+which hides the overflow. A cap still shows the damage against the uncapped run: at 1024 MiB the
+return settles at 1.5 times the uncapped return.
 
 ## Cards
 
@@ -270,6 +304,19 @@ under the hold, and with `particles.enabled=false` no particle pipeline is built
 `tools/live/hold_length_regression.sh --before LOG [--before LOG ...] [--rounds N]` checks that the median hold
 over N docks runs (3 by default) lifts no later than the median of the `LOG`s, docks runs' `cx.log` on the build
 before. The hold varies by seconds from run to run, so give it more than one of each.
+
+## Inventory key (`tools/live/inventory_key_*.sh`)
+
+Both run the client with `inventory.enabled=1` in the harness's own area, press the inventory key twice and read
+`cx.log`. Each press must open the CX window and then close it, once each, with no `[inv] stock panel shown` line.
+`inventory_key_approved_examples.sh` is the Windows client under `run-proton-live.sh`, the approved examples IK1 and
+IK2. `inventory_key_regression.sh` is the Linux client, and it also needs both presses to log `[inv] key`, the
+`ToggleDisplay` hook both OSes take. Each takes `--out DIR`.
+
+`inventory_store_*.sh` run the showcase `invstore`, which opens a stock general store on the player 25 s after login,
+with no backdrop. `inventory_store_approved_examples.sh` presses the key at 15 s first, and the CX window must stay
+open through the store (IK3). `inventory_store_regression.sh` presses nothing, and the store must open the CX window
+and not the stock panel (IK4). Both run through `inventory_store_run` in `inventory_key_run.sh`, and both need the store's call to reach the hook (its `[inv] stock show call` line).
 
 ## Deferred walk A/B (`tools/live/deferred_walk_*.sh`)
 
@@ -385,8 +432,8 @@ on the box, not the mutant.
 
 - **One client at a time.** The harness refuses to start if `nwmain-linux` is already running. Two
   clients on one GPU make every timing number meaningless, and the box is shared with build agents.
-- **Everything it grades on is a CX log line**, so the harness writes `general.logs=1` into the
-  throwaway `cx.cfg`. A change that breaks CX logging reads as a FAIL regardless of what it drew.
+- **Everything it grades on is a CX log line.** A change that breaks CX logging reads as a FAIL
+  regardless of what it drew.
 - **It cannot tell you the picture is right.** It proves the client reached an area, kept presenting
   and did not fall over. Whether the frame looks correct is a human (or an image-diff) judgement on
   the screenshots; `/alloy snap` via `--keys` writes the frame's scene colour as one `vkscene.pfm`, which
@@ -472,10 +519,23 @@ a window, `cardstyle`, cards and `model.*` dolls, with stock textures only. Each
 
 `light-engine`, `light-warm`, `light-cold` and `light-torch` are one doll under the engine's light and three server light recipes (the wiki's Light section); each opens a single 300x420 window.
 
+`camjerk` is the camera-jerk capture: in the middle of the module's first outdoor area the PC shoots three goblins with a longbow,
+closes on them with a spear and casts at them, with nothing but its own gear, the goblins, their corpses, the arrows and the spell
+between it and the camera. Its keys then middle-drag the camera three times with a left click halfway through each drag
+(`bdown:2`, `rel:dx,dy,n,ms`, `btn:1`, `bup:2`: buttons and relative motion where the pointer already is). Run it as
+`--showcase camjerk --camera-mode 0 --cfg chase.offsetx=1.5` (camera mode 0 is chase) and read the `[camera]` lines: `engine pull-ins` counts the engine's own camera
+pull-ins, and `yaw jumps` counts frames that turned the camera more than 30 degrees.
+
 `rain` is the fixed rain capture: the PC jumps to the module's first outdoor area, heavy rain at noon there, a snap to one camera angle, then a slow scripted
 pan. Its keys save `still.png` and six frames 250 ms apart during the pan (`pan0.png` to `pan5.png`), so two builds
 compare frame for frame. Run it once with `--cfg post.scale=1` (FSR) and once with `--cfg post.scale=1.5` (TAA), with
 `--cfg chat.enabled=0`.
+
+`screenfade` is everything that darkens the screen, one at a time: the PC stands mid-area in the module's first outdoor
+area at noon and takes the darkness duration visual (a negative light), a cutscene fade to black, blindness, the blind
+duration visual and a darkness area of effect. Blindness and the area of effect set the engine's blackout, which outlives
+them, so they come last. Its keys save `0-plain.png`, one shot per effect and `6-after.png`. Run it with
+`--cfg chat.enabled=0`, once as is and once with `--cfg alloy.enabled=0`, and compare each shot's brightness.
 
 `closebutton` opens two closable windows of one size side by side, the second under `nui.<id>.background=0`, presses where
 each close button sits, and logs `CXSHOW: show_close open` or `gone` every 2 s. A NUI button needs `down`, a pause and `up`:

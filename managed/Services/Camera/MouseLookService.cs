@@ -1,21 +1,3 @@
-// BEGIN FIX14D-J4 PUBLICATION NOTES -- comments only; original source follows unchanged.
-// MODULE: managed/Services/Camera/MouseLookService.cs
-// PURPOSE: First-person mouse-look and contextual dot
-// SOURCE: validated local NWNCX checkpoint with Fix14D J4 extensions.
-// DEPENDENCY: must compile as part of the matching full NWNCX project;
-//             source overlay alone is not an independent executable.
-//
-// DESIGN / SAFETY INVARIANTS:
-//   The native mouse aiming path remains. Combat state has priority for red
-//   dot coloring; the pending-action square is absent while hit arcs remain
-//   separate from other action feedback.
-//
-// Provenance: base commit b4b43a54ed68, local mod
-// checkpoint 2470f0d27be0, subsequent C3C/D1-D5/R3/J4 overlays.
-// This header is explanatory only. The code from the source checkout
-// appears byte-for-byte below it after newline/BOM normalization.
-// END FIX14D-J4 PUBLICATION NOTES
-
 using System;
 using System.Runtime.InteropServices;
 using CX.Engine;
@@ -27,18 +9,18 @@ namespace CX.Services.Camera;
 
 /// <summary>
 /// Mouse-look on right-drag: the engine's one mouse orbit is middle-drag, and this makes right-drag the same orbit
-/// with the cursor captured -- SDL relative mode, every motion swallowed and fed to the engine's impulse path, so
+/// with the cursor captured (<see cref="PointerCapture"/>), every motion swallowed and fed to the engine's impulse path, so
 /// locks and limits stay engine-owned; a press under <c>threshold</c> is replayed so the radial menu still opens.
 /// The action camera forwards events rewritten to the screen centre. Outermost chain layer, allocates nothing.
 /// </summary>
-public sealed unsafe class MouseLookService : IExtenderService
+public sealed unsafe partial class MouseLookService : IExtenderService
 {
     private static ExtenderLog? _log;
     private static WinMessageHandlerFn* _next;
     private static readonly IntPtr _guiMan = Native.Sym(SymbolMap.GuiMan);
 
     // ---- SDL_Event layout (same rows UiInputService reads; motion adds the relative pair) ----
-    private const uint SdlWindowEvent = 0x200, SdlMouseMotion = 0x400, SdlMouseDown = 0x401, SdlMouseUp = 0x402;  // not-an-offset: SDL key/event code
+    internal const uint SdlWindowEvent = 0x200, SdlMouseMotion = 0x400, SdlMouseDown = 0x401, SdlMouseUp = 0x402;  // not-an-offset: SDL key/event code
     private const byte SdlWindowFocusLost = 0xd, SdlButtonMiddle = 2, SdlButtonRight = 3;  // not-an-offset: SDL key/event code
     /// <summary><c>sizeof(SDL_Event)</c> in SDL2: the held press is copied whole for the replay.</summary>
     private const int SdlEventSize = 56;
@@ -56,26 +38,24 @@ public sealed unsafe class MouseLookService : IExtenderService
     private static byte* _held;
 
     private static int _looks, _clicks, _actions;
-    /// <summary>Action camera held (relative mode ours) and the centre the events are pinned to.</summary>
+    /// <summary>Action camera held (the cursor captured) and the centre the events are pinned to.</summary>
     private static bool _action;
-    // One toggle lifecycle, no re-level on Alt releases or UI focus changes.
+    // Releasing the cursor or pausing for UI must not re-level the camera.
     private static class EntryPitchState
     {
         internal static int Pending;
         internal static bool Armed = true;
     }
+    internal static bool TakeEntryPitch() => System.Threading.Interlocked.Exchange(ref EntryPitchState.Pending, 0) != 0;
     /// <summary>Is the action camera actually held this frame (the knob is on AND nothing is pausing it)?
     /// What <see cref="HeadTrackService"/> turns the head on.</summary>
     internal static bool ActionHeld => _action;
     private static int _cx, _cy;
-    private static SdlGetModStateFn _modState;
-    /// <summary>SDL <c>KMOD_LALT | KMOD_RALT</c>: the hold that frees the cursor.</summary>
-    private const int KmodAlt = 0x300;  // not-an-offset: SDL key/event code
-    private const uint SdlKeyDown = 0x300;  // not-an-offset: SDL key/event code
+    internal const uint SdlKeyDown = 0x300, SdlKeyUp = 0x301;  // not-an-offset: SDL key/event code
     /// <summary>SDL_KeyboardEvent: <c>repeat</c> byte and <c>keysym.sym</c>; the Alt keycodes.</summary>
-    private const uint SdlkLAlt = 0x400000E2, SdlkRAlt = 0x400000E6;  // not-an-offset: SDL key/event code
-    /// <summary>Alt as a toggle (the mode's <c>alttoggle</c>): the cursor is freed until the next Alt press.</summary>
-    private static bool _altFree;
+    internal const uint SdlkLAlt = 0x400000E2, SdlkRAlt = 0x400000E6;  // not-an-offset: SDL key/event code
+    /// <summary>The cursor key that frees the cursor under the action camera.</summary>
+    private static readonly CursorKeyState _cursor = new();
     private static WalkPlayerToPointFn _walkOrig;
     private static FeedbackHitCheckHostileFn _pickHostileOrig;
     private static FeedbackHitCheckNonHostileFn _pickNonHostileOrig;
@@ -89,11 +69,12 @@ public sealed unsafe class MouseLookService : IExtenderService
     {
         _log = log;
         CameraKnobs.Declare();
+        _cursor.KeysChanged();
         if (!EngineLayout.Require(log, "MouseLook", "CGuiMan")) return;
         if (!SymbolMap.Require(log, "MouseLook", SymbolMap.WinMessageHandler, SymbolMap.TurnCamera, SymbolMap.TiltCamera,
-                               SymbolMap.SdlSetRelativeMouseMode, SymbolMap.SdlWarpMouseInWindow,
+                               SymbolMap.SdlSetRelativeMouseMode, SymbolMap.SdlWarpMouseInWindow, SymbolMap.SdlShowCursor,
+                               SymbolMap.SdlGetKeyboardFocus, SymbolMap.SdlSetWindowGrab, SymbolMap.SdlGetWindowGrab, SymbolMap.SdlGetWindowSize,
                                SymbolMap.GuiMan, SymbolMap.GuiObjectHitCheck, SymbolMap.GetModule, SymbolMap.AppManager)) return;
-        _modState = EngineFn.SdlGetModState;
         Crosshair.Register();
         FirstPersonHeadFilter.Init(log);
         ActionKeyChanged();
@@ -109,40 +90,46 @@ public sealed unsafe class MouseLookService : IExtenderService
                 : "MouseLook: action camera hooks WalkPlayerToPoint + FeedbackHitCheck{Hostile,NonHostile}");
         }
         AimAssist.Init(log, hooks);
+        TargetFire.Init(log, hooks);
         ActionFeedback.Init(log, hooks);
 
+        PointerCapture.Init(log, hooks);
         _next = hooks.ChainWinMessageHandler(&OnWinMessage, 100);
         if (_next == null) { log.Info("MouseLook: standing down (WinMessageHandler chain refused)"); return; }
         _held = (byte*)NativeMemory.AllocZeroed(SdlEventSize);
         log.Info(!MouseLook.LookEnabled ? "MouseLook: chained, this mode's mouselook=0 -- the stock middle-drag runs until it is turned on"
             : MouseLook.RightEnabled
             ? $"MouseLook: right-drag orbits (sensitivity {MouseLook.Sens.V}, invert {MouseLook.Invert.V}, threshold {MouseLook.Threshold.V}px); radial menu = a still right-click; middle-drag captured"
-            : "MouseLook: middle-drag captured (cursor held in place); right-drag off (opt in with the mode's Right-drag row)");
+            : "MouseLook: middle-drag captured (cursor hidden, back where it began on release); right-drag off (opt in with the mode's Right-drag row)");
     }
 
     [UnmanagedCallersOnly]
     private static int OnWinMessage(IntPtr ev)
     {
         if (ev == IntPtr.Zero) return Forward(ev);
-        if (!MouseLook.LookEnabled) { if (_action) SetAction(false); if (_state != State.Idle) Release(); return Forward(ev); }
-        // Toggle the gameplay cursor with Z. Alt remains available as a quickbar modifier.
-        // Do not intercept text entry in a dialogue, chat or focused CX window.
-        if ((CameraService.Mode == 2 || MouseLook.AltToggle.V) && ActionGateOpen() && *(uint*)ev == SdlKeyDown &&
-            ((SdlEvent*)ev)->SymU == (uint)'z')
+        if (((SdlEvent*)ev)->Type == SdlWindowEvent && ((SdlEvent*)ev)->WindowKind == SdlWindowFocusLost)
         {
-            if (((SdlEvent*)ev)->Repeat == 0) _altFree = !_altFree;
-            bool capture = ActionWanted();
-            if (capture != _action) SetAction(capture);
-            return 0;
+            _cursor.Reset();
+            if (_action) SetAction(false);
+            if (_state != State.Idle) Release();
+            return Forward(ev);
         }
-        if ((CameraService.Mode == 2 || MouseLook.AltToggle.V) && MouseLook.ActionEnabled && GameGate.InGame &&
-            !UiHost.AnyKeyboardOwner && *(uint*)ev == 0x301 &&
-            ((SdlEvent*)ev)->SymU == (uint)'z') return 0; // SDL_KEYUP
+        if (!MouseLook.LookEnabled)
+        {
+            _cursor.Reset();
+            if (_action) SetAction(false);
+            if (_state != State.Idle) Release();
+            return Forward(ev);
+        }
+        bool took = _cursor.Feed((SdlEvent*)ev, ActionGateOpen(), CameraService.Mode);
         bool want = ActionWanted();
         if (want != _action) SetAction(want);
+        if (took) return 0;
         if (JumpPreview.CaptureKey(*(uint*)ev, ((SdlEvent*)ev)->SymU,
             ((SdlEvent*)ev)->Repeat, _action)) return 0;
         if (_action) return OnActionEvent(ev);
+        if (_state == State.Looking && *(uint*)ev is SdlMouseDown or SdlMouseUp && ((SdlEvent*)ev)->Button != _button)
+            return PinToOrigin(ev);
         switch (*(uint*)ev)
         {
             case SdlMouseDown:
@@ -155,7 +142,7 @@ public sealed unsafe class MouseLookService : IExtenderService
                 {
                     // The engine's own orbit button: it keeps the press, we keep the cursor.
                     _state = State.Looking; _looks++;
-                    EngineFn.SdlSetRelativeMouseMode(1);
+                    PointerCapture.Begin(mx, my, false);
                     return Forward(ev);
                 }
                 Buffer.MemoryCopy((void*)ev, _held, SdlEventSize, SdlEventSize);
@@ -169,27 +156,19 @@ public sealed unsafe class MouseLookService : IExtenderService
                     int threshold = MouseLook.Threshold.V;
                     if (dx * dx + dy * dy <= threshold * threshold) break;   // a still click so far: the engine tracks it
                     _state = State.Looking; _looks++;
-                    EngineFn.SdlSetRelativeMouseMode(1);
+                    PointerCapture.Begin(((SdlEvent*)ev)->X, ((SdlEvent*)ev)->Y, false);
                     return 0;   // this event's delta already moved the (soon warped-back) cursor; start clean
                 }
                 if (CameraService.GateUp || FreeCameraService.Active) { Release(); return 0; }
-                IntPtr module = CameraService.Module();
-                if (module != IntPtr.Zero)
-                {
-                    float w = ViewportWidth();
-                    float k = MouseLook.Sens.V / w;
-                    var mod = new CNWCModule(module);
-                    mod.TurnCamera(((SdlEvent*)ev)->XRel * TurnPerPx * k, 1);
-                    mod.TiltCamera(((SdlEvent*)ev)->YRel * TiltPerPx * k * (MouseLook.Invert.V ? -1f : 1f), 1);
-                }
+                Turn(ev);
                 return 0;
             case SdlMouseUp:
                 if (_state == State.Idle || ((SdlEvent*)ev)->Button != _button) break;
                 if (_button == SdlButtonMiddle)
                 {
                     // CExoInputInternal::AddEvent turns a button event's x/y into a mouse-move BEFORE the button
-                    // action, and the engine's orbit is still armed on the up: under relative mode that x/y is
-                    // SDL's drifted, window-clamped position, so the up would carry the whole drag as one turn.
+                    // action, and the engine's orbit is still armed on the up: while captured that x/y is
+                    // wherever the captured cursor drifted, so the up would carry the whole drag as one turn.
                     Release();
                     ((SdlEvent*)ev)->X = _originX; ((SdlEvent*)ev)->Y = _originY;
                     return Forward(ev);
@@ -210,23 +189,30 @@ public sealed unsafe class MouseLookService : IExtenderService
         return Forward(ev);
     }
 
+    /// <summary>Another button during a look reaches the engine where the cursor was when the look began.
+    /// <c>CExoInputInternal::AddEvent</c> turns a button event's x/y into a mouse move before the click, and under
+    /// capture that x/y is wherever the captured cursor drifted: with the middle orbit armed, the whole drag
+    /// so far would land as one turn, and any click would land wherever the drift put it.</summary>
+    private static int PinToOrigin(IntPtr ev)
+    {
+        ((SdlEvent*)ev)->X = _originX; ((SdlEvent*)ev)->Y = _originY;
+        return Forward(ev);
+    }
+
     // ---- the action camera ----
 
-    internal static bool TakeEntryPitch() => System.Threading.Interlocked.Exchange(ref EntryPitchState.Pending, 0) != 0;
+    private static bool ActionWanted() => ActionGateOpen() && !_cursor.Freed(CameraService.Mode);
 
-    private static bool ActionWanted() => ActionGateOpen() && !AltFreed();
-
-    /// <summary>Everything the action camera needs except the Alt release itself -- the gate the Alt toggle is
-    /// allowed to flip in, so an Alt pressed out of game, in a dialog or while anything owns the keyboard is
-    /// just an Alt.</summary>
+    /// <summary>Everything the action camera needs except the cursor key itself -- the gate the cursor key works in, so
+    /// the key pressed out of game, in a dialog or while anything owns the keyboard is just a key.</summary>
     private static bool ActionGateOpen()
         => MouseLook.ActionEnabled && GameGate.InGame && CameraService.Mode >= 0 && !CameraService.GateUp && !FreeCameraService.Active
            && (CameraService.Mode != 2 || CameraModes.Driving.Enabled.V)
-           && !CameraService.NpcDialogActive // Keep the native NPC dialogue cursor clickable.
-           && !UiHost.AnyKeyboardOwner && !UiHost.AnySuppressChords;
+           && !CameraService.NpcDialogActive && KeyboardFree();
 
-    // v0.4: Alt no longer releases the mouse; the Z toggle above owns this latch.
-    private static bool AltFreed() => (CameraService.Mode == 2 || MouseLook.AltToggle.V) && _altFree;
+    /// <summary>No window owns the keyboard and none is modal: a key typed into chat or a dialog is never the cursor key.</summary>
+    private static bool KeyboardFree() => !UiHost.AnyKeyboardOwner && !UiHost.AnySuppressChords;
+
 
     private static void SetAction(bool on)
     {
@@ -239,11 +225,11 @@ public sealed unsafe class MouseLookService : IExtenderService
                 EntryPitchState.Armed = false;
             }
             ViewportCentre(out _cx, out _cy);
-            EngineFn.SdlSetRelativeMouseMode(1); _actions++;
+            PointerCapture.Begin(_cx, _cy, true); _actions++;
         }
         else
         {
-            EngineFn.SdlSetRelativeMouseMode(0);
+            PointerCapture.End();
             EngineFn.SdlWarpMouseInWindow(IntPtr.Zero, _cx, _cy);   // the cursor appears where the engine believes it is
         }
         _action = on;
@@ -260,14 +246,7 @@ public sealed unsafe class MouseLookService : IExtenderService
         switch (*(uint*)ev)
         {
             case SdlMouseMotion:
-                IntPtr module = CameraService.Module();
-                if (module != IntPtr.Zero)
-                {
-                    float k = MouseLook.Sens.V / ViewportWidth();
-                    var mod = new CNWCModule(module);
-                    mod.TurnCamera(((SdlEvent*)ev)->XRel * TurnPerPx * k, 1);
-                    mod.TiltCamera(((SdlEvent*)ev)->YRel * TiltPerPx * k * (MouseLook.Invert.V ? -1f : 1f), 1);
-                }
+                Turn(ev);
                 ((SdlEvent*)ev)->X = ax; ((SdlEvent*)ev)->Y = ay;
                 ((SdlEvent*)ev)->XRel = 0; ((SdlEvent*)ev)->YRel = 0;
                 break;
@@ -277,29 +256,37 @@ public sealed unsafe class MouseLookService : IExtenderService
                 break;
             case SdlWindowEvent:
                 // The latch too: a toggled-free cursor must not survive the alt-tab that freed it.
-                if (((SdlEvent*)ev)->WindowKind == SdlWindowFocusLost) { _altFree = false; SetAction(false); }
+                if (((SdlEvent*)ev)->WindowKind == SdlWindowFocusLost) { _cursor.Reset(); SetAction(false); }
                 break;
         }
         return Forward(ev);
     }
 
+    /// <summary>A walk CX asks for itself, Interact taking a transition: it passes the action camera's refusal of a
+    /// click's walk and goes straight to the engine, on <paramref name="app"/>'s Internal object, the walk's this.
+    /// Cold: a key press.</summary>
+    internal static int WalkPastActionCamera(CClientExoApp app, float x, float y, float z, int flags, uint obj, int extra)
+    {
+        CClientExoAppInternal self = app.Internal;
+        return _walkOrig != null ? _walkOrig(self.Ptr, x, y, z, flags, obj, extra) : self.WalkPlayerToPoint(x, y, z, flags, obj, extra);
+    }
+
     [UnmanagedCallersOnly]
-    private static int OnWalkPlayerToPoint(IntPtr app, float x, float y, float z, int flags, uint obj, int extra)
+    private static int OnWalkPlayerToPoint(IntPtr appInternal, float x, float y, float z, int flags, uint obj, int extra)
     {
         if (_action) { _walksRefused++; return 0; }   // 0 = the engine's own "not walkable" verdict
-        return _walkOrig(app, x, y, z, flags, obj, extra);
+        return _walkOrig(appInternal, x, y, z, flags, obj, extra);
     }
 
     [UnmanagedCallersOnly]
     private static int OnPickHostile(IntPtr app, IntPtr* obj, IntPtr point, int* p3, int p4)
-        => TabTargetService.OverridePick(obj, point, out int v) ? v : HidePlayer(_pickHostileOrig(app, obj, point, p3, p4), obj);
+        => TargetFire.OverridePick(obj, point, out int v) ? v : HidePlayer(_pickHostileOrig(app, obj, point, p3, p4), obj);
 
     [UnmanagedCallersOnly]
     private static int OnPickNonHostile(IntPtr app, IntPtr* obj, IntPtr point, int* p3, int p4)
-        => TabTargetService.OverridePick(obj, point, out int v) ? v : HidePlayer(_pickNonHostileOrig(app, obj, point, p3, p4), obj);
+        => TargetFire.OverridePick(obj, point, out int v) ? v : HidePlayer(_pickNonHostileOrig(app, obj, point, p3, p4), obj);
 
-    /// <summary>Both world picks are hooked (so <see cref="TabTargetService"/>'s fire-at-the-lock substitution
-    /// has a seam to stand on).</summary>
+    /// <summary>Both world picks are hooked (so <see cref="TargetFire"/>'s substitution has a seam to stand on).</summary>
     internal static bool PicksHooked => _pickHostileOrig != null && _pickNonHostileOrig != null;
 
     /// <summary>Under the action camera the crosshair sits on the player half the time: a pick that landed on the
@@ -318,33 +305,29 @@ public sealed unsafe class MouseLookService : IExtenderService
         for (int i = 0; i < _toggleCodes.Length; i++) _toggleCodes[i] = i == 2 ? 0 : ParseKey(CameraModes.ByMode[i].ActionKey.V);
     }
 
+    /// <summary>Every mode's <c>cursorkey</c>'s <c>changed:</c>.</summary>
+    internal static void CursorKeysChanged() => _cursor.KeysChanged();
+
     private static int ParseKey(string? name)
     {
-        name = (name ?? "").Trim();
-        if (name.Length == 0) return 0;
-        if (name.StartsWith("mouse", StringComparison.OrdinalIgnoreCase) && int.TryParse(name.AsSpan(5), out int btn) && btn is >= 1 and <= 5)
-            return -btn;
-        if (EngineFn.SdlGetKeyFromName == null) return 0;
-        // SDL_GetKeyFromName answers a one-character name with that character; a key event's sym is lower-case.
-        if (name.Length == 1) name = name.ToLowerInvariant();
-        byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(name + "\0");
-        int code;
-        fixed (byte* p = utf8) code = EngineFn.SdlGetKeyFromName(p);
-        if (code == 0) _log?.Info($"MouseLook: actionkey '{name}' is not an SDL key name; nothing bound");
+        int code = KeyNames.Code(name);
+        if (code == 0 && !string.IsNullOrWhiteSpace(name)) _log?.Info($"MouseLook: actionkey '{name}' is not an SDL key name; nothing bound");
         return code;
     }
 
     /// <summary>The chord that flips the live mode's <c>action</c>: the key or mouse button named by its
-    /// <c>actionkey</c>, fired when no window consumed it.</summary>
+    /// <c>actionkey</c>, fired when no window consumed it and no chord ranked above it (Interact's) wants it.</summary>
     private sealed class ActionToggle : IChordConsumer
     {
         public int Priority => 1;
-        public bool WantsKey(int key) => ToggleCode > 0 && key == ToggleCode;
-        public void Fire(uint key, int sdlMods) { if (ToggleCode > 0 && key == ToggleCode) Flip(); }
-        public void FireMouse(int button, int sdlMods) { if (ToggleCode < 0 && button == -ToggleCode) Flip(); }
+        public bool WantsKey(int key) => Wants(ToggleCode, key);
+        /// <summary>Whether a chord on <paramref name="key"/> is the toggle bound to <paramref name="toggle"/>: a key, or a
+        /// thumb button carried negative; 0 binds none.</summary>
+        internal static bool Wants(int toggle, int key) => toggle != 0 && key == toggle;
+        public void Fire(uint key, int sdlMods) { if (ToggleCode > 0 && (int)key == ToggleCode) Flip(); }
+        public void FireMouse(int button, int sdlMods) { if (ToggleCode < 0 && -button == ToggleCode) Flip(); }
         private static void Flip()
         {
-            // No Driving action toggle: Z only pauses mouse capture.
             if (CameraService.Mode != 2) MouseLook.Action.Set(!MouseLook.Action.V);
         }
     }
@@ -353,8 +336,8 @@ public sealed unsafe class MouseLookService : IExtenderService
     /// the next event, which reads the knob).</summary>
     internal static void ActionChanged()
     {
-        if (CameraService.Mode == 2) return; // Legacy driving.action writes cannot disable the mandatory camera.
-        _altFree = false;
+        if (CameraService.Mode == 2) return;
+        _cursor.Reset();
         if (MouseLook.ActionEnabled) EntryPitchState.Armed = true;
         else
         {
@@ -365,20 +348,31 @@ public sealed unsafe class MouseLookService : IExtenderService
 
     /// <summary>The master's <c>changed:</c>: the off edge releases a look or a held press at once, so the
     /// cursor is never left captured waiting for the next mouse event. Nothing on the on edge -- the next press
-    /// reads <c>MouseLook.LookEnabled</c>.</summary>
-    internal static void MasterChanged() { if (!MouseLook.LookEnabled) { Release(); if (_action) SetAction(false); } }
+    /// reads <c>MouseLook.Enabled.V</c>.</summary>
+    internal static void MasterChanged() { if (!MouseLook.LookEnabled) { _cursor.Reset(); Release(); if (_action) SetAction(false); } }
 
-    /// <summary>End a look or a held press: cursor back where the drag began, relative mode off, state idle.</summary>
+    /// <summary>End a look or a held press: cursor back where the drag began and shown again, state idle.</summary>
     private static void Release()
     {
         if (_state == State.Looking)
         {
-            EngineFn.SdlSetRelativeMouseMode(0);
+            PointerCapture.End();
             EngineFn.SdlWarpMouseInWindow(IntPtr.Zero, _originX, _originY);   // NULL window = the one with mouse focus
         }
         _state = State.Idle;
     }
 
+    /// <summary>One motion's turn and tilt, through <see cref="PointerCapture"/>'s delta.</summary>
+    private static void Turn(IntPtr ev)
+    {
+        if (!PointerCapture.Delta(ev, out int dx, out int dy)) return;
+        IntPtr module = CameraService.Module();
+        if (module == IntPtr.Zero) return;
+        float k = MouseLook.Sens.V / ViewportWidth();
+        var mod = new CNWCModule(module);
+        mod.TurnCamera(dx * TurnPerPx * k, 1);
+        mod.TiltCamera(dy * TiltPerPx * k * (MouseLook.Invert.V ? -1f : 1f), 1);
+    }
 
     /// <summary>The screen point the action camera pins every event to, in the SDL window pixels the engine's
     /// own hit-tests run in. The one source of that space: <see cref="AimAssist"/> projects into it.</summary>
@@ -387,23 +381,33 @@ public sealed unsafe class MouseLookService : IExtenderService
     /// <summary>The viewport centre in SDL window pixels, whether or not the action camera is up.</summary>
     internal static void ViewportCentre(out int x, out int y)
     {
-        var gm = new CGuiMan(_guiMan != IntPtr.Zero ? *(IntPtr*)_guiMan : IntPtr.Zero);
-        x = !gm.IsNull ? gm.VpWidth / 2 : 960;
-        y = !gm.IsNull ? gm.VpHeight / 2 : 540;
+        ViewportSize(out int w, out int h);
+        x = w / 2; y = h / 2;
     }
 
     internal static float ViewportWidth()
     {
+        ViewportSize(out int w, out _);
+        return w;
+    }
+
+    /// <summary>The size a viewport is taken to have before the GUI manager reports one.</summary>
+    private const int FallbackWidth = 1920, FallbackHeight = 1080;
+
+    /// <summary>The viewport in SDL window pixels, or the fallback while the GUI manager reports none.</summary>
+    internal static void ViewportSize(out int w, out int h)
+    {
         var gm = new CGuiMan(_guiMan != IntPtr.Zero ? *(IntPtr*)_guiMan : IntPtr.Zero);
-        int w = !gm.IsNull ? gm.VpWidth : 0;
-        return w > 0 ? w : 1920f;
+        w = !gm.IsNull ? gm.VpWidth : 0;
+        h = !gm.IsNull ? gm.VpHeight : 0;
+        if (w <= 0 || h <= 0) { w = FallbackWidth; h = FallbackHeight; }
     }
 
     private static int Forward(IntPtr ev) => (*_next)(ev);
 
     /// <summary>The mouse-look line of the live mode's status.</summary>
     internal static string Report() =>
-        FormattableString.Invariant($"{(MouseLook.LookEnabled ? "on" : "OFF (the stock middle-drag)")}; right-drag {(MouseLook.RightEnabled ? "on" : "off")}, middle-drag {(MouseLook.LookEnabled ? "captured" : "stock")}; sensitivity {MouseLook.Sens.V:0.##} invert {(MouseLook.Invert.V ? 1 : 0)} threshold {MouseLook.Threshold.V}px | {_looks} look(s), {_clicks} replayed click(s), state {_state}; action camera {(MouseLook.ActionEnabled ? (_action ? "aiming" : "cursor released / UI paused") : "off")}, {_actions} capture(s), {_walksRefused} walk(s) refused, {_selfHidden} self-pick(s) hidden | {AimAssist.Report()} | {ActionFeedback.Report()} | {HeadTrackService.Fragment}");
+        FormattableString.Invariant($"{(MouseLook.LookEnabled ? "on" : "OFF (the stock middle-drag)")}; right-drag {(MouseLook.RightEnabled ? "on" : "off")}, middle-drag {(MouseLook.LookEnabled ? "captured" : "stock")}; sensitivity {MouseLook.Sens.V:0.##} invert {(MouseLook.Invert.V ? 1 : 0)} threshold {MouseLook.Threshold.V}px | {_looks} look(s), {_clicks} replayed click(s), state {_state}, {PointerCapture.Report()}; action camera {(MouseLook.ActionEnabled ? (_action ? "on" : "paused") : "off")}, {_actions} capture(s), {_walksRefused} walk(s) refused, {_selfHidden} self-pick(s) hidden | {AimAssist.Report()} | {ActionFeedback.Report()} | {HeadTrackService.Fragment}");
 }
 
 /// <summary>The action camera's crosshair: a small four-arm reticle at the viewport centre, drawn as a registered

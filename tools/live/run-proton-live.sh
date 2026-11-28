@@ -22,7 +22,8 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=tools/live/isolate.sh
 . "$ROOT/tools/live/isolate.sh"
 NWN_DIR="${NWN_DIR:-$(python3 "$ROOT/tools/paths.py" NWN_DIR)}"
-PROTON="${PROTON:-$HOME/.steam/root/steamapps/common/Proton - Experimental/proton}"
+# shellcheck source=tools/live/proton.sh
+. "$ROOT/tools/live/proton.sh"
 MODULE="The Dark Ranger's Treasure"
 WIDTH=1280; HEIGHT=720; SECONDS_TO_RUN=60; MENU=0; REUSE=0; NUI=0; KEYS=""; KEYS_AT=60; SHOWCASE=""
 OUT="$ROOT/.scratch/live/proton"
@@ -50,7 +51,7 @@ SHOW_DIR="$ROOT/tools/live/showcase"; SHOW_SRC="$SHOW_DIR/$SHOWCASE.nss"
 [ -z "$SHOWCASE" ] || [ -f "$SHOW_SRC" ] || { echo "run-proton-live: no showcase '$SHOWCASE' (needs $SHOW_SRC)" >&2; exit 2; }
 command -v gamescope >/dev/null || { echo "run-proton-live: gamescope not installed" >&2; exit 2; }
 [ -f "$NWN_DIR/bin/win32/nwmain.exe" ] || { echo "run-proton-live: no nwmain.exe under $NWN_DIR/bin/win32" >&2; exit 2; }
-[ -f "$PROTON" ] || { echo "run-proton-live: no proton at $PROTON (set PROTON)" >&2; exit 2; }
+proton_pick || exit 2
 [ -f "$ROOT/cx-windows-x64/version.dll" ] || { echo "run-proton-live: build-win.sh first" >&2; exit 2; }
 
 # The machine-wide live lock: one client on this box at a time, Linux or Windows.
@@ -86,12 +87,12 @@ cp "$ROOT/cx-windows-x64"/*.dll "$GAME/bin/win32/" 2>/dev/null
 # ---- the throwaway prefix, and the cx.cfg inside it -----------------------------------------------
 PFX="$OUT/pfx"; mkdir -p "$PFX"
 # -userdirectory, which CX now honours pre-main too (Native.LaunchUserDirectory). Without that the
-# engine moved and cx.cfg/cx.log did not, and the Documents tree cannot be seeded instead: the engine
+# engine moved and cx.cfg and the logs folder did not, and the Documents tree cannot be seeded instead: the engine
 # takes the first instance suffix that does NOT exist, so pre-creating "Neverwinter Nights" to drop a cfg
 # in simply pushes it to ".0", then ".1", and the knobs are never read.
 DOCS="$PFX/pfx/drive_c/cxuser"
 mkdir -p "$DOCS"
-rm -f "$DOCS/cx.log" "$DOCS"/cx.[0-9].log
+rm -f "$DOCS/logs/cx.log" "$DOCS"/logs/cx.[0-9].log
 if [ "$NUI" = 1 ]; then
     mkdir -p "$DOCS/modules"
     NWN_DIR="$NWN_DIR" "$ROOT/tools/live/ladder/build-ladder.sh" "$DOCS/modules" "$MODULE" ${SHOWCASE:+"$SHOW_SRC"} \
@@ -101,7 +102,7 @@ if [ -n "$SHOWCASE" ]; then
     CFGS+=("nui.cardfile=Z:$SHOW_DIR/$SHOWCASE.policy")
     [ -z "$KEYS" ] && [ -f "$SHOW_DIR/$SHOWCASE.keys" ] && KEYS=$(sed "s|@SHOTS@|$SHOTS|g" "$SHOW_DIR/$SHOWCASE.keys" | tr -d '\n')
 fi
-{ echo "general.logs=1"; for c in ${CFGS+"${CFGS[@]}"}; do echo "$c"; done; } > "$DOCS/cx.cfg"
+{ for c in ${CFGS+"${CFGS[@]}"}; do echo "$c"; done; } > "$DOCS/cx.cfg"
 
 echo "run-proton-live: out    $OUT"
 echo "run-proton-live: prefix $PFX (throwaway)"
@@ -118,7 +119,7 @@ ARGS=(-userdirectory 'C:\cxuser')
     # Wine prefers its builtin version.dll; n,b makes the proxy beside nwmain.exe win. No wine audio driver loads.
     export WINEDLLOVERRIDES="version=n,b;winepulse.drv=d;winealsa.drv=d;wineoss.drv=d"
     exec gamescope --backend headless -W "$WIDTH" -H "$HEIGHT" -w "$WIDTH" -h "$HEIGHT" -- \
-        "$PROTON" run "$GAME/bin/win32/nwmain.exe" ${ARGS+"${ARGS[@]}"}
+        ${FHS+"${FHS[@]}"} "$PROTON" run "$GAME/bin/win32/nwmain.exe" ${ARGS+"${ARGS[@]}"}
 ) > "$GS_LOG" 2>&1 &
 GS_PID=$!
 
@@ -183,18 +184,24 @@ sleep 1
 survivors=$(live_survivors "$RUN_TAG" | tr '\n' ',' | sed 's/,$//')
 live_sweep "$RUN_TAG"
 
-# The Windows cx.log lives in the prefix, beside the Windows nwn.ini.
-"$ROOT/tools/live/session-log.sh" "$DOCS" "$OUT"
+# The Windows cx.log lives in the prefix, in the logs folder beside the Windows nwn.ini.
+"$ROOT/tools/live/session-log.sh" "$DOCS/logs" "$OUT"
 # The hosted module's own marks (CXNUI:, CXSHOW:, CXLADDER:) are in the client log.
 [ -f "$DOCS/logs/nwclientLog1.txt" ] && cp "$DOCS/logs/nwclientLog1.txt" "$OUT/nwclientLog1.txt"
 shots=$(find "$SHOTS" -name '*.png' -size +1k 2>/dev/null | wc -l)
 echo "run-proton-live: shots  $shots in $SHOTS"
+verdict=0
+# Given Windows and no LOGS alias
+# When the player reaches the main menu
+# Then cx.log is in Documents\Neverwinter Nights\logs
+# The run launches with -userdirectory, so this holds the logs folder of the directory it was given; Documents itself,
+# the default with no -userdirectory, is a check on a real Windows install.
 if [ -f "$OUT/cx.log" ]; then
     echo "run-proton-live: cx.log $(wc -l < "$OUT/cx.log") line(s) -- $OUT/cx.log"
 else
-    echo "run-proton-live: NO cx.log -- the extender never wrote one (see $GS_LOG)"
+    echo "run-proton-live: NO cx.log in $DOCS/logs -- the extender never wrote one there (see $GS_LOG)"
+    verdict=1
 fi
-verdict=0
 case "$audio_clients" in
     "") echo "run-proton-live: sound  not reached" ;;
     unchecked) echo "run-proton-live: sound  unchecked (no pw-dump or jq)" ;;

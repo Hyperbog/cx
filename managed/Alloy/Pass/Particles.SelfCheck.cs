@@ -123,13 +123,17 @@ internal static unsafe partial class Particles
         int iFog = ParticleFsMain.IndexOf("CxFogFactor(vWorld, vViewZ)", StringComparison.Ordinal);
         check.Expect(iDiscard >= 0 && iLit > iDiscard && iSoft > iLit && iEmis > iSoft && iFog > iEmis,
           "the fragment stage runs discard -> light -> soften -> emit -> fog, in that order");
-        // ...and the decode, which since #132 is unconditional: the Alloy target is LINEAR, so every
-        // particle's texel loses its display-space encode whether or not it is lit. A stage that kept the
-        // decode inside the `uLit` branch would composite additive plumes with the wrong curve, and the
-        // symptom is a plume that looks merely 'a bit off' rather than obviously broken.
-        check.Expect(ParticleFsMain.Contains("vec3 albedo = CxLinear(c.rgb);")
+        // Given the three particle classes: additive, alpha-blended and punch-through
+        // When the pass picks the layer each class draws into
+        // Then the additive class alone draws into the display-space glow layer, as the stock client adds it to its
+        // 8-bit target, and the other two draw into the linear scene
+        check.Expect(VkInGlow(VkAdd) && !VkInGlow(VkBlend) && !VkInGlow(VkPunch),
+          "glow G6: the additive class alone draws into the glow layer");
+        // ...and the decode, by layer and never by lighting: the scene is linear and the glow layer is display
+        // space, so what CxPartAlbedo answers per layer (the glow golden runs it) is the only decode there is.
+        check.Expect(ParticleFsMain.Contains("vec3 albedo = CxPartAlbedo(c.rgb, uAdditive);")
           && !ParticleFsMain.Contains("CxRevert"),
-          "the stage decodes to linear once, for every particle, and never re-encodes");
+          "the stage decodes through CxPartAlbedo once, for every particle, and never re-encodes");
         // The three libraries the composed stage stands on. A rename upstream would otherwise surface as a
         // shader that fails to link at the first emitter, on the user's machine and not here.
         // #336: the rig runs in the vertex stage, which has no gl_FragCoord -- it must hand the cluster lookup
@@ -233,10 +237,35 @@ internal static unsafe partial class Particles
         check.Expect(PrevCentre(false, new Vector3(100f, 0f, 0f), new Vector3(1f, 2f, 3f)) == new Vector3(1f, 2f, 3f),
           "...and a step no particle could have taken is a recycled slot, which takes a zero step too");
 
+        VkUploadCheck(check);
         TintCheck(check);
 
         log.Info(check.Ok ? "Particles.SelfCheck: passed" : "Particles.SelfCheck: FAILED");
         EmissiveSelfCheck(log);
+        EmissiveResetApprovedExamplesSelfCheck(log);
+    }
+
+    /// <summary>Two draw groups reference slots 13, 2 and 7 in that order. The expected bytes are the
+    /// three corresponding history records, including their previous centres for the motion pass.</summary>
+    private static void VkUploadCheck(Checker check)
+    {
+        Span<ParticleRec> history = stackalloc ParticleRec[16];
+        Span<float> fields = MemoryMarshal.Cast<ParticleRec, float>(history);
+        for (int i = 0; i < fields.Length; i++) fields[i] = i;
+        Span<uint> order = [13, 2, 7];
+        Span<ParticleRec> scratch = stackalloc ParticleRec[8];
+        ReadOnlySpan<ParticleRec> expected = [history[13], history[2], history[7]];
+        ReadOnlySpan<ParticleRec> upload = PackVkRecords(history, order, scratch);
+        check.Expect(MemoryMarshal.AsBytes(upload).SequenceEqual(MemoryMarshal.AsBytes(expected)),
+            "the upload contains exactly the three complete records in draw order");
+        check.Expect(order.SequenceEqual((ReadOnlySpan<uint>)[0, 1, 2]),
+            "the colour and motion draws index their packed records");
+
+        order[0] = 2;
+        upload = PackVkRecords(history, order[..1], scratch);
+        check.Expect(MemoryMarshal.AsBytes(upload).SequenceEqual(MemoryMarshal.AsBytes(expected.Slice(1, 1)))
+                     && order[0] == 0, "one survivor uploads one record with its original motion history");
+        check.Expect(PackVkRecords(history, Span<uint>.Empty, scratch).IsEmpty, "an empty draw list uploads no records");
     }
 
     /// <summary>The emitter tint over a synthetic light rig. Oracle: RGB literals worked out by hand from the

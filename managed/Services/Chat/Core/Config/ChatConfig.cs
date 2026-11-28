@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using CX.Framework;
 
+using CX.Ui;
+
 namespace CX.Services.Chat.Core;
 
 /// <summary>
@@ -58,6 +60,8 @@ public sealed class ChatConfig
             if (w.Outline is int ol) Put(p + "outline", ol.ToString(CultureInfo.InvariantCulture));
             if (w.FontPx is int fp && fp > 0) Put(p + "font", fp.ToString(ci));
             if (w.Typeface is { Length: > 0 } tfn) Put(p + "typeface", tfn.Replace("\n", "").Replace("\r", ""));
+            if (w.Weight is int fw and > 0) Put(p + "weight", fw.ToString(ci));
+            if (w.Style is int fst and > 0) Put(p + "style", fst.ToString(ci));
             if (w.TimeFormat is int tf) Put(p + "tsfmt", tf.ToString(ci));
             if (w.TimeSource is int ts) Put(p + "tssrc", ts.ToString(ci));
             if (w.Align is int al) Put(p + "align", al.ToString(ci));
@@ -69,6 +73,8 @@ public sealed class ChatConfig
             if (w.AutoHideFrame is bool ahf) Put(p + "autohideframe", ahf ? "1" : "0");
             if (w.Locked is bool lk) Put(p + "locked", lk ? "1" : "0");
             if (w.TellsHere is bool th) Put(p + "tellshere", th ? "1" : "0");
+            if (w.ClickThrough) Put(p + "clickthrough", "1");
+            if (w.AboveNui) Put(p + "abovenui", "1");
             for (int ti = 0; ti < w.Tabs.Count; ti++)
             {
                 var (label, mask, pin, kept) = w.Tabs[ti];
@@ -142,7 +148,12 @@ public sealed class ChatConfig
             case "tau": if (float.TryParse(val, ci, out float tau)) w.TauMs = tau; break;
             case "outline": if (int.TryParse(val, out int ol)) w.Outline = Math.Clamp(ol, 0, 2); break;   // the old toggle's 1/0 is thin/off
             case "font": if (int.TryParse(val, out int fp)) w.FontPx = fp; break;
-            case "typeface": w.Typeface = val; break;
+            case "typeface":
+                if (FontRegistry.Migrate(val) is var (family, weight, style)) { w.Typeface = family; w.Weight ??= weight; w.Style ??= style; }
+                else w.Typeface = val;
+                break;
+            case "weight": if (int.TryParse(val, out int fwv)) w.Weight = fwv; break;
+            case "style": if (int.TryParse(val, out int fsv)) w.Style = fsv; break;
             case "tsfmt": if (int.TryParse(val, out int f)) w.TimeFormat = f; break;
             case "tssrc": if (int.TryParse(val, out int s)) w.TimeSource = s; break;
             case "align": if (int.TryParse(val, out int a)) w.Align = a; break;
@@ -154,6 +165,8 @@ public sealed class ChatConfig
             case "autohideframe": w.AutoHideFrame = val != "0"; break;
             case "locked": w.Locked = val != "0"; break;
             case "tellshere": w.TellsHere = val != "0"; break;
+            case "clickthrough": w.ClickThrough = wi > 0 && val != "0"; break;
+            case "abovenui": w.AboveNui = val != "0"; break;
         }
     }
 
@@ -200,6 +213,8 @@ public sealed class ChatConfig
         check.Expect(bw0.AutoHideHeader == false, "per-window autohide round-trips");
         check.Expect(bw0.Locked == true, "per-window locked round-trips");
         check.Expect(bw0.TellsHere == true, "per-window tellshere round-trips");
+        check.Expect(From(new[] { new KeyValuePair<string, string>("w0.clickthrough", "1"), new KeyValuePair<string, string>("w1.clickthrough", "1") })
+                     is { } ct && !ct.Windows[0].ClickThrough && ct.Windows[1].ClickThrough, "a hand-edited click-through on Main is refused, window 2 keeps it");
         check.Expect(bw0.Tabs.Count == 2, "two tabs round-trip");
         check.Expect(bw0.Tabs[0].Label == "All channels" && bw0.Tabs[0].Mask == 0xffffffff && bw0.Tabs[0].Pin == "" && !bw0.Tabs[0].Kept, "tab 0 round-trips (label with space, no pin, not kept)");
         check.Expect(bw0.Tabs[1].Label == "mask=test" && bw0.Tabs[1].Mask == 0x00000002 && bw0.Tabs[1].Pin == "Alice" && bw0.Tabs[1].Kept, "tab 1 round-trips (label with =, pin, kept)");

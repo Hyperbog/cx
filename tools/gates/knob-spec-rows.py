@@ -7,12 +7,16 @@ declaration is a promise the client does not keep.
 Declarations: a group is `<var> = KnobGroup.Declare("<name>", ...)` inside some class, and its rows are the
 factory calls on that var. A class's rows are spread over its partials and one file may hold several classes,
 so a call is attributed to the INNERMOST class whose body contains it, and groups merge per class name across
-files. Three shapes declare keys no factory literal shows, and each cost this census a wrong answer before it
+files. Four shapes declare keys no factory literal shows, and each cost this census a wrong answer before it
 was written down:
   - a `Declare` whose group name is a constructor parameter (the three camera modes) takes one group per
     `new <Class>("<name>"` site;
   - `new TextStyle(G, ..., prefix: "p")` declares `<group>.<p>font` / `typeface` / `outline`;
   - `Quality.Area("x", ...)` declares `quality.x`.
+  - a class whose constructor takes a `KnobGroup` declares its rows on that parameter, and takes the group each
+    `<Class>.Declare(<group var>, ...)` site passes (the release notice's knobs on General's About), and a
+    method of any name with a `KnobGroup <p>` parameter gives `<p>` every group its shipped sites pass, through
+    any number of hops.
 A group declared with `master:` also declares `<group>.enabled`. A `new KnobGroup(...)` is a self-check's
 throwaway, registered nowhere, so an unattributed factory call is reported only under `-v` and fails nothing.
 
@@ -23,45 +27,79 @@ stands for all three camera modes. A family covers the SHAPE its cell declares a
 but not a future `chat.wrap` -- a stem taken as a bare prefix would exempt the whole family tree.
 
 Prints one line per key with no row and per row with no key; `-v` prints the whole census."""
-import os, re, sys, collections
+import bisect, os, re, sys, collections
 
 ROOT = os.environ.get('CX_ROOT', '.')
-FACTORIES = ('Toggle', 'Slider', 'Dropdown', 'Swatch', 'Text', 'List', 'Button', 'Link', 'Bag')
-DECL = re.compile(r'(?:(\w+)\s*=\s*)?KnobGroup\.Declare\(\s*(?:"([A-Za-z0-9_.\-]+)"|(\w+))')
-FACT = re.compile(r'\b(\w+)\.(' + '|'.join(FACTORIES) + r')\s*(?:<[^>()]*>)?\s*\(')
+FACTORIES = ('Toggle', 'Slider', 'Dropdown', 'Swatch', 'Text', 'List', 'Button', 'Link', 'Bag', 'KeyBind')
+DECL = re.compile(r'(?:\b(\w++)\s*=\s*)?KnobGroup\.Declare\(\s*(?:"([A-Za-z0-9_.\-]+)"|(\w+))')
+FACT = re.compile(r'\b(\w++)\.(' + '|'.join(FACTORIES) + r')\s*(?:<[^>()]*>)?\s*\(')
 TYPE = re.compile(r'\b(?:class|struct|record)\s+(\w+)')
 NEWOF = re.compile(r'new\s+(\w+)\s*\(\s*"([a-z0-9]+)"')
+HANDED = re.compile(r'\b(?:private|public|internal)\s+(\w+)\s*\(\s*KnobGroup\s+(\w+)\s*[,)]')
+RELAY = re.compile(r'\b(\w+)\s*\(([^()]*\bKnobGroup\s+\w+[^()]*)\)\s*(?:=>|\{)')
 TEXTSTYLE = re.compile(r'new\s+(?:[\w.]+\.)?TextStyle\s*(\()\s*(\w+)\s*,')
 CAMERA_MODES = ('chase', 'topdown', 'driving')
 
 
+_STOPS = {}
+_ARG_STOPS = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[()\[\]{}]|,')
+_TAILS = {'"': re.compile(r'(?:\\.|[^"\\])*', re.S), "'": re.compile(r"(?:\\.|[^'\\])*", re.S)}
+
+
+def split_args(span):
+    """A call's arguments as (name or None, text), split only at commas outside brackets and string literals."""
+    parts, depth, last = [], 0, 0
+    for m in _ARG_STOPS.finditer(span):
+        t = m.group()
+        depth += (t in '([{') - (t in ')]}')
+        if t == ',' and depth == 0:
+            parts.append(span[last:m.start()])
+            last = m.end()
+    parts.append(span[last:])
+    return [re.fullmatch(r'\s*(?:(\w+)\s*:)?\s*(.*?)\s*', a, re.S).groups() for a in parts]
+
+
 def balanced(text, start, open_c='(', close_c=')'):
-    """The span inside the brackets opening at `start`, string literals and comments skipped."""
+    """The span inside the brackets opening at `start`, string literals and comments skipped. Jumps from one
+    quote, comment or bracket to the next rather than stepping every character."""
+    stops = _STOPS.get((open_c, close_c))
+    if stops is None:
+        stops = _STOPS[(open_c, close_c)] = re.compile('"|\'|//|/\\*|' + re.escape(open_c) + '|' + re.escape(close_c))
     depth, i, n = 0, start, len(text)
     while i < n:
-        c = text[i]
-        if c == '"':
-            i += 1
-            while i < n and text[i] != '"':
-                i += 2 if text[i] == '\\' else 1
-        elif c == "'":
-            i += 1
-            while i < n and text[i] != "'":
-                i += 2 if text[i] == '\\' else 1
-        elif text.startswith('//', i):
-            i = text.find('\n', i)
+        m = stops.search(text, i)
+        if m is None:
+            break
+        j, t = m.start(), m.group()
+        if t in _TAILS:
+            i = _TAILS[t].match(text, j + 1).end() + 1
+        elif t == '//':
+            i = text.find('\n', j)
             if i < 0:
-                return text[start + 1:], n
-        elif text.startswith('/*', i):
-            i = text.find('*/', i) + 1
-        elif c == open_c:
-            depth += 1
-        elif c == close_c:
-            depth -= 1
+                break
+            i += 1
+        elif t == '/*':
+            i = text.find('*/', j)
+            if i < 0:
+                break
+            i += 2
+        else:
+            depth += 1 if t == open_c else -1
             if depth == 0:
-                return text[start + 1:i], i
-        i += 1
+                return text[start + 1:j], j
+            i = j + 1
     return text[start + 1:], n
+
+
+_NEWLINES = {}
+
+
+def line_of(path, text, pos):
+    """The 1-based line `pos` falls on, from the file's newline offsets, found once."""
+    nl = _NEWLINES.get(path)
+    if nl is None:
+        nl = _NEWLINES[path] = [m.start() for m in re.finditer('\n', text)]
+    return bisect.bisect_left(nl, pos) + 1
 
 
 def walk():
@@ -99,7 +137,7 @@ def owner(path, pos):
 class_group = collections.defaultdict(set)
 dynamic = {}
 for path, text in texts.items():
-    for m in DECL.finditer(text):
+    for m in (DECL.finditer(text) if 'KnobGroup.Declare' in text else ()):
         var, group, _ident = m.group(1), m.group(2), m.group(3)
         cls = owner(path, m.start())
         if cls is None:
@@ -112,6 +150,47 @@ for cls, var in dynamic.items():
     for newcls, name in NEWOF.findall(all_text):
         if newcls == cls:
             class_group[cls].add((var, name))
+var_group = collections.defaultdict(set)
+for pairs in list(class_group.values()):
+    for v, g in pairs:
+        var_group[v].add(g)
+# Only a file that names KnobGroup can declare a relay or a handed class, so the hook's time goes on those alone.
+grouped = {p: t for p, t in texts.items() if 'KnobGroup' in t}
+relays = []
+for path, text in grouped.items():
+    for m in RELAY.finditer(text):
+        home = owner(path, m.start())
+        params = [a.split('=')[0].split() for a in m.group(2).split(',')]
+        relays += [(home, m.group(1), i, a[-1]) for i, a in enumerate(params) if len(a) >= 2]
+# Each relay's call sites, found in one scan of the shipped files: they stay put while the groups grow.
+calls = collections.defaultdict(list)
+if relays:
+    sites = re.compile(r'(?<!\w)(?:(\w+)\.)?(' + '|'.join({name for _, name, _, _ in relays}) + r')\s*\(')
+    for text in (t for q, t in texts.items() if 'SelfCheck' not in q):
+        for site in sites.finditer(text):
+            calls[site.group(2)].append((site.group(1), split_args(balanced(text, site.end() - 1)[0])))
+for _turn in range(len(relays) + 1):
+    grew = False
+    for home, name, at, param in relays:
+        # A site qualified by another class calls that class's method of the same name.
+        for args in (a for q, a in calls[name] if q in (None, home, 'this', 'base')):
+            given = next((v for n, v in args if n == param), None)
+            if given is None and at < len(args) and args[at][0] is None:
+                given = args[at][1]
+            arg = re.fullmatch(r'(?:\w+\.)*(\w+)', given) if given is not None else None
+            if arg and not var_group[arg.group(1)] <= var_group[param]:
+                var_group[param] |= var_group[arg.group(1)]
+                grew = True
+    if not grew:
+        break
+handed = [m for text in grouped.values() for m in HANDED.findall(text)]
+declares = re.compile(r'\b(' + '|'.join({c for c, _ in handed}) + r')\.Declare\(\s*(?:\w+\.)*(\w+)\s*[,)]')
+passed = collections.defaultdict(list)
+for cls, var in (m for t in texts.values() if '.Declare(' in t for m in declares.findall(t)):
+    passed[cls].append(var)
+for cls, param in handed:
+    for var in passed[cls]:
+        class_group[cls].update((param, g) for g in var_group[var])
 
 ARRAY = re.compile(r'\bNAME\s*=\s*(?:new\s*(?:\w+)?\[\]\s*)?\{([^}]*)\}')
 LITERAL = re.compile(r'"([A-Za-z0-9_.\-]+)"')
@@ -138,7 +217,7 @@ for path, text in texts.items():
         names = keys_of(text, body)
         if not names:
             continue
-        line = text[:m.start()].count('\n') + 1
+        line = line_of(path, text, m.start())
         cls = owner(path, m.start())
         groups = sorted(g for v, g in class_group.get(cls, ()) if v == var)
         if not groups:
@@ -154,7 +233,7 @@ for path, text in texts.items():
         var = m.group(2)
         body, _ = balanced(text, m.start(1))
         cls = owner(path, m.start())
-        line = text[:m.start()].count('\n') + 1
+        line = line_of(path, text, m.start())
         pre = re.search(r'prefix:\s*"([a-z0-9_]*)"', body)
         prefix = pre.group(1) if pre else ''
         t = re.search(r'tier:\s*Tier\.(\w+)', body)
@@ -168,14 +247,14 @@ for m in re.finditer(r'=\s*Area\(\s*"([a-z0-9]+)"', texts.get(quality, '')):
     knobs[f'quality.{m.group(1)}'] = ('User', quality, 0, 'Quality.Area')
 
 for path, text in texts.items():
-    for m in DECL.finditer(text):
+    for m in (DECL.finditer(text) if 'KnobGroup.Declare' in text else ()):
         var, group, _ident = m.group(1), m.group(2), m.group(3)
         cls = owner(path, m.start())
         body, _ = balanced(text, text.index('(', m.start()))
         if not re.search(r'(?:^|[(,]\s*)master:\s*"', body):
             continue
         t = re.search(r'masterTier:\s*Tier\.(\w+)', body)
-        line = text[:m.start()].count('\n') + 1
+        line = line_of(path, text, m.start())
         for g in ([group] if group else sorted(g for v, g in class_group.get(cls, ()) if v == (var or 'G'))):
             knobs[f'{g}.enabled'] = (t.group(1) if t else 'User', path, line, 'master')
 

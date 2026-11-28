@@ -23,6 +23,8 @@ internal static class JumpTimingTrace
         Vector3 C, float X, float Y, float Z, long Frame);
 
     internal static bool Active => _active;
+    // CX logs unconditionally; stop baseline sampling once the bounded capture finishes.
+    internal static bool Accepting => _log != null && !_finished;
     internal static void Configure(ExtenderLog log) => _log = log;
 
     private static void Add(in Sample sample)
@@ -33,7 +35,7 @@ internal static class JumpTimingTrace
 
     internal static void Key(int previous)
     {
-        if (!ExtenderLog.Enabled || _log == null) return;
+        if (!Accepting) return;
         lock (Gate)
         {
             if (_finished) return;
@@ -60,7 +62,7 @@ internal static class JumpTimingTrace
     internal static void Mark(string kind, Vector3 a = default, Vector3 b = default,
                               Vector3 c = default, float x = 0, float y = 0, float z = 0, long frame = -1)
     {
-        if (_finished || !ExtenderLog.Enabled || _log == null) return;
+        if (!Accepting) return;
         if (!_active && kind != "model" && kind != "rig" && kind != "solve") return;
         lock (Gate)
         {

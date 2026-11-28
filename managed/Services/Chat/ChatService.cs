@@ -26,7 +26,10 @@ public sealed unsafe partial class ChatService : IExtenderService
 
     /// <summary>The keyboard is wanted by chat typing OR an inline settings-field edit. HotkeyInputService
     /// routes keys/text into ChatService and suppresses gameplay hotkeys whenever this is true.</summary>
-    public static bool WantsKey => IsTyping || _settings.Editing;
+    public static bool WantsKey => Owns(IsTyping, _settings);
+
+    /// <summary>Chat owns the keyboard while the player types or a field of the gear panel <paramref name="settings"/> is edited.</summary>
+    private static bool Owns(bool typing, SettingsWindow settings) => typing || settings.Editing;
 
     /// <summary>The chat master, as it booted (<c>chat.enabled</c>, a Restart row -- ADR 0025). Off, the chatbox
     /// installs nothing: no tap, render, input capture or suppression, so the stock chat window runs untouched
@@ -44,25 +47,28 @@ public sealed unsafe partial class ChatService : IExtenderService
         TellRouter.SelfCheck(log);     // tell auto-open routing proof (off-device)
         WindowRenderer.SelfCheck(log); // portrait-gutter emission proof (off-device)
         InputMarkup.SelfCheck(log);      // emote/speech/OOC classification of the line being typed (off-device)
-        InputStripLayout.SelfCheck(log); // the input strip's one geometry: hit-test, rows, counter reserve (off-device)
+        InputStripLayout.SelfCheck(log); // the input strip's one geometry: hit-test, sideways scroll, counter reserve (off-device)
         RowAlign.SelfCheck(log);       // shared row alignment/justify primitive proof (off-device)
         TextWrapper.SelfCheck(log);    // pixel-width word wrap, hard break, one advance per rune (off-device)
         ChatAnim.SelfCheck(log);       // fade/slide/scroll math proof (off-device)
         ChatConfig.SelfCheck(log);     // per-window pair round-trip proof (off-device)
         TextRig.SelfCheck(log);   // session-clear drops cached engine texture pointers (off-device)
         FontRegistry.SelfCheck(log);
+        FontRegistryApprovedExamples.SelfCheck(log);
         EditBuffer.SelfCheck(log);     // the input line's editing contract (off-device)
         ChatCommands.SelfCheck(log);   // slash-command grammar
+        InboundChannel.SelfCheck(log); // the flag a DM-channel line is filed under
         TypingSignal.SelfCheck(log);   // chat-bar focus/unfocus latch (off-device)
         Snippets.SelfCheck(log);       // chat shortcut rows
         NameCompleter.SelfCheck(log);  // Tab name completion
         HistoryFile.SelfCheck(log);    // saved sent-line history escaping
         SpeechNotify.SelfCheck(log);   // which lines raise a desktop notification
-        string[] names = FontRegistry.Names;   // "default" first: the window's own entry stands in for it
-        var faces = new string[names.Length];
-        faces[0] = SettingsWindow.FollowUi;
-        Array.Copy(names, 1, faces, 1, names.Length - 1);
-        SettingsWindow.Typefaces = faces;
+        TypingBarRegressions.SelfCheck(log);
+        ChatWindowRegressions.SelfCheck(log);
+        TypingBarApprovedExamples.SelfCheck(log);
+        InputWindowApprovedExamples.SelfCheck(log);
+        ClickThroughApprovedExamples.SelfCheck(log);
+        WindowPickerApprovedExamples.SelfCheck(log);
         if (!Enabled)   // chat.enabled=0 at boot: install nothing -> the stock chat window runs
         {
             log.Info("ChatService: chat.enabled=0 -- standing down, vanilla chat left intact (/chat enabled 1 + relaunch)");
@@ -70,6 +76,7 @@ public sealed unsafe partial class ChatService : IExtenderService
         }
         if (!SymbolMap.Require(log, "ChatService", RequiredSymbols)) return;   // whole or nothing
         InitMessageCore(log, hooks);   // the inbound tap
+        InitServerChat(log, hooks);    // the chat minor the tap files a DM-channel line by
         InitRender(log, hooks);        // own SwapBuffers -> draw the window (bakes the atlas)
         InitSuppression(log, hooks);   // neutralize vanilla chat rendering
         InitEditControl(log, hooks);   // the keyboard side
@@ -160,12 +167,16 @@ public sealed unsafe partial class ChatService : IExtenderService
 #endif
         try
         {
+            uint engineChannel = channel;
+            channel = InboundChannel.Filed(channel, _serverChat.Minor);
+            if (channel != engineChannel)
+                _log?.Info($"[chat] dm-channel ingest: minor=0x{_serverChat.Minor:x} ch=0x{engineChannel:x}->0x{channel:x} text={raw}");
             string portraitRef = hasPortrait != 0 ? ResRef(portrait) : "";
             // Outbound Tell echoes: the server sends back a plain tell with speaker = self and no recipient
             // anywhere in it (nwserver SendServerToPlayerChatMessage case 4), so the name comes from what we sent.
             string tellRecip = (channel & 0x002) != 0 && _playerResolver?.LocalIngestId() == playerId
                 ? TellTarget.TakeEcho(raw) : "";
-            string speaker = hasPortrait != 0 ? _playerResolver?.NameOf(playerId) ?? "" : "";
+            string speaker = hasPortrait != 0 || (channel & InboundChannel.Tell) != 0 ? _playerResolver?.NameOf(playerId) ?? "" : "";
             var line = new ChatLine(channel, speaker, playerId, portraitRef,
                 ColorRunParser.Parse(raw), DateTime.UtcNow, raw, GameNow(), tellRecip);
             // Tells are rare + this path is cold: log every one unconditionally (throttle covers the rest).
@@ -215,6 +226,9 @@ public sealed unsafe partial class ChatService : IExtenderService
 
     /// <summary>The focused chat window (owns keyboard + input strip). Falls back to Main.</summary>
     private static ChatWindow? _focused => _layout?.Focused;
+
+    /// <summary>Swap the layout the hit-test and input read, handing back the one it replaces: a self-check's fixture seam.</summary>
+    internal static ChatLayout? UseLayout(ChatLayout? layout) { ChatLayout? was = _layout; _layout = layout; return was; }
 
     /// <summary>The chat settings window (opened from the gear icon). Edits
     /// <see cref="ChatWindow.Toggles"/>; holds no option state of its own.</summary>
