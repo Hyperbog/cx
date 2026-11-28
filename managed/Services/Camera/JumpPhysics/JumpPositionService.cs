@@ -46,7 +46,7 @@ internal static unsafe class JumpPositionService
     // A slope check catches feedback loops that accumulate in small (<0.45) steps.
     private static Vector2 _lastAcceptedWalkXY;
     private static float _lastAcceptedWalkZ, _nativeWalkStepXY, _nativeWalkStepZ, _nativeWalkStepLimit;
-    private static bool _haveAcceptedWalk, _groundSampleMissing;
+    private static bool _groundSampleMissing;
     private static int _slopeGuardAborts;
 
     private static int _jumps, _lands, _corrections, _aborts, _correctionStreak, _walkReapplies;
@@ -56,12 +56,14 @@ internal static unsafe class JumpPositionService
     private static readonly JumpGroundAudit _groundAudit = new();
     private static (IntPtr Area, uint Scene) _terrainScope;
     private static bool _terrainLocalBefore;
+    private static JumpGroundAudit.TerrainObservation _abortedSurface;
     private static long _launchAt, _nextWalkSample;
     private static float _nativeWalkZ;
     internal static void ConfigureTrace(ExtenderLog log)
     {
         _trace = log;
         JumpTimingTrace.Configure(log);
+        JumpGroundValidation.SelfCheck(log);
         try { JumpTerrainRules.Init(log); }
         catch (Exception) { /* Optional corroboration stays unavailable. */ }
     }
@@ -191,6 +193,12 @@ internal static unsafe class JumpPositionService
         }
         if (!_airborne)
         {
+            if (WaitForNativeSupport(module, player, current))
+            {
+                Trace("terrain_relaunch_deferred", current);
+                return;
+            }
+            _abortedSurface = default;
             _floor = current.Z;
             _groundZ = current.Z;
             _rise = 0f;
@@ -215,7 +223,6 @@ internal static unsafe class JumpPositionService
             _lastAcceptedWalkZ = current.Z;
             _nativeWalkStepXY = _nativeWalkStepZ = 0f;
             _nativeWalkStepLimit = GroundStepAllowance;
-            _haveAcceptedWalk = true;
             _groundSampleMissing = false;
             _groundAudit.Reset();
             _terrainScope = default;
@@ -403,6 +410,22 @@ internal static unsafe class JumpPositionService
         return before;
     }
 
+    // Only retry presses during the previous flight's bounded recovery window
+    // are affected. A different actor, area, layer or native owner starts fresh.
+    private static bool WaitForNativeSupport(IntPtr module, IntPtr player, Vector3 current)
+    {
+        if (_abortedSurface.Scene == 0 || module != _module || player != _creature ||
+            Stopwatch.GetElapsedTime(_launchAt).TotalSeconds > MaxWorldFlightSeconds) return false;
+        try
+        {
+            if (!JumpTerrainRules.Local(module, player, _terrainScope)) return false;
+            var hit = JumpTerrainProbe.Observe(current, current.Z, _groundZ, _floor, validation: true);
+            return JumpGroundValidation.UnsettledRetry(current, _abortedSurface, hit) &&
+                JumpTerrainRules.Walkable(hit.Surface) && JumpTerrainRules.Local(module, player, _terrainScope);
+        }
+        catch (Exception) { return false; }
+    }
+
     private static void Land(IntPtr player, bool restore)
     {
         Vector3 current = new CNWCObject(player).Position;
@@ -434,29 +457,53 @@ internal static unsafe class JumpPositionService
             new Vector3(_floor, _groundZ, _airTime));
         _nativeWalkZ = actual.Z;
         Vector2 nativeXY = new(actual.X, actual.Y);
-        _nativeWalkStepXY = _haveAcceptedWalk
-            ? Vector2.Distance(nativeXY, _lastAcceptedWalkXY) : 0f;
-        _nativeWalkStepZ = _haveAcceptedWalk ? actual.Z - _lastAcceptedWalkZ : 0f;
+        _nativeWalkStepXY = Vector2.Distance(nativeXY, _lastAcceptedWalkXY);
+        _nativeWalkStepZ = actual.Z - _lastAcceptedWalkZ;
         _nativeWalkStepLimit = GroundStepAllowance + MaxGroundSlope * _nativeWalkStepXY;
         // The outer bridge runs AFTER StepGuard. A refused step may restore
         // our own airborne height; even an accepted no-op is not a terrain
         // projection. Never feed either value back into the ground estimate.
         bool missing = JumpGroundProvenance.Missing(before, actual, _expectedZ, guardRefused);
+        string validation = "outside_candidate";
         var decision = JumpGroundValidation.Decision.Legacy;
         var terrain = default(JumpGroundAudit.TerrainObservation);
         try
         {
-            bool candidate = _haveAcceptedWalk && _terrainLocalBefore &&
-                JumpGroundValidation.Candidate(before, actual, _expectedZ, _groundZ, _velocity, guardRefused, missing) &&
+            bool geometryCandidate = JumpGroundValidation.Candidate(before, actual,
+                _expectedZ, _groundZ, _velocity, guardRefused, missing);
+            bool slopeAbort = !missing && MathF.Abs(_nativeWalkStepZ) > _nativeWalkStepLimit;
+            bool local = (geometryCandidate || slopeAbort) && _terrainLocalBefore &&
                 JumpTerrainRules.Local(_module, creature, _terrainScope);
-            if (candidate || _groundAudit.WantsTerrain)
-                terrain = JumpTerrainProbe.Observe(actual, _expectedZ, _groundZ, _floor, validation: candidate);
-            if (candidate && terrain.Status == "walkmesh_hit" && terrain.Scene == _terrainScope.Scene &&
-                JumpTerrainRules.Walkable(terrain.Surface) && JumpTerrainRules.Local(_module, creature, _terrainScope))
-                decision = JumpGroundValidation.Classify(before, actual, _air.Position, _lastAcceptedWalkXY,
-                    _expectedZ, _groundZ, _velocity, guardRefused, missing, true, true, terrain);
+            bool candidate = geometryCandidate && local;
+            if (candidate || (slopeAbort && local) || _groundAudit.WantsTerrain)
+                terrain = JumpTerrainProbe.Observe(actual, _expectedZ, _groundZ, _floor, validation: candidate || (slopeAbort && local));
+            if ((candidate || (slopeAbort && local)) && terrain.Status == "walkmesh_hit" &&
+                terrain.Scene == _terrainScope.Scene && JumpTerrainRules.Walkable(terrain.Surface))
+            {
+                if (candidate)
+                {
+                    var prior = JumpTerrainProbe.Observe(new Vector3(_lastAcceptedWalkXY, _groundZ),
+                        _expectedZ, _groundZ, _floor, validation: true);
+                    decision = JumpGroundValidation.Classify(before, actual, _air.Position, _lastAcceptedWalkXY,
+                        _expectedZ, _groundZ, _velocity, guardRefused, missing,
+                        JumpTerrainRules.Local(_module, creature, _terrainScope), true, terrain, prior);
+                    validation = decision switch
+                    {
+                        JumpGroundValidation.Decision.ConfirmContact => "native_contact",
+                        JumpGroundValidation.Decision.RetainSupport => "echo",
+                        _ => "support_or_motion"
+                    };
+                }
+                if (slopeAbort && decision == JumpGroundValidation.Decision.Legacy &&
+                    actual.Z > terrain.Point.Z + GroundContactSlop &&
+                    JumpTerrainRules.Local(_module, creature, _terrainScope))
+                    _abortedSurface = terrain;
+            }
+            else if (geometryCandidate)
+                validation = !local ? "nonlocal" : terrain.Scene != _terrainScope.Scene ? "scope" :
+                    terrain.Status != "walkmesh_hit" ? "no_hit" : "material";
         }
-        catch (Exception) { /* Unavailable corroboration never grants an exception. */ }
+        catch (Exception) { validation = "query_fault"; }
         _terrainLocalBefore = false;
         try
         {
@@ -464,7 +511,7 @@ internal static unsafe class JumpPositionService
                 _expectedZ, _groundZ, _floor, _airTime, _velocity,
                 _nativeWalkStepXY, _nativeWalkStepZ, _nativeWalkStepLimit,
                 guardRefused, missing, _groundSampleMissing,
-                terrain);
+                terrain, validation);
         }
         catch (Exception) { /* Diagnostic must not change movement. */ }
         if (decision == JumpGroundValidation.Decision.RetainSupport)
@@ -501,7 +548,7 @@ internal static unsafe class JumpPositionService
         // Fail before accepting the suspect Z or writing another airborne
         // position: repeated small vertical steps otherwise evade J2's
         // absolute 0.45-per-walk discontinuity check.
-        if (_haveAcceptedWalk && MathF.Abs(_nativeWalkStepZ) > _nativeWalkStepLimit)
+        if (MathF.Abs(_nativeWalkStepZ) > _nativeWalkStepLimit)
         {
             Trace("native_ground_slope_abort", actual);
             _slopeGuardAborts++;
@@ -529,7 +576,6 @@ internal static unsafe class JumpPositionService
         // terrain, remain airborne until the falling arc intersects ground.
         _lastAcceptedWalkXY = nativeXY;
         _lastAcceptedWalkZ = actual.Z;
-        _haveAcceptedWalk = true;
         _groundSampleMissing = false;
         _groundZ = actual.Z;
         _expectedZ = _floor + _rise;
