@@ -49,7 +49,7 @@ public sealed unsafe class StepGuardService : IExtenderService
     internal static int RefusalSerial => unchecked(_walkRefusals + _driveRefusals);
     private const int M11CheckCreatures = 1;
     private const float M11ProbeDistance = 0.10f;
-    private static int _m11Completions, _m11Traces;
+    private static int _m11LogEntries;
 
     private static bool M11Finite(Vector3 v) =>
         float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
@@ -133,8 +133,11 @@ public sealed unsafe class StepGuardService : IExtenderService
             }
         }
         *(Vector3*)c.Waypoints = from;
-        if (++_m11Completions <= 120)
-            _log?.Info($"[m11path] shortened local prediction #{_m11Completions}; stop={(stop ? 1 : 0)}");
+        if (_m11LogEntries < 120)
+        {
+            ++_m11LogEntries;
+            _log?.Info($"[m11path] shortened local prediction; stop={(stop ? 1 : 0)}");
+        }
         return default;
     }
 
@@ -280,8 +283,8 @@ public sealed unsafe class StepGuardService : IExtenderService
     private static void TraceGround(CNWCCreature creature, LocalRedirect redirect, Vector3 before,
                                     Vector3 after, Vector3 actualBefore, Vector3 actualAfter, string outcome)
     {
-        if (_log == null || _m11Traces >= 120) return;
-        ++_m11Traces;
+        if (_log == null || _m11LogEntries >= 120) return;
+        ++_m11LogEntries;
         Vector3 accepted = new CNWCObject(creature.Ptr).Position;
         _log.Info(FormattableString.Invariant(
             $"[m11slide] outcome={outcome} redirected={(redirect.Path != IntPtr.Zero ? 1 : 0)} predicted={before}→{after} actual={actualBefore}→{actualAfter} accepted={accepted} path_count={creature.WaypointCount} correction={creature.CorrectionMs}"));
