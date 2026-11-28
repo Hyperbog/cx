@@ -54,12 +54,16 @@ internal static unsafe class JumpPositionService
     // J1: observer only. Never feeds a sample back into the motor or native writes.
     private static ExtenderLog? _trace;
     private static readonly JumpGroundAudit _groundAudit = new();
+    private static (IntPtr Area, uint Scene) _terrainScope;
+    private static bool _terrainLocalBefore;
     private static long _launchAt, _nextWalkSample;
     private static float _nativeWalkZ;
     internal static void ConfigureTrace(ExtenderLog log)
     {
         _trace = log;
         JumpTimingTrace.Configure(log);
+        try { JumpTerrainRules.Init(log); }
+        catch (Exception) { /* Optional corroboration stays unavailable. */ }
     }
 
     private static void Trace(string reason, Vector3 position)
@@ -214,6 +218,10 @@ internal static unsafe class JumpPositionService
             _haveAcceptedWalk = true;
             _groundSampleMissing = false;
             _groundAudit.Reset();
+            _terrainScope = default;
+            _terrainLocalBefore = false;
+            try { _terrainScope = JumpTerrainRules.Scope(module, player); }
+            catch (Exception) { /* Legacy path remains available. */ }
             Trace("launch", current);
         }
         else if (MathF.Abs(current.Z - _expectedZ) > 0.12f)
@@ -385,8 +393,11 @@ internal static unsafe class JumpPositionService
     internal static Vector3? BeforeWalk(IntPtr creature)
     {
         if (!AirborneFor(creature) || CameraService.Module() != _module) return null;
+        _terrainLocalBefore = false;
         Vector3 before = new CNWCObject(creature).Position;
         if (!Finite(before)) return null;
+        try { _terrainLocalBefore = JumpTerrainRules.Local(_module, creature, _terrainScope); }
+        catch (Exception) { /* Legacy path remains available. */ }
         if (JumpTimingTrace.Active)
             ObservePosition("walk_before", creature, new Vector3(_air.Position.X, _air.Position.Y, _expectedZ));
         return before;
@@ -431,16 +442,39 @@ internal static unsafe class JumpPositionService
         // our own airborne height; even an accepted no-op is not a terrain
         // projection. Never feed either value back into the ground estimate.
         bool missing = JumpGroundProvenance.Missing(before, actual, _expectedZ, guardRefused);
+        var decision = JumpGroundValidation.Decision.Legacy;
+        var terrain = default(JumpGroundAudit.TerrainObservation);
+        try
+        {
+            bool candidate = _haveAcceptedWalk && _terrainLocalBefore &&
+                JumpGroundValidation.Candidate(before, actual, _expectedZ, _groundZ, _velocity, guardRefused, missing) &&
+                JumpTerrainRules.Local(_module, creature, _terrainScope);
+            if (candidate || _groundAudit.WantsTerrain)
+                terrain = JumpTerrainProbe.Observe(actual, _expectedZ, _groundZ, _floor, validation: candidate);
+            if (candidate && terrain.Status == "walkmesh_hit" && terrain.Scene == _terrainScope.Scene &&
+                JumpTerrainRules.Walkable(terrain.Surface) && JumpTerrainRules.Local(_module, creature, _terrainScope))
+                decision = JumpGroundValidation.Classify(before, actual, _air.Position, _lastAcceptedWalkXY,
+                    _expectedZ, _groundZ, _velocity, guardRefused, missing, true, true, terrain);
+        }
+        catch (Exception) { /* Unavailable corroboration never grants an exception. */ }
+        _terrainLocalBefore = false;
         try
         {
             _groundAudit.Record(before, actual, _air.Position, _lastAcceptedWalkXY,
                 _expectedZ, _groundZ, _floor, _airTime, _velocity,
                 _nativeWalkStepXY, _nativeWalkStepZ, _nativeWalkStepLimit,
                 guardRefused, missing, _groundSampleMissing,
-                _groundAudit.WantsTerrain ? JumpTerrainProbe.Observe(actual, _expectedZ, _groundZ, _floor) : default);
+                terrain);
         }
         catch (Exception) { /* Diagnostic must not change movement. */ }
-        if (missing)
+        if (decision == JumpGroundValidation.Decision.RetainSupport)
+        {
+            _groundSampleMissing = true;
+            Trace("terrain_echo_rejected", actual);
+            return; // No native position write or floor update on this callback.
+        }
+        bool confirmedContact = decision == JumpGroundValidation.Decision.ConfirmContact;
+        if (missing && !confirmedContact)
         {
             if (!_groundSampleMissing)
                 Trace(guardRefused ? "ground_guard_refused" : "ground_no_projection", actual);
@@ -499,6 +533,13 @@ internal static unsafe class JumpPositionService
         _groundSampleMissing = false;
         _groundZ = actual.Z;
         _expectedZ = _floor + _rise;
+        if (confirmedContact)
+        {
+            // Native position already lies on corroborated support; keep its XY.
+            Trace("terrain_contact_confirmed", actual);
+            Land(creature, restore: false);
+            return;
+        }
         if (_expectedZ < _groundZ - GroundContactSlop)
         {
             Trace("world_contact_native", actual);

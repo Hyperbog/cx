@@ -5,7 +5,7 @@ using static CX.Services.Camera.JumpGroundAudit;
 
 namespace CX.Services.Camera;
 
-// Shadow observer only. A walkmesh intersection is not landing authority.
+// A walkmesh intersection is not landing authority. Validation queries do not consume the audit budget.
 internal static class JumpTerrainProbe
 {
     private const int CastLimit = 8192;
@@ -25,10 +25,10 @@ internal static class JumpTerrainProbe
         return true;
     }
 
-    internal static TerrainObservation Observe(Vector3 at, float expected, float ground, float floor)
+    internal static TerrainObservation Observe(Vector3 at, float expected, float ground, float floor, bool validation = false)
     {
         if (!CX.Alloy.Renderer.On) return new("non_alloy");
-        if (_casts >= CastLimit) return new("budget");
+        if (!validation && _casts >= CastLimit) return new("budget");
         if (!TrySegment(at, expected, ground, floor, out var from, out var to)) return new("invalid_segment");
         try
         {
@@ -38,7 +38,7 @@ internal static class JumpTerrainProbe
             var q = new HitQuery { Scene = scene, From = from, To = to,
                 SurfaceMask = HitQuery.NoTriggers, Objects = false, StaticPlaceables = false,
                 WalkMesh = true, Ground = false, BoxOnly = false, SkipCharacters = true };
-            ++_casts;
+            if (!validation) ++_casts;
             if (!HitTest.Cast(q, out HitResult r)) return new("miss", Scene: scene.Value);
             string status = "unclassified";
             if (DbScene.World() != scene) status = "scene_changed";
