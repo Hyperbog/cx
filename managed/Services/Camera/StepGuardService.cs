@@ -21,6 +21,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Anim;
 
 namespace CX.Services.Camera;
 
@@ -48,7 +49,7 @@ public sealed unsafe class StepGuardService : IExtenderService
     internal static int RefusalSerial => unchecked(_walkRefusals + _driveRefusals);
     private const int M11CheckCreatures = 1;
     private const float M11ProbeDistance = 0.10f;
-    private static int _m11Completions;
+    private static int _m11Completions, _m11Traces;
 
     private static bool M11Finite(Vector3 v) =>
         float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
@@ -59,14 +60,12 @@ public sealed unsafe class StepGuardService : IExtenderService
         Span<float> space = path.SpaceArgs;
         if (!M11Finite(from) || !M11Finite(to) || !float.IsFinite(space[0]) ||
             !float.IsFinite(space[1]) || space[0] < 0f || space[1] < 0f) return true;
-        Vec3 a = Vec(from), b = Vec(to);
-        return _testLine(area.Ptr, creature, VectorArg.Of(&a), VectorArg.Of(&b),
-            space[0], space[1], M11CheckCreatures) == 1;
+        return TestStep(area, creature, from, to, space[0], space[1], M11CheckCreatures) == 1;
     }
 
     // Preflight the requested native movement, not the camera. Fail open
     // when the native walk hook/layout has not established its prerequisites.
-    internal static bool M11CanTravel(IntPtr creature, Vector2 direction)
+    internal static bool M11CanTravel(IntPtr creature, Vector2 direction, bool allowSlide = false)
     {
         if (!_probeOk || creature == IntPtr.Zero || !float.IsFinite(direction.X) ||
             !float.IsFinite(direction.Y)) return true;
@@ -75,34 +74,79 @@ public sealed unsafe class StepGuardService : IExtenderService
         CPathfindInformation path = new CNWCCreature(creature).Pathfind;
         if (area.IsNull || path.IsNull) return true;
         Vector3 from = new CNWCObject(creature).Position;
-        return M11Line(creature, area, path, from,
-            from + new Vector3(direction.X, direction.Y, 0f) * M11ProbeDistance);
+        var sweep = new GroundSweep(creature, area, path, from);
+        Vector2 wish = direction * M11ProbeDistance;
+        return sweep.Clear(wish)
+            || (allowSlide && GroundSlide.ResolveBlocked(wish, sweep) != Vector2.Zero);
     }
 
-    // Finish only a known keyboard-owned, single-point client prediction.
-    // Shorten its destination BEFORE native advancement, letting the engine
-    // perform arrival/animation cleanup. Never set a drive flag, animation,
-    // server path, array pointer/count, or position here.
-    private static void M11PrepareLocalStep(CNWCCreature c, CNWCArea area,
-                                             CPathfindInformation path, Vector3 from)
+    private readonly record struct GroundSweep(IntPtr Creature, CNWCArea Area,
+                                               CPathfindInformation Path, Vector3 Start,
+                                               Vector2 Grade = default) : GroundSlide.ISweep
+    {
+        internal Vector3 Endpoint(Vector2 delta) => Start + new Vector3(delta, Vector2.Dot(delta, Grade));
+        public bool Clear(Vector2 delta) => M11Line(Creature, Area, Path, Start, Endpoint(delta));
+    }
+
+    private readonly record struct LocalRedirect(IntPtr Path, Vector3 Original, Vector3 Redirected);
+
+    private static bool LocalGroundDrive(CNWCCreature creature, CNWCArea area) =>
+        creature.Driving == 1 && creature.PathFromServer == 0 && creature.CorrectionMs == 0 &&
+        !JumpPositionService.AirborneFor(creature.Ptr) &&
+        CameraDriveService.M11KeyboardPath(creature.Ptr, area.Ptr, out _);
+
+    // Resolve only a known keyboard-owned, single-point client prediction.
+    // Native walking retains control of rate, model placement and arrival.
+    private static LocalRedirect M11PrepareLocalStep(CNWCCreature c, CNWCArea area,
+                                                      CPathfindInformation path, Vector3 from)
     {
         if (!CameraDriveService.M11KeyboardPath(c.Ptr, area.Ptr, out bool stop) ||
             c.Driving != 1 || c.PathFromServer != 0 || c.CorrectionMs != 0 ||
             c.WaypointCount != 1 || c.Waypoints == IntPtr.Zero ||
-            c.WaypointCursor != c.Waypoints || JumpPositionService.AirborneFor(c.Ptr)) return;
-        Vector3 actual = new CNWCObject(c.Ptr).Position;
+            c.WaypointCursor != c.Waypoints || JumpPositionService.AirborneFor(c.Ptr)) return default;
+        var actor = new CNWCObject(c.Ptr);
+        Vector3 actual = actor.Position;
         if (!M11Finite(from) || !M11Finite(actual) ||
-            Vector3.DistanceSquared(from, actual) > 0.0004f) return;
+            Vector3.DistanceSquared(from, actual) > 0.0004f) return default;
         Vector3 endpoint = *(Vector3*)c.Waypoints;
-        if (!M11Finite(endpoint) || Vector3.DistanceSquared(from, endpoint) > 16f) return;
+        if (!M11Finite(endpoint) || Vector3.DistanceSquared(from, endpoint) > 16f) return default;
         Vector3 delta = endpoint - from;
         float xy = MathF.Sqrt(delta.X * delta.X + delta.Y * delta.Y);
-        if (xy < 0.001f) return; // already at arrival; native owns cleanup
-        float fraction = MathF.Min(1f, M11ProbeDistance / xy);
-        if (!stop && M11Line(c.Ptr, area, path, from, from + delta * fraction)) return;
+        if (xy < 0.001f) return default; // already at arrival; native owns cleanup
+        float lookAhead = WalkProbeDistance(Gait.Rate(actor.Animation, c), c.SpecialWalk, actor.StepMs);
+        float fraction = MathF.Min(1f, lookAhead / xy);
+        if (!stop && M11Line(c.Ptr, area, path, from, from + delta * fraction)) return default;
+        if (!stop)
+        {
+            bool level = MathF.Abs(delta.Z) <= 0.001f;
+            Vector2 pathDelta = new(delta.X, delta.Y);
+            // Only the original path supplies elevation. We may shorten
+            // its 3D segment, but only a level path can redirect laterally.
+            Vector2 grade = level ? Vector2.Zero : pathDelta * (delta.Z / (xy * xy));
+            var sweep = new GroundSweep(c.Ptr, area, path, from, grade);
+            Vector2 move = GroundSlide.ResolveBlocked(pathDelta * fraction, sweep, allowTangent: level);
+            if (move != Vector2.Zero)
+            {
+                Vector3 redirected = sweep.Endpoint(move);
+                *(Vector3*)c.Waypoints = redirected;
+                return new(c.Waypoints, endpoint, redirected);
+            }
+        }
         *(Vector3*)c.Waypoints = from;
         if (++_m11Completions <= 120)
             _log?.Info($"[m11path] shortened local prediction #{_m11Completions}; stop={(stop ? 1 : 0)}");
+        return default;
+    }
+
+    private static void RestoreLocalRedirect(CNWCCreature creature, LocalRedirect redirect)
+    {
+        // Restore only a waypoint that still belongs to this exact native path.
+        // Native arrival, path replacement and server corrections take priority.
+        if (redirect.Path == IntPtr.Zero || creature.PathFromServer != 0 || creature.CorrectionMs != 0
+            || creature.Driving != 1 || creature.WaypointCount != 1 || creature.Waypoints != redirect.Path
+            || creature.WaypointCursor != redirect.Path) return;
+        ref Vector3 waypoint = ref *(Vector3*)redirect.Path;
+        if (waypoint == redirect.Redirected) waypoint = redirect.Original;
     }
 
     public void Initialize(ExtenderLog log, HookService hooks)
@@ -111,6 +155,7 @@ public sealed unsafe class StepGuardService : IExtenderService
         Fix14CProbe.Configure(log);
         CameraKnobs.Declare();
         SelfCheck(log);
+        GroundSlide.SelfCheck(log);
         if (!EngineLayout.Require(log, "StepGuard", "CClientExoApp", "CClientExoAppInternal", "CNWCObject", "CNWCCreature", "CNWCModule", "CPathfindInformation")) return;
         if (!SymbolMap.Require(log, "StepGuard", SymbolMap.WalkUpdateLocation, SymbolMap.TestDirectLine, SymbolMap.AppManager, SymbolMap.GetModule)) return;
         _testLine = EngineFn.TestDirectLine;
@@ -141,8 +186,13 @@ public sealed unsafe class StepGuardService : IExtenderService
         if (!_probeOk || area.IsNull || pathfind.IsNull) return (*_next)(cre);
 
         ref Vector3 desired = ref creature.DesiredPos;
+        float stepSpace = pathfind.SpaceArgs[0], stepHeight = pathfind.SpaceArgs[1];
         Vector3 before = desired;
-        M11PrepareLocalStep(creature, area, pathfind, before);
+        var player = new CNWCObject(cre);
+        uint playerId = player.Id;
+        bool localGround = LocalGroundDrive(creature, area);
+        Vector3 actualBefore = localGround ? player.Position : default;
+        LocalRedirect redirect = M11PrepareLocalStep(creature, area, pathfind, before);
         // Fix14D-D5 OBSERVER BEGIN: pre-native position capture; no engine writes.
         long d5Start = System.Diagnostics.Stopwatch.GetTimestamp();
         bool d5Watch = CameraDriveService.D4TraceWindow(d5Start, out int d5ReleaseId, out long d5ReleaseAt);
@@ -150,6 +200,10 @@ public sealed unsafe class StepGuardService : IExtenderService
         int d5DrivingBefore = d5Watch ? creature.Driving : 0;
         // Fix14D-D5 OBSERVER END.
         int r = (*_next)(cre);
+        if (CameraService.App() != app || new CClientExoApp(app).Internal.Ptr != intern.Ptr ||
+            intern.PlayerCreatureId != playerId || CameraService.Module() != module ||
+            new CNWCModule(module).CurrentArea.Ptr != area.Ptr) return r;
+        RestoreLocalRedirect(creature, redirect);
         // Fix14D-D5 OBSERVER BEGIN: sample the existing original call.
         if (d5Watch)
             D5Trace("native", d5Start, d5ReleaseAt, d5ReleaseId, d5PlayerBefore,
@@ -157,16 +211,39 @@ public sealed unsafe class StepGuardService : IExtenderService
         // Fix14D-D5 OBSERVER END.
         Vector3 after = desired;
         Fix14CProbe.Step(cre, before, after, creature.Driving);
-        if (!IsStep(before, after) || new CNWCModule(module).CurrentArea.Ptr != area.Ptr) return r;
-        Span<float> space = pathfind.SpaceArgs;
-        // TestDirectLine takes both Vectors BY VALUE: the copies are what VectorArg points Win64 at.
-        Vec3 from = Vec(before), to = Vec(after);
-        int checkCreatures = CameraDriveService.M11KeyboardPath(cre, area.Ptr, out _) ? M11CheckCreatures : NoCreatures;
-        int clear = _testLine(area.Ptr, cre, VectorArg.Of(&from), VectorArg.Of(&to), space[0], space[1], checkCreatures);
+        // A network correction can take ownership during the native call.
+        if (localGround && (creature.PathFromServer != 0 || creature.CorrectionMs != 0)) return r;
+        Vector3 actualAfter = localGround ? player.Position : default;
+        bool desiredStep = IsStep(before, after);
+        bool visibleStep = localGround && DistinctVisibleStep(before, after, actualBefore, actualAfter);
+        if (!desiredStep && !visibleStep)
+        {
+            if (redirect.Path != IntPtr.Zero)
+                TraceGround(creature, redirect, before, after, actualBefore, actualAfter, "no_step");
+            return r;
+        }
+
+        int checkCreatures = localGround || CameraDriveService.M11KeyboardPath(cre, area.Ptr, out _)
+            ? M11CheckCreatures : NoCreatures;
+        int clear = desiredStep
+            ? TestStep(area, cre, before, after, stepSpace, stepHeight, checkCreatures) : 1;
+        if (clear == 1 && visibleStep)
+            clear = TestStep(area, cre, actualBefore, actualAfter, stepSpace, stepHeight, checkCreatures);
         Fix14CProbe.Guard(clear, creature.Driving, before, after);
-        if (clear == 1) { _steps++; return r; }
+        if (clear == 1)
+        {
+            _steps++;
+            if (redirect.Path != IntPtr.Zero)
+                TraceGround(creature, redirect, before, after, actualBefore, actualAfter, "accepted");
+            return r;
+        }
+        // Native interpolation is allowed to put the actor behind its
+        // desired position. Rewind each position to its own pre-step value.
         desired = before;
-        creature.SetPosition(VectorArg.Of(&from));
+        Vec3 restore = Vec(RollbackPosition(before, actualBefore, localGround));
+        creature.SetPosition(VectorArg.Of(&restore));
+        if (localGround)
+            TraceGround(creature, redirect, before, after, actualBefore, actualAfter, "refused");
         // Fix14D-D5 OBSERVER BEGIN: sample the existing StepGuard correction.
         if (d5Watch)
             D5Trace("guard", d5Start, d5ReleaseAt, d5ReleaseId, d5PlayerBefore,
@@ -174,6 +251,40 @@ public sealed unsafe class StepGuardService : IExtenderService
         // Fix14D-D5 OBSERVER END.
         if (creature.Driving != 0) _driveRefusals++; else _walkRefusals++;
         return r;
+    }
+
+    private static int TestStep(CNWCArea area, IntPtr creature, Vector3 from, Vector3 to,
+                                float space, float height, int checkCreatures)
+    {
+        // TestDirectLine takes both Vectors by value.
+        Vec3 a = Vec(from), b = Vec(to);
+        return _testLine(area.Ptr, creature, VectorArg.Of(&a), VectorArg.Of(&b), space, height, checkCreatures);
+    }
+
+    // The native clock and gait can request more than the normal 10 cm
+    // lookahead on a slow frame. This only widens the sweep, never the rate.
+    private static float WalkProbeDistance(float rateMmPerSecond, float driveFactor, uint stepMs)
+    {
+        float distance = rateMmPerSecond * MathF.Max(1f, driveFactor) * stepMs * 0.000001f;
+        return float.IsFinite(distance) ? Math.Clamp(distance, M11ProbeDistance, MaxStep) : M11ProbeDistance;
+    }
+
+    private static bool DistinctVisibleStep(Vector3 desiredBefore, Vector3 desiredAfter,
+                                            Vector3 actualBefore, Vector3 actualAfter) =>
+        M11Finite(actualBefore) && M11Finite(actualAfter) && IsStep(actualBefore, actualAfter) &&
+        (actualBefore != desiredBefore || actualAfter != desiredAfter);
+
+    private static Vector3 RollbackPosition(Vector3 desiredBefore, Vector3 actualBefore, bool localGround) =>
+        localGround && M11Finite(actualBefore) ? actualBefore : desiredBefore;
+
+    private static void TraceGround(CNWCCreature creature, LocalRedirect redirect, Vector3 before,
+                                    Vector3 after, Vector3 actualBefore, Vector3 actualAfter, string outcome)
+    {
+        if (_log == null || _m11Traces >= 120) return;
+        ++_m11Traces;
+        Vector3 accepted = new CNWCObject(creature.Ptr).Position;
+        _log.Info(FormattableString.Invariant(
+            $"[m11slide] outcome={outcome} redirected={(redirect.Path != IntPtr.Zero ? 1 : 0)} predicted={before}→{after} actual={actualBefore}→{actualAfter} accepted={accepted} path_count={creature.WaypointCount} correction={creature.CorrectionMs}"));
     }
 
     /// <summary>The engine's own <c>Vector</c> shape, which the by-value call arguments need.</summary>
@@ -227,6 +338,20 @@ public sealed unsafe class StepGuardService : IExtenderService
         check.Expect(IsStep(V(1, 2, 3), V(1.05f, 2, 3)), "a centimetre move is a step");
         check.Expect(IsStep(V(0, 0, 0), V(2.8f, 2.8f, 0)), "a 3.96 m move is still a step");
         check.Expect(!IsStep(V(0, 0, 0), V(4, 0, 0)) && !IsStep(V(0, 0, 0), V(50, 50, 0)), "4 m and beyond is a rewrite, not a step");
+        check.Expect(MathF.Abs(WalkProbeDistance(4000f, 1f, 45) - 0.18f) < 0.000001f &&
+                     WalkProbeDistance(4000f, 1f, 16) == M11ProbeDistance,
+                     "native slow-frame travel can exceed the ordinary ten-centimetre probe");
+        check.Expect(WalkProbeDistance(float.NaN, 1f, 45) == M11ProbeDistance,
+                     "invalid native rate falls back to the ordinary probe");
+        Vector3 desired = V(0.05f, 0, 0), actual = V(0.01f, 0, 0);
+        check.Expect(RollbackPosition(desired, actual, true) == actual,
+                     "a rejected local step restores the visible origin, not the predicted destination");
+        check.Expect(RollbackPosition(desired, actual, false) == desired,
+                     "the existing non-local rollback still uses its desired origin");
+        check.Expect(DistinctVisibleStep(desired, V(0.09f, 0, 0), actual, V(0.06f, 0.02f, 0)),
+                     "interpolated motion can need its own collision sweep");
+        check.Expect(!DistinctVisibleStep(desired, actual, desired, actual),
+                     "identical desired and visible segments use one sweep");
         log.Info(check.Ok ? "StepGuard.SelfCheck: passed" : "StepGuard.SelfCheck: FAILED");
     }
 }

@@ -122,16 +122,16 @@ public sealed unsafe class CameraDriveService : IExtenderService
             (!stop || (!Held && Environment.TickCount64 - _m11StopAt <= 1500));
     }
 
-    private static bool M11Travel(IntPtr creature, Vector3 right, float f, float s)
+    private static bool M11Travel(IntPtr creature, Vector3 right, float f, float s, bool allowSlide = false)
     {
         Vector2 wish = new(right.X * s - right.Y * f, right.Y * s + right.X * f);
         if (wish.LengthSquared() < 0.000001f) return true;
-        return StepGuardService.M11CanTravel(creature, Vector2.Normalize(wish));
+        return StepGuardService.M11CanTravel(creature, Vector2.Normalize(wish), allowSlide);
     }
 
     private static void M11Filter(IntPtr creature, Vector3 right, ref float f, ref float s)
     {
-        if (M11Travel(creature, right, f, s)) return;
+        if (M11Travel(creature, right, f, s, allowSlide: true)) return;
         // Preserve a requested clear axis on diagonal contact, rather than
         // inventing sideways input on a straight head-on collision.
         if (f != 0f && s != 0f)
@@ -323,9 +323,11 @@ public sealed unsafe class CameraDriveService : IExtenderService
         mod.ChaseSuppressed = 1;
         mod.ChaseWasIdle = 0;
 
-        // move.hz throttles camera-driven drift only; a key change is sent this frame.
-        if (tenths != _sentTenths && a.DriveChanged == 0
-            && (keysChanged || now - _lastSendTick >= (long)(1000f / mk.Hz.V))) { a.DriveChanged = 1; _latches++; }
+        // A released collision filter can change the effective axes at the same heading.
+        bool axesChanged = M11Scope && firstPersonStrafe && keysChanged && !JumpPositionService.AirborneFor(cre);
+        bool headingChanged = tenths != _sentTenths &&
+            (keysChanged || now - _lastSendTick >= (long)(1000f / mk.Hz.V));
+        if (a.DriveChanged == 0 && (axesChanged || headingChanged)) { a.DriveChanged = 1; _latches++; }
 
         long sendBefore = a.DriveLastSend;
         int w0 = walk, k0 = keys[0], k1 = keys[1], k2 = keys[2], k3 = keys[3], k4 = keys[4], k5 = keys[5];
