@@ -23,6 +23,9 @@ using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Anim;
+#if CX_CONTACT_CAPTURE
+using CX.Services.WorldCollision;
+#endif
 
 namespace CX.Services.Camera;
 
@@ -63,7 +66,13 @@ public sealed unsafe class StepGuardService : IExtenderService
     {
         Span<float> space = path.SpaceArgs;
         if (!M11Finite(from) || !M11Finite(to) || !float.IsFinite(space[0]) ||
-            !float.IsFinite(space[1]) || space[0] < 0f || space[1] < 0f) return true;
+            !float.IsFinite(space[1]) || space[0] < 0f || space[1] < 0f)
+        {
+#if CX_CONTACT_CAPTURE
+            NativeContactTrace.Note("invalid_probe_no_query");
+#endif
+            return true;
+        }
         return TestStep(area, creature, from, to, space[0], space[1], M11CheckCreatures) == 1;
     }
 
@@ -80,8 +89,15 @@ public sealed unsafe class StepGuardService : IExtenderService
         Vector3 from = new CNWCObject(creature).Position;
         var sweep = new GroundSweep(creature, area, path, from);
         Vector2 wish = direction * M11ProbeDistance;
-        return sweep.Clear(wish)
+#if CX_CONTACT_CAPTURE
+        using var capture = NativeContactTrace.Begin(new CNWCCreature(creature), area, "keyboard_preflight", true, new Vector3(wish, 0f));
+#endif
+        bool allowed = sweep.Clear(wish)
             || (allowSlide && GroundSlide.ResolveBlocked(wish, sweep) != Vector2.Zero);
+#if CX_CONTACT_CAPTURE
+        NativeContactTrace.Note(allowed ? "preflight_allowed" : "preflight_refused");
+#endif
+        return allowed;
     }
 
     private readonly record struct GroundSweep(IntPtr Creature, CNWCArea Area,
@@ -171,6 +187,10 @@ public sealed unsafe class StepGuardService : IExtenderService
         if (_next == null) { log.Info("StepGuard: standing down (WalkUpdateLocation chain refused)"); return; }
         KnobSurface.Note(Report);
         FrameRegistry.Global.Register(FramePhase.PostPresent, 52, Sample, "StepGuard.trace", log);
+#if CX_CONTACT_CAPTURE
+        NativeContactTrace.Configure(log);
+        FrameRegistry.Global.Register(FramePhase.PostPresent, 53, NativeContactTrace.Pump, "WorldCollision.contactCapture", log);
+#endif
         log.Info("StepGuard: chained CNWCCreature::WalkUpdateLocation");
     }
 
@@ -200,7 +220,14 @@ public sealed unsafe class StepGuardService : IExtenderService
         uint playerId = player.Id;
         bool localGround = LocalGroundDrive(creature, area);
         Vector3 actualBefore = localGround ? player.Position : default;
+#if CX_CONTACT_CAPTURE
+        using var capture = NativeContactTrace.Begin(creature, area, "walk_prepare", false, default);
+        NativeContactTrace.Note(localGround ? "local_ground" : "other_path");
+#endif
         LocalRedirect redirect = M11PrepareLocalStep(creature, area, pathfind, before);
+#if CX_CONTACT_CAPTURE
+        NativeContactTrace.State("prepared", creature);
+#endif
         // Fix14D-D5 OBSERVER BEGIN: pre-native position capture; no engine writes.
         long d5Start = System.Diagnostics.Stopwatch.GetTimestamp();
         bool d5Watch = CameraDriveService.D4TraceWindow(d5Start, out int d5ReleaseId, out long d5ReleaseAt);
@@ -210,8 +237,20 @@ public sealed unsafe class StepGuardService : IExtenderService
         int r = (*_next)(cre);
         if (CameraService.App() != app || new CClientExoApp(app).Internal.Ptr != intern.Ptr ||
             intern.PlayerCreatureId != playerId || CameraService.Module() != module ||
-            new CNWCModule(module).CurrentArea.Ptr != area.Ptr) return r;
+            new CNWCModule(module).CurrentArea.Ptr != area.Ptr)
+        {
+#if CX_CONTACT_CAPTURE
+            NativeContactTrace.Note("identity_changed");
+#endif
+            return r;
+        }
+#if CX_CONTACT_CAPTURE
+        NativeContactTrace.State("native_return", creature, r);
+#endif
         RestoreLocalRedirect(creature, redirect);
+#if CX_CONTACT_CAPTURE
+        NativeContactTrace.State("after_restore", creature);
+#endif
         // Fix14D-D5 OBSERVER BEGIN: sample the existing original call.
         if (d5Watch)
             D5Trace("native", d5Start, d5ReleaseAt, d5ReleaseId, d5PlayerBefore,
@@ -220,12 +259,21 @@ public sealed unsafe class StepGuardService : IExtenderService
         Vector3 after = desired;
         Fix14CProbe.Step(cre, before, after, creature.Driving);
         // A network correction can take ownership during the native call.
-        if (localGround && (creature.PathFromServer != 0 || creature.CorrectionMs != 0)) return r;
+        if (localGround && (creature.PathFromServer != 0 || creature.CorrectionMs != 0))
+        {
+#if CX_CONTACT_CAPTURE
+            NativeContactTrace.Note("server_takeover_no_query");
+#endif
+            return r;
+        }
         Vector3 actualAfter = localGround ? player.Position : default;
         bool desiredStep = IsStep(before, after);
         bool visibleStep = localGround && DistinctVisibleStep(before, after, actualBefore, actualAfter);
         if (!desiredStep && !visibleStep)
         {
+#if CX_CONTACT_CAPTURE
+            NativeContactTrace.Note("no_post_step_query");
+#endif
             if (redirect.Path != IntPtr.Zero)
                 TraceGround(creature, redirect, before, after, actualBefore, actualAfter, "no_step");
             return r;
@@ -233,13 +281,24 @@ public sealed unsafe class StepGuardService : IExtenderService
 
         int checkCreatures = localGround || CameraDriveService.M11KeyboardPath(cre, area.Ptr, out _)
             ? M11CheckCreatures : NoCreatures;
+#if CX_CONTACT_CAPTURE
+        NativeContactTrace.Phase("desired_step");
+#endif
         int clear = desiredStep
             ? TestStep(area, cre, before, after, stepSpace, stepHeight, checkCreatures) : 1;
         if (clear == 1 && visibleStep)
+        {
+#if CX_CONTACT_CAPTURE
+            NativeContactTrace.Phase("actual_step");
+#endif
             clear = TestStep(area, cre, actualBefore, actualAfter, stepSpace, stepHeight, checkCreatures);
+        }
         Fix14CProbe.Guard(clear, creature.Driving, before, after);
         if (clear == 1)
         {
+#if CX_CONTACT_CAPTURE
+            NativeContactTrace.State("accepted", creature);
+#endif
             _steps++;
             if (redirect.Path != IntPtr.Zero)
                 TraceGround(creature, redirect, before, after, actualBefore, actualAfter, "accepted");
@@ -250,6 +309,9 @@ public sealed unsafe class StepGuardService : IExtenderService
         desired = before;
         Vec3 restore = Vec(RollbackPosition(before, actualBefore, localGround));
         creature.SetPosition(VectorArg.Of(&restore));
+#if CX_CONTACT_CAPTURE
+        NativeContactTrace.State("rollback", creature);
+#endif
         if (localGround)
             TraceGround(creature, redirect, before, after, actualBefore, actualAfter, "refused");
         // Fix14D-D5 OBSERVER BEGIN: sample the existing StepGuard correction.
@@ -269,8 +331,13 @@ public sealed unsafe class StepGuardService : IExtenderService
     {
         // TestDirectLine takes both Vectors by value.
         Vec3 a = Vec(from), b = Vec(to);
-        return _testLine(area.Ptr, creature, VectorArg.Of(&a), VectorArg.Of(&b),
-            SweepRadius(space, checkCreatures), height, checkCreatures);
+        float radius = SweepRadius(space, checkCreatures);
+        int result = _testLine(area.Ptr, creature, VectorArg.Of(&a), VectorArg.Of(&b),
+            radius, height, checkCreatures);
+#if CX_CONTACT_CAPTURE
+        NativeContactTrace.Query(area, creature, from, to, space, radius, height, checkCreatures, result);
+#endif
+        return result;
     }
 
     // The native clock and gait can request more than the normal 10 cm

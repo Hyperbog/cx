@@ -1,0 +1,35 @@
+name: WCS native contact compile
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'managed/Services/WorldCollision/**'
+      - '.github/workflows/wcs-contact-compile.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    env:
+      CXContactCapture: 'true'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 40
+    steps:
+      # Git for Windows defaults to autocrlf=true; a CRLF submodule tree makes the LF funchook patch not apply.
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.401 # the SDK flake.lock pins; bump the two together
+
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+
+      - name: Compile contact observer
+        shell: bash
+        run: ./build-win-native.sh
