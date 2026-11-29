@@ -113,6 +113,10 @@ internal static class FirstPersonVisibility
 
     // The run-root generation-checked handle groups the body with its
     // attachment models (helm, cloak, weapon); do not touch other actors.
+#if CX_CONTACT_CAPTURE
+    internal static DbId TrackedBody => new(Volatile.Read(ref _body));
+#endif
+
     internal static bool LocalRenderPart(DbId owner)
     {
         uint body = Volatile.Read(ref _body);

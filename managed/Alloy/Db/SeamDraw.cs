@@ -216,6 +216,9 @@ internal static class SeamDraw
             return;
         }
         if (Pass == null) { Refuse(); return; }
+#if CX_CONTACT_CAPTURE
+        using var contact = CX.Services.WorldCollision.WallFrameTrace.Start(in v);
+#endif
         Pass(scene, camera, in h);
     }
 

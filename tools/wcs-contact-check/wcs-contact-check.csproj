@@ -6,6 +6,6 @@
     <DefineConstants>$(DefineConstants);CX_CONTACT_CAPTURE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../managed/Services/WorldCollision/*.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../../managed/Services/WorldCollision/*.cs" Exclude="../../managed/Services/WorldCollision/WallFrameTrace.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

@@ -307,6 +307,9 @@ public sealed unsafe partial class AlloyRenderer
         int* display = stackalloc int[4];
         int* viewport = stackalloc int[4];
         if (!BeginOwnedFrame(display, viewport, out OwnedFrame f)) return;
+#if CX_CONTACT_CAPTURE
+        ObserveWallFrame(in f.Vp, f.Groups);
+#endif
         long tVk = FrameZones.Now;
         // CX-273: the decal tests' view-depth terms
         DecalLayer.SetCamera(in f.Proj);

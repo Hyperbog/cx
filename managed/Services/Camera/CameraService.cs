@@ -646,6 +646,11 @@ public sealed unsafe class CameraService : IExtenderService
                 if (mode == 2 && !fpDialog && _log != null)
                     PeninsulaWallTrace.Solve(_log, c.DbCameraId, actor, new CNWCCreature(player).DesiredPos, eye);
 #endif
+#if CX_CONTACT_CAPTURE
+                if (mode == 2 && !fpDialog && _log != null)
+                    CX.Services.WorldCollision.WallFrameTrace.Track(_log, player, c.DbCameraId,
+                        FirstPersonVisibility.TrackedBody, actor, new CNWCCreature(player).DesiredPos, eye);
+#endif
                 c.Place(eye, q);
                 _pos = eye;
                 _offsetOn = false;

@@ -3,6 +3,7 @@ using System;
 using System.Buffers;
 using System.Diagnostics;
 using System.Numerics;
+using CX.Alloy.Db;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Camera;
@@ -31,7 +32,7 @@ internal static partial class NativeContactTrace
     // Query uses A/B as endpoints, state uses A/B as actual/desired, request uses A as wish.
     internal readonly record struct ContactRecord(long Tick, int Scope, string Phase, string Kind,
         Vector3 A, Vector3 B, float Space, float Radius, float Height, int Creatures,
-        int Result, long Count, bool CursorAtStart, bool HasPath, int Driving, int FromServer, long Correction);
+        int Result, long Count, bool CursorAtStart, bool HasPath, int Driving, int FromServer, long Correction, long Frame = -1);
 
     internal sealed class Scope : IDisposable
     {
@@ -201,7 +202,14 @@ internal static partial class NativeContactTrace
             space, radius, height, creatures, result, 0, false, false, 0, 0, 0));
     }
 
-    private static void Add(in ContactRecord e) => _scope?.Add(e);
+    internal static bool Observing(IntPtr player)
+    {
+        var c = StateOfCapture;
+        return !c.Finished && !c.IdentityChanged && c.Player == player &&
+            WithinWindow(c.Start, Stopwatch.GetTimestamp());
+    }
+
+    private static void Add(in ContactRecord e) => _scope?.Add(e with { Frame = RenderSnapshot.FrameSeq });
 
     internal static void Pump()
     {
@@ -223,7 +231,7 @@ internal static partial class NativeContactTrace
             log.Info(FormattableString.Invariant($"[wcs-contact-window] area=thepeninsula contact={window.ContactAt} release={window.ReleaseAt} escape={window.EscapeAt} omitted={window.Omitted} rejected={window.Rejected} identity_changed={c.IdentityChanged}"));
             log.Info(FormattableString.Invariant($"[wcs-contact] BEGIN frequency={Stopwatch.Frequency} start={c.Start} player={c.PlayerId} area={c.AreaId} records={window.Count} dropped={dropped}"));
             int index = 0;
-            window.Publish(e => log.Info(FormattableString.Invariant($"[wcs-contact] seq={index++} tick={e.Tick} scope={e.Scope} phase={e.Phase} event={e.Kind} a={e.A.X:R},{e.A.Y:R},{e.A.Z:R} b={e.B.X:R},{e.B.Y:R},{e.B.Z:R} space={e.Space:R} radius={e.Radius:R} height={e.Height:R} creatures={e.Creatures} result={e.Result} count={e.Count} cursor_at_start={e.CursorAtStart} has_path={e.HasPath} driving={e.Driving} server={e.FromServer} correction={e.Correction}")));
+            window.Publish(e => log.Info(FormattableString.Invariant($"[wcs-contact] seq={index++} tick={e.Tick} scope={e.Scope} phase={e.Phase} event={e.Kind} a={e.A.X:R},{e.A.Y:R},{e.A.Z:R} b={e.B.X:R},{e.B.Y:R},{e.B.Z:R} space={e.Space:R} radius={e.Radius:R} height={e.Height:R} creatures={e.Creatures} result={e.Result} count={e.Count} cursor_at_start={e.CursorAtStart} has_path={e.HasPath} driving={e.Driving} server={e.FromServer} correction={e.Correction} frame={e.Frame}")));
             log.Info(FormattableString.Invariant($"[wcs-contact] END records={window.Count} dropped={dropped}"));
         }
         catch (Exception) { /* Incomplete capture is not a verdict. */ }

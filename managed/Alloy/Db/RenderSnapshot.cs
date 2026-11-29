@@ -31,6 +31,9 @@ public static class RenderSnapshot
         /// engine forks <c>Scene::Render</c> on, and the one that decides which pass chain runs.</summary>
         public bool World;
         public bool Perspective;
+#if CX_CONTACT_CAPTURE
+        internal CX.Services.WorldCollision.WallFrameTrace.Solve? ContactSolve;
+#endif
         /// <summary>This view's fog, resolved on the GAME thread at the fold. Per view and not per frame
         /// because the area's fog answers for the area's scene and a GUI panel's scene is not it; see
         /// <see cref="FrameHoist.FoldFog"/>.</summary>
@@ -99,6 +102,9 @@ public static class RenderSnapshot
             return;
         }
         ref ViewRec r = ref f.Views[f.ViewCount];
+#if CX_CONTACT_CAPTURE
+        r.ContactSolve = null;
+#endif
         r.Scene = scene;
         r.Camera = camera;
         SeamFrameRect(out float vx, out float vy, out float vw, out float vh, out float gui);
@@ -149,6 +155,9 @@ public static class RenderSnapshot
         }
 #if CX_WALL_CAPTURE
         PeninsulaWallTrace.Publish(f);
+#endif
+#if CX_CONTACT_CAPTURE
+        CX.Services.WorldCollision.WallFrameTrace.Match(f);
 #endif
         JumpFramingTrace.Published(f);
         Fold?.Invoke(f);

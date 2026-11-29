@@ -5,6 +5,7 @@ using CX.Services.WorldCollision;
 if (!NativeContactTrace.SelfCheck())
     throw new InvalidOperationException("WCS contact buffer/region/scope check failed");
 Console.WriteLine("WCS_CONTACT_SELFCHECK_PASS");
+FiniteWallFixture.Check();
 
 // Engine-free typed doubles solely to compile the actual observer for its pure self-check.
 // They do not test engine layout, native hooks or live movement.
@@ -54,5 +55,13 @@ namespace CX.Services.Camera
     {
         public static IntPtr PlayerCreature() => default;
         public static IntPtr Module() => default;
+    }
+}
+
+namespace CX.Alloy.Db
+{
+    internal static class RenderSnapshot
+    {
+        public static long FrameSeq => 0;
     }
 }
