@@ -188,8 +188,11 @@ public sealed unsafe class StepGuardService : IExtenderService
         KnobSurface.Note(Report);
         FrameRegistry.Global.Register(FramePhase.PostPresent, 52, Sample, "StepGuard.trace", log);
 #if CX_CONTACT_CAPTURE
-        NativeContactTrace.Configure(log);
-        FrameRegistry.Global.Register(FramePhase.PostPresent, 53, NativeContactTrace.Pump, "WorldCollision.contactCapture", log);
+        if (EngineLayout.Require(log, "WorldCollision.contactCapture", "CNWCArea"))
+        {
+            NativeContactTrace.Configure(log);
+            FrameRegistry.Global.Register(FramePhase.PostPresent, 53, NativeContactTrace.Pump, "WorldCollision.contactCapture", log);
+        }
 #endif
         log.Info("StepGuard: chained CNWCCreature::WalkUpdateLocation");
     }

@@ -25,12 +25,19 @@ namespace CX.Engine
     {
         public IntPtr Ptr => default;
         public uint Id => 0;
+        public Span<byte> Resref => default;
+    }
+    internal readonly struct CNWCModule
+    {
+        public CNWCModule(IntPtr ptr) { }
+        public CNWCArea CurrentArea => default;
     }
     internal readonly struct CNWCObject
     {
         public CNWCObject(IntPtr ptr) { }
         public uint Id => 0;
         public Vector3 Position => default;
+        public IntPtr AreaPtr => default;
     }
 }
 namespace CX.Framework
@@ -38,5 +45,14 @@ namespace CX.Framework
     internal sealed class ExtenderLog
     {
         public void Info(string message) => Console.WriteLine(message);
+    }
+}
+
+namespace CX.Services.Camera
+{
+    internal static class CameraService
+    {
+        public static IntPtr PlayerCreature() => default;
+        public static IntPtr Module() => default;
     }
 }

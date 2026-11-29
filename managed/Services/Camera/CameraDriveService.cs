@@ -396,6 +396,10 @@ public sealed unsafe class CameraDriveService : IExtenderService
         {
             _d2ReleaseId++;
             Interlocked.Exchange(ref _d2ReleaseAt, at);
+#if CX_CONTACT_CAPTURE
+            if (CX.Services.WorldCollision.NativeContactTrace.AwaitingRelease)
+                CX.Services.WorldCollision.NativeContactTrace.Release(at);
+#endif
         }
         else if (mask != 0)
         {
