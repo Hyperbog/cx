@@ -126,7 +126,11 @@ public sealed unsafe class CameraDriveService : IExtenderService
     {
         Vector2 wish = new(right.X * s - right.Y * f, right.Y * s + right.X * f);
         if (wish.LengthSquared() < 0.000001f) return true;
-        return StepGuardService.M11CanTravel(creature, Vector2.Normalize(wish), allowSlide);
+        wish = Vector2.Normalize(wish);
+#if CX_CLEARANCE_PREVIEW
+        if (StepGuardService.PreviewBlocks(creature, wish)) return false;
+#endif
+        return StepGuardService.M11CanTravel(creature, wish, allowSlide);
     }
 
     private static void M11Filter(IntPtr creature, Vector3 right, ref float f, ref float s)

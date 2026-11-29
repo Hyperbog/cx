@@ -100,6 +100,30 @@ public sealed unsafe class StepGuardService : IExtenderService
         return allowed;
     }
 
+#if CX_CLEARANCE_PREVIEW
+    internal static bool PreviewBlocks(IntPtr player, Vector2 wish)
+    {
+        if (!_probeOk || _log == null) return false;
+        return PeninsulaClearance.Filter(player, wish, _log);
+    }
+
+    internal static float PreviewLookAhead(CNWCCreature creature, CNWCObject actor) =>
+        WalkProbeDistance(Gait.Rate(actor.Animation, creature), creature.SpecialWalk, actor.StepMs);
+
+    internal static bool PreviewBoundary(CNWCArea area, IntPtr player, float x, float height,
+        out int clear, out int cross)
+    {
+        clear = cross = -1;
+        if (!_probeOk || !float.IsFinite(height) || MathF.Abs(height - 2f) > .01f) return false;
+        const float y = PeninsulaClearancePolicy.FaceY, z = PeninsulaClearancePolicy.FloorZ;
+        Vector3 start = new(x, y + .8f, z);
+        clear = TestStep(area, player, start, new(x, y + .22f, z), 0f, height, NoCreatures);
+        if (clear != 1) return false;
+        cross = TestStep(area, player, start, new(x, y - .05f, z), 0f, height, NoCreatures);
+        return cross == 0;
+    }
+#endif
+
     private readonly record struct GroundSweep(IntPtr Creature, CNWCArea Area,
                                                CPathfindInformation Path, Vector3 Start,
                                                Vector2 Grade = default) : GroundSlide.ISweep
@@ -191,6 +215,9 @@ public sealed unsafe class StepGuardService : IExtenderService
         if (EngineLayout.Require(log, "WorldCollision.contactCapture", "CNWCArea"))
         {
             NativeContactTrace.Configure(log);
+#if CX_CLEARANCE_PREVIEW
+            log.Info("[wcs-clearance] Peninsula preview built in");
+#endif
             FrameRegistry.Global.Register(FramePhase.PostPresent, 53, NativeContactTrace.Pump, "WorldCollision.contactCapture", log);
         }
 #endif

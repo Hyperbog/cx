@@ -41,8 +41,16 @@ internal static unsafe class JumpTerrainRules
         return c.CorrectionMs == 0 && c.PathFromServer == 0;
     }
 
-    internal static bool Walkable(int surface)
+    internal static bool Walkable(int surface) => TryWalkable(surface, out bool walkable) && walkable;
+
+#if CX_CLEARANCE_PREVIEW
+    internal
+#else
+    private
+#endif
+    static bool TryWalkable(int surface, out bool walkable)
     {
+        walkable = false;
         if (!_ready || surface < 0 || surface >= 64 || surface == HitQuery.TriggerSurface) return false;
         IntPtr rules = *(IntPtr*)_rules;
         IntPtr arrays = rules == IntPtr.Zero ? IntPtr.Zero : new CNWRules(rules).TwoDimArrays;
@@ -60,7 +68,10 @@ internal static unsafe class JumpTerrainRules
         try
         {
             int value = 0;
-            return EngineFn.C2DAGetINTEntry(table, surface, (IntPtr)(&col), &value) != 0 && value == 1;
+            if (EngineFn.C2DAGetINTEntry(table, surface, (IntPtr)(&col), &value) == 0 || value is not (0 or 1))
+                return false;
+            walkable = value == 1;
+            return true;
         }
         finally { EngineFn.ExoStringDtor((IntPtr)(&col)); }
     }

@@ -226,6 +226,9 @@ internal static class WallFrameTrace
     internal sealed class Facade(DbId scene, DbId owner, int part, MeshDef mesh, Matrix4x4 world, FiniteWallFace[] faces)
     {
         internal readonly int Part = part;
+#if CX_CLEARANCE_PREVIEW
+        internal DbId Owner => owner;
+#endif
         internal readonly FiniteWallFace[] Faces = faces;
 
         internal bool Matches(DbId s) => s == scene && SceneDb.Objects.Valid(owner) && SceneDb.ObjScene[owner.Index] == s &&
