@@ -19,7 +19,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 4660ddaff7765d5f91cd122daf5b96abcd883884
+          ref: 83a03a11cafff6affd2a691c089193c1ff40e1c4
           fetch-depth: 0
           submodules: recursive
           persist-credentials: false
@@ -40,7 +40,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((git rev-parse HEAD) -ne '4660ddaff7765d5f91cd122daf5b96abcd883884' -or (git rev-parse 'HEAD^{tree}') -ne 'b0b257af5afa7944c0437ddf91aae30f4be7ce4b') {
+          if ((git rev-parse HEAD) -ne '83a03a11cafff6affd2a691c089193c1ff40e1c4' -or (git rev-parse 'HEAD^{tree}') -ne '320d7bb9b6e45842c948ed66003e72b1a784c302') {
             throw 'Unexpected observer source identity'
           }
           $expected = [ordered]@{
@@ -73,9 +73,9 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = [ordered]@{
             schema = 1
-            purpose = 'WCS contact diagnostic review only'
-            source = '4660ddaff7765d5f91cd122daf5b96abcd883884'
-            tree = 'b0b257af5afa7944c0437ddf91aae30f4be7ce4b'
+            purpose = 'WCS frame and contact diagnostic review only'
+            source = '83a03a11cafff6affd2a691c089193c1ff40e1c4'
+            tree = '320d7bb9b6e45842c948ed66003e72b1a784c302'
             workflow_run = $env:GITHUB_RUN_ID
             workflow_attempt = $env:GITHUB_RUN_ATTEMPT
             diagnostic_flag = 'CXContactCapture=true'
@@ -100,6 +100,6 @@ jobs:
           Write-Host 'WCS_REVIEW_PACKAGE_STAGED (not security cleared or installed)'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: WCS-contact-4660ddaf-review
+          name: WCS-frame-83a03a11-review
           path: wcs-review/
           if-no-files-found: error
