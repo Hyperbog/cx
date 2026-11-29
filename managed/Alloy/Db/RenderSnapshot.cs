@@ -147,6 +147,9 @@ public static class RenderSnapshot
             FrameHoist.FoldFog(f.Views[k].Scene, in f.Hoist, out f.Views[k].Fog);
             if (f.Views[k].World && f.Views[k].Perspective) ReachFog(ref f.Views[k]);
         }
+#if CX_WALL_CAPTURE
+        PeninsulaWallTrace.Publish(f);
+#endif
         JumpFramingTrace.Published(f);
         Fold?.Invoke(f);
         SceneDb.Objects.TakeDirty();

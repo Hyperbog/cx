@@ -642,6 +642,10 @@ public sealed unsafe class CameraService : IExtenderService
                     mode == 2 ? Vector3.Zero : FirstPersonWorldGuard.LastEyeCorrection, out bool validatedCore);
                 FirstPersonVisibility.PublishEyeCollision(player, localVisualCorrection, validatedCore);
                 if (mode == 2) TraceAnimatedEye(player, tracked, fallback, eye, localVisualCorrection);
+#if CX_WALL_CAPTURE
+                if (mode == 2 && !fpDialog && _log != null)
+                    PeninsulaWallTrace.Solve(_log, c.DbCameraId, actor, new CNWCCreature(player).DesiredPos, eye);
+#endif
                 c.Place(eye, q);
                 _pos = eye;
                 _offsetOn = false;
