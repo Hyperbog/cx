@@ -595,7 +595,7 @@ public sealed unsafe partial class AlloyRenderer
             side.DrawIndexedMulti(_dCount.AsSpan(start, len), s.Firsts.AsSpan(0, len), _dBase.AsSpan(start, len));
         }
 #if CX_CONTACT_CAPTURE
-        if (!_capturing && targets is VkTargets.Colour or VkTargets.Forward or VkTargets.Oit or VkTargets.ForwardDepth)
+        if (!_capturing && targets is VkTargets.Colour or VkTargets.ColourRefl or VkTargets.Forward or VkTargets.Oit or VkTargets.ForwardDepth)
             ObserveWallIssue(start, len, indirect);
 #endif
         s.Drawn += len;
