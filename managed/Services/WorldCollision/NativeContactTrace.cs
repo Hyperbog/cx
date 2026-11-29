@@ -32,7 +32,50 @@ internal static class NativeContactTrace
         public void Dispose() { _scope = Previous; _phase = PreviousPhase; }
     }
 
-    internal static void Configure(ExtenderLog log) => _log = log;
+    internal static void Configure(ExtenderLog log)
+    {
+        bool ok = SelfCheck();
+        log.Info(ok ? "NativeContactTrace.SelfCheck: passed" : "NativeContactTrace.SelfCheck: FAILED (capture disabled)");
+        if (ok) _log = log;
+    }
+
+    private static bool WithinWindow(long start, long tick, bool finished) =>
+        !finished && start != 0 && tick >= start && tick - start < 12 * Stopwatch.Frequency;
+
+    private static void Store(Entry[] entries, ref int count, ref int dropped, in Entry e)
+    {
+        if (count < entries.Length) entries[count++] = e;
+        else if (dropped < int.MaxValue) dropped++;
+    }
+
+    // Pure checks: no engine object dereference, no capture arming or live buffer writes.
+    internal static bool SelfCheck()
+    {
+        long start = Stopwatch.Frequency;
+        var entries = new Entry[2];
+        int count = 0, dropped = 0;
+        var sample = new Entry(start, 7, "desired_step", "query", Vector3.Zero, Vector3.UnitX,
+            .3f, 0f, 2f, 0, 0, 0, false, false, 0, 0, 0);
+        Store(entries, ref count, ref dropped, sample);
+        Store(entries, ref count, ref dropped, sample with { Result = 1 });
+        Store(entries, ref count, ref dropped, sample with { Result = 9 });
+        bool scopeOk;
+        var prior = new Scope(_scope, _phase);
+        try
+        {
+            _scope = 1; _phase = "outer";
+            using (new Scope(_scope, _phase)) { _scope = 2; _phase = "inner"; }
+            scopeOk = _scope == 1 && _phase == "outer";
+        }
+        finally { prior.Dispose(); }
+        return count == 2 && dropped == 1 && entries[0] == sample && entries[1].Result == 1 &&
+            scopeOk && InRegion(new(141.007f, 46.654f, 4.2f)) &&
+            !InRegion(new(float.NaN, 44.1f, 4.2f)) && !InRegion(new(141f, 44f, 6f)) &&
+            WithinWindow(start, start, false) && WithinWindow(start, start + 12 * Stopwatch.Frequency - 1, false) &&
+            !WithinWindow(start, start + 12 * Stopwatch.Frequency, false) &&
+            !WithinWindow(start, start - 1, false) && !WithinWindow(0, start, false) &&
+            !WithinWindow(start, start, true);
+    }
 
     private static bool InRegion(Vector3 p) => float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z)
         && p.X >= 139f && p.X <= 144f && p.Y >= 43f && p.Y <= 47f && MathF.Abs(p.Z - 4.2f) <= .6f;
@@ -106,9 +149,8 @@ internal static class NativeContactTrace
         {
             lock (Gate)
             {
-                if (_finished || _start == 0 || e.Tick - _start >= 12 * Stopwatch.Frequency) return;
-                if (_count < Capacity) Entries[_count++] = e;
-                else if (_dropped < int.MaxValue) _dropped++;
+                if (!WithinWindow(_start, e.Tick, _finished)) return;
+                Store(Entries, ref _count, ref _dropped, e);
             }
         }
         catch (Exception) { /* Observer must not change the native decision. */ }
