@@ -9,6 +9,7 @@ on:
       - 'managed/Alloy/Db/HitTest.Fixture.cs'
       - 'managed/Alloy/Db/HitTest.SelfCheck.cs'
       - 'tools/wcs-contact-check/**'
+      - 'tools/wcs-world-check/**'
       - '.github/workflows/wcs-contact-compile.yml'
 permissions:
   contents: read
@@ -34,6 +35,9 @@ jobs:
 
       - name: Off-game observer checks
         run: dotnet run --project tools/wcs-contact-check/wcs-contact-check.csproj -c Release
+
+      - name: Real scene database and motion snapshot checks
+        run: dotnet run --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:CXContactCapture=true -p:PublishAot=false -p:RuntimeIdentifier=win-x64
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 

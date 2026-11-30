@@ -1,6 +1,8 @@
 #if CX_CONTACT_CAPTURE
 using System;
+using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
@@ -41,6 +43,26 @@ internal static class CameraWorldGeometry
         if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index] || !HitFeed.Armed ||
             !envelope.TrySweptBounds(delta, out Vector3 lo, out Vector3 hi))
             return new(false, EnvelopeContact.Invalid, float.NaN, default, default, -1, 0, 0, 0);
+        return Visit(scene, envelope, delta, lo, hi, null);
+    }
+
+    // Only the game thread may capture. A local box must contain every later
+    // sweep; the immutable window refuses candidates outside that coverage.
+    internal static CameraMotionWindow? Capture(DbId scene, MotionOwner owner, long tick,
+        in CameraEnvelope envelope, Vector3 root, Vector3 padding)
+    {
+        if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index] || !HitFeed.Armed ||
+            !FiniteWallFace.Finite(padding) || padding.X < 0 || padding.Y < 0 || padding.Z < 0 ||
+            !envelope.TrySweptBounds(Vector3.Zero, out var lo, out var hi)) return null;
+        lo -= padding; hi += padding;
+        var triangles = new List<MotionTriangle>();
+        var result = Visit(scene, envelope, Vector3.Zero, lo, hi, triangles);
+        return CameraMotionWindow.Create(owner,tick,envelope,root,lo,hi,CollectionsMarshal.AsSpan(triangles),result.Complete);
+    }
+
+    private static Result Visit(DbId scene, in CameraEnvelope envelope, Vector3 delta,
+        Vector3 lo, Vector3 hi, List<MotionTriangle>? capture)
+    {
         HitFeed.Sync();
         int[] objects = _objects ??= new int[HitGrid.MaxQuery];
         int[] faces = _faces ??= new int[FaceCapacity];
@@ -104,6 +126,12 @@ internal static class CameraWorldGeometry
                     if (!FiniteWallFace.Finite(a) || !FiniteWallFace.Finite(b) || !FiniteWallFace.Finite(c))
                     { result = result with { Complete = false }; continue; }
                     if (!Touches(lo, hi, Vector3.Min(a, Vector3.Min(b, c)), Vector3.Max(a, Vector3.Max(b, c)))) continue;
+                    if (capture != null)
+                    {
+                        if (capture.Count == CameraMotionWindow.MaxTriangles) return result with { Complete = false };
+                        capture.Add(new(a,b,c));
+                        continue;
+                    }
                     var contact = envelope.SweepTriangle(a, b, c, delta, out float fraction);
                     if (contact == EnvelopeContact.Invalid)
                     {

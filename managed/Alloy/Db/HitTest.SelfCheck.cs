@@ -69,6 +69,13 @@ public static unsafe partial class HitTestCheck
     }
 
 #if CX_CONTACT_CAPTURE
+    // Explicit CI entrypoint: the full real scene database, not console doubles.
+    public static bool RunCameraGeometryReview()
+    {
+        var log = new ExtenderLog { Tap = Console.WriteLine };
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log);
+    }
+
     private static bool CameraGeometry(ExtenderLog log)
     {
         var w = Fixture.Build();
@@ -93,6 +100,12 @@ public static unsafe partial class HitTestCheck
             if (!r.Complete || r.Contact != CX.Services.WorldCollision.EnvelopeContact.Impact ||
                 r.Object != wall || MathF.Abs(r.Fraction-.28f)>1e-4f || r.FallbackParts<1)
                 return Fail(log,$"camera geometry expected nearest static wall, got {r}");
+            var owner = new CX.Services.WorldCollision.MotionOwner(1,1,1);
+            var window = CX.Services.WorldCollision.CameraWorldGeometry.Capture(w.Scene,owner,100,
+                envelope,eye,new Vector3(1,6,1));
+            if (window == null || window.Evaluate(owner,100,eye,eye,eye+delta).Decision !=
+                CX.Services.WorldCollision.MotionDecision.Limited)
+                return Fail(log,"camera geometry snapshot did not constrain native candidate");
             SceneDb.PartEnabled[SceneDb.ObjPartFirst[wall.Index]] = false;
             r = CX.Services.WorldCollision.CameraWorldGeometry.Sweep(w.Scene,envelope,delta);
             if (!r.Complete || r.Object != fallback || MathF.Abs(r.Fraction-.68f)>1e-4f)

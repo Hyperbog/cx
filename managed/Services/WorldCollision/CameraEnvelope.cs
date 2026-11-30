@@ -50,7 +50,15 @@ internal readonly struct CameraEnvelope
         p[0] = _eye; p[1] = _a; p[2] = _b; p[3] = _c; p[4] = _d;
     }
 
-    // Swept world AABB for a future spatial-index query, not a collision shape.
+    internal bool TryTranslate(Vector3 offset, out CameraEnvelope translated)
+    {
+        translated = default;
+        if (!Valid || !FiniteWallFace.Finite(offset)) return false;
+        Span<Vector3> q = stackalloc Vector3[4] { _a + offset, _b + offset, _c + offset, _d + offset };
+        return TryCreate(_eye + offset, q, out translated);
+    }
+
+    // Swept world AABB for a spatial-index query, not a collision shape.
     internal bool TrySweptBounds(Vector3 delta, out Vector3 lo, out Vector3 hi)
     {
         lo = hi = default;
