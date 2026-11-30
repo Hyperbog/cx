@@ -13,6 +13,7 @@ jobs:
       CXContactCapture: 'true'
       CXClearancePreview: 'true'
       CXEmbeddedHostTrace: 'true'
+      CXEmbeddedHostClearance: 'true'
     runs-on: windows-2025-vs2026
     timeout-minutes: 40
     steps:
@@ -21,7 +22,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 22d66b3dfe64f9954b70fa2cef81d4d5e7a5b738
+          ref: 523d405f8be807ac5571061690966cb1b3140461
           fetch-depth: 0
           submodules: recursive
           persist-credentials: false
@@ -42,7 +43,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((git rev-parse HEAD) -ne '22d66b3dfe64f9954b70fa2cef81d4d5e7a5b738' -or (git rev-parse 'HEAD^{tree}') -ne 'a78cc9fdd7fe94d79b9d7f0c89960b42c43e3ff9') {
+          if ((git rev-parse HEAD) -ne '523d405f8be807ac5571061690966cb1b3140461' -or (git rev-parse 'HEAD^{tree}') -ne '6e615f528523aba3687c8e0ec13bf0008c850d82') {
             throw 'Unexpected observer source identity'
           }
           $expected = [ordered]@{
@@ -75,15 +76,16 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = [ordered]@{
             schema = 1
-            purpose = 'WCS Peninsula embedded host observe-only review'
-            source = '22d66b3dfe64f9954b70fa2cef81d4d5e7a5b738'
-            tree = 'a78cc9fdd7fe94d79b9d7f0c89960b42c43e3ff9'
+            purpose = 'WCS Peninsula single-player host clearance review'
+            source = '523d405f8be807ac5571061690966cb1b3140461'
+            tree = '6e615f528523aba3687c8e0ec13bf0008c850d82'
             workflow_run = $env:GITHUB_RUN_ID
             workflow_attempt = $env:GITHUB_RUN_ATTEMPT
             diagnostic_flag = 'CXContactCapture=true'
             preview_flag = 'CXClearancePreview=true'
             host_trace_flag = 'CXEmbeddedHostTrace=true'
-            host_clearance_active = $false
+            host_clearance_flag = 'CXEmbeddedHostClearance=true'
+            host_clearance_active = $true
             baseline_source = 'd9461489f66a81c785a257f689b2495e8d0ebbb3'
             baseline_game_sha256 = '3b7cb1252e0edb2ce22d7971f333aade027039ae30a45b4bc64732c3e6bec73a'
             baseline_version_sha256 = 'd5e7355ca919a549b58c7e587db484a5b9c4d5e092a0ccfc51af43f3abcef138'
@@ -105,6 +107,6 @@ jobs:
           Write-Host 'WCS_REVIEW_PACKAGE_STAGED (not security cleared or installed)'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: WCS-embedded-host-22d66b3d-review
+          name: WCS-host-clearance-523d405f-review
           path: wcs-review/
           if-no-files-found: error
