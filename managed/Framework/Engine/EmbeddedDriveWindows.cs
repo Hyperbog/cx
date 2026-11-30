@@ -61,6 +61,9 @@ internal static unsafe class EmbeddedDriveWindows
             "f5e594c8dd6516a36aabf321509ae7867d59d14b3043cb86317ed228c722233d");
         IsMultiplayer = (delegate* unmanaged<nint, int>)Verified(log, "IsMultiplayer", 0x55b630, 0x10,
             "3c6e443b9446a817ea527beb25fe8b5ea2616104109b4b5fc79204758f6a7f3e");
+#if CX_CAMERA_MOTION_REVIEW
+        if (!EngineLayout.Require(log, "EmbeddedDrive.MotionReview", "CNWSCreature", "CNWSDrivePath")) return false;
+#endif
 #if CX_EMBEDDED_HOST_CLEARANCE
         if (!EngineLayout.Require(log, "EmbeddedDrive.Clearance", "CNWSCreature", "CNWSDrivePath") ||
             !EngineLayout.InImage(EngineLayout.ImageBase + DriveRefusedRva + sizeof(uint) - 1)) return false;

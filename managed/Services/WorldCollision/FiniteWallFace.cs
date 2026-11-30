@@ -65,13 +65,18 @@ internal readonly record struct FiniteWallFace(Vector3 A, Vector3 B, Vector3 C, 
         return n;
     }
 
+    // The main Vulkan pass has already folded OpenGL depth to reversed [0, 1].
     internal static bool NearQuad(in Matrix4x4 viewProjection, Span<Vector3> result)
+        => NearQuad(viewProjection, 1f, result);
+
+    // RenderSnapshot still carries the pre-jitter OpenGL projection (near=-1).
+    internal static bool NearQuad(in Matrix4x4 viewProjection, float nearDepth, Span<Vector3> result)
     {
-        if (!Matrix4x4.Invert(viewProjection, out Matrix4x4 inverse)) return false;
-        // The main Vulkan pass has already folded OpenGL depth to reversed [0, 1].
+        if (result.Length < 4 || !float.IsFinite(nearDepth) ||
+            !Matrix4x4.Invert(viewProjection, out Matrix4x4 inverse)) return false;
         for (int i = 0; i < 4; i++)
         {
-            var h = Vector4.Transform(new Vector4(i is 0 or 3 ? -1f : 1f, i < 2 ? -1f : 1f, 1f, 1f), inverse);
+            var h = Vector4.Transform(new Vector4(i is 0 or 3 ? -1f : 1f, i < 2 ? -1f : 1f, nearDepth, 1f), inverse);
             if (!float.IsFinite(h.W) || Math.Abs(h.W) < 1e-6f) return false;
             result[i] = new Vector3(h.X, h.Y, h.Z) / h.W;
             if (!Finite(result[i])) return false;

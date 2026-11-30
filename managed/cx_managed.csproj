@@ -10,6 +10,7 @@
     <DefineConstants Condition="'$(CXContactCapture)' == 'true' and '$(CXClearancePreview)' == 'true'">$(DefineConstants);CX_CLEARANCE_PREVIEW</DefineConstants>
     <DefineConstants Condition="'$(CXContactCapture)' == 'true' and '$(CXClearancePreview)' == 'true' and '$(CXEmbeddedHostTrace)' == 'true'">$(DefineConstants);CX_EMBEDDED_HOST_TRACE</DefineConstants>
     <DefineConstants Condition="'$(CXContactCapture)' == 'true' and '$(CXClearancePreview)' == 'true' and '$(CXEmbeddedHostTrace)' == 'true' and '$(CXEmbeddedHostClearance)' == 'true'">$(DefineConstants);CX_EMBEDDED_HOST_CLEARANCE</DefineConstants>
+    <DefineConstants Condition="'$(CXContactCapture)' == 'true' and '$(CXClearancePreview)' == 'true' and '$(CXEmbeddedHostTrace)' == 'true' and '$(CXCameraMotionReview)' == 'true' and '$(CXEmbeddedHostClearance)' != 'true'">$(DefineConstants);CX_CAMERA_MOTION_REVIEW</DefineConstants>
     <PublishAot>true</PublishAot>
     <NativeLib>Shared</NativeLib>
     <AssemblyName>cx_managed</AssemblyName>
@@ -38,6 +39,10 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
+
+  <Target Name="RejectMixedClearanceReview" BeforeTargets="CoreCompile" Condition="'$(CXCameraMotionReview)' == 'true' and ('$(CXEmbeddedHostClearance)' == 'true' or '$(CXEmbeddedHostTrace)' != 'true' or '$(CXClearancePreview)' != 'true' or '$(CXContactCapture)' != 'true')">
+    <Error Text="Camera motion review requires contact, preview and host trace flags, and forbids legacy host clearance." />
+  </Target>
 
   <!-- Compiler rules (ADR 0031). A call listed in BannedSymbols.txt is RS0030 and the repository's own analyzers
        (tools/analyzers/) refuse what names no symbol, such as a pointer plus an offset; .editorconfig makes both errors. -->

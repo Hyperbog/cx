@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'managed/Services/WorldCollision/**'
+      - 'managed/Services/Camera/CameraService.cs'
+      - 'managed/Services/Camera/CameraDriveService.cs'
+      - 'managed/Alloy/Db/RenderSnapshot.cs'
+      - 'managed/cx_managed.csproj'
       - 'managed/Alloy/Db/HitGrid.cs'
       - 'managed/Alloy/Db/HitTest.Fixture.cs'
       - 'managed/Alloy/Db/HitTest.SelfCheck.cs'
@@ -41,6 +45,11 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
-      - name: Compile contact observer
+      - name: Compile camera motion observer
+        env:
+          CXClearancePreview: 'true'
+          CXEmbeddedHostTrace: 'true'
+          CXCameraMotionReview: 'true'
+          CXEmbeddedHostClearance: 'false'
         shell: bash
         run: ./build-win-native.sh

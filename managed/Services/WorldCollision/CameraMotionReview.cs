@@ -1,0 +1,102 @@
+#if CX_CAMERA_MOTION_REVIEW
+using System;
+using System.Diagnostics;
+using System.Numerics;
+using System.Threading;
+using CX.Alloy.Db;
+using CX.Engine;
+using CX.Framework;
+using CX.Services.Camera;
+
+namespace CX.Services.WorldCollision;
+
+// Diagnostic only. Scene DB is read on the game thread; the host receives
+// immutable value geometry, never DB handles to dereference or client pointers.
+internal static class CameraMotionReview
+{
+    internal sealed record Sample(nint Player, nint Area, MotionOwner Owner, long Frame, CameraMotionWindow Window);
+    private sealed record Solve(nint Player, nint Area, uint ActorId, uint AreaId, DbId Scene,
+        DbId Camera, DbId Body, Vector3 Root, Vector3 Eye, long Frame, ExtenderLog Log);
+    private static Solve? _solve;
+    private static Sample? _sample;
+    private static ulong _epoch;
+    private static long _nextCapture, _nextLog;
+
+    internal static void Track(ExtenderLog log,nint player,DbId camera,DbId body,Vector3 root,Vector3 eye)
+    {
+        var scope = JumpTerrainRules.Scope(CameraService.Module(),player);
+        if (scope.Area == 0 || !EmbeddedHostDriveTrace.ReviewReady || camera.IsNull || body.IsNull)
+            return;
+        _solve = new(player,scope.Area,new CNWCObject(player).Id,new CNWCArea(scope.Area).Id,
+            new DbId(scope.Scene),camera,body,root,eye,RenderSnapshot.FrameSeq,log);
+    }
+
+    internal static void Invalidate()
+    {
+        _solve = null;
+        Volatile.Write(ref _sample,null);
+    }
+
+    internal static Sample? Current(nint player,nint area,uint actorId,uint areaId)
+    {
+        var sample = Volatile.Read(ref _sample);
+        return sample != null && sample.Player == player && sample.Area == area &&
+            sample.Owner.Actor == actorId && sample.Owner.Area == areaId ? sample : null;
+    }
+
+    internal static MotionResult Decide(Sample? sample,Vector3 actual,Vector3 start,Vector3 end)
+    {
+        if (sample == null || !ReferenceEquals(sample,Volatile.Read(ref _sample)))
+            return new(MotionDecision.Pending,start);
+        return sample.Window.Evaluate(sample.Owner,Environment.TickCount64,actual,start,end);
+    }
+
+    internal static void Publish(RenderSnapshot.Frame frame)
+    {
+        var s = _solve;
+        _solve = null;
+        // Never carry a stale solve through a camera/mode/area transition.
+        Volatile.Write(ref _sample,null);
+        if (s == null || s.Frame != frame.Index) return;
+        long now = Environment.TickCount64;
+        if (now < _nextCapture) return;
+        _nextCapture = now + 33;
+        long start = Stopwatch.GetTimestamp();
+        string status = "view_unverified";
+        try
+        {
+            var scope = JumpTerrainRules.Scope(CameraService.Module(),s.Player);
+            if (scope.Area != s.Area || scope.Scene != s.Scene.Value ||
+                new CNWCObject(s.Player).Id != s.ActorId || new CNWCArea(s.Area).Id != s.AreaId ||
+                Vector3.DistanceSquared(new CNWCObject(s.Player).Position,s.Root) > .000001f)
+                return;
+            Span<Vector3> q = stackalloc Vector3[4];
+            for (int i=0;i<frame.ViewCount;i++)
+            {
+                ref var v = ref frame.Views[i];
+                if (!v.World || !v.Perspective || v.Camera != s.Camera || v.Scene != s.Scene ||
+                    !SceneDb.Cameras.Valid(v.Camera) || SceneDb.CamFollow[v.Camera.Index] != s.Body ||
+                    !SceneDb.Objects.Valid(s.Body) || SceneDb.ObjScene[s.Body.Index] != v.Scene ||
+                    Vector3.DistanceSquared(v.CamPos,s.Eye) > .000001f) continue;
+                if (!FiniteWallFace.NearQuad(v.View*v.Proj,-1f,q) ||
+                    !CameraEnvelope.TryCreate(v.CamPos,q,out var envelope)) { status="projection_invalid"; return; }
+                MotionOwner owner = new(s.ActorId,s.AreaId,++_epoch);
+                var window = CameraWorldGeometry.Capture(v.Scene,owner,now,envelope,s.Root,new(1.5f,1.5f,.5f));
+                if (window == null) { status="geometry_incomplete"; return; }
+                Volatile.Write(ref _sample,new Sample(s.Player,s.Area,owner,frame.Index,window));
+                status="published";
+                return;
+            }
+        }
+        catch (Exception ex) { status=ex.GetType().Name; }
+        finally
+        {
+            if (now >= _nextLog)
+            {
+                _nextLog=now+250;
+                s.Log.Info(FormattableString.Invariant($"[wcs-motion-view] frame={frame.Index} epoch={_epoch} status={status} root={s.Root} eye={s.Eye} capture_us={(Stopwatch.GetTimestamp()-start)*1000000d/Stopwatch.Frequency:F1}"));
+            }
+        }
+    }
+}
+#endif

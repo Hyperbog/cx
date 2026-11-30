@@ -31,6 +31,13 @@ internal static class FiniteWallFixture
         Expect(Vector3.Distance(quad[0], new(-.1f,-.1f,-.1f)) < .00001f &&
                Vector3.Distance(quad[2], new(.1f,.1f,-.1f)) < .00001f);
         Expect(!FiniteWallFace.NearQuad(default, quad));
+        // The unmodified renderer snapshot uses GL clip depth [-1,+1].
+        const float n=.1f, f=100f;
+        var gl = new Matrix4x4(.5f,0,0,0, 0,1,0,0, 0,0,-(f+n)/(f-n),-1, 0,0,-2*f*n/(f-n),0);
+        Expect(FiniteWallFace.NearQuad(gl,-1f,quad));
+        Expect(Vector3.Distance(quad[0],new(-.2f,-.1f,-.1f))<.00001f &&
+               Vector3.Distance(quad[2],new(.2f,.1f,-.1f))<.00001f);
+        Expect(!FiniteWallFace.NearQuad(gl,-1f,quad.AsSpan(0,3)));
         Console.WriteLine("WCS_FINITE_WALL_SELFCHECK_PASS");
     }
 

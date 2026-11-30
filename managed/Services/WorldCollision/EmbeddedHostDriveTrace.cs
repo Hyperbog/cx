@@ -26,14 +26,21 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
     private static delegate* unmanaged<nint, float, float, float, float, float, float, int, int> _line;
     private static delegate* unmanaged<nint, Vector3*, float, nint, int, Vector3*, int> _recover;
     private static delegate* unmanaged<nint, Vector3*, byte, byte, int> _walk;
-#if CX_EMBEDDED_HOST_CLEARANCE
+#if CX_EMBEDDED_HOST_CLEARANCE || CX_CAMERA_MOTION_REVIEW
     private static TestDirectLineFn _clientLine;
     [ThreadStatic] private static bool _selectingPrediction;
 #endif
 
+#if CX_CAMERA_MOTION_REVIEW
+    private sealed record ClientArea(uint Id, long Tick, uint ActorId, CameraMotionReview.Sample? Motion);
+    internal readonly record struct ClientDrive(nint Actor,nint Area,CameraMotionReview.Sample? Motion);
+    private readonly record struct HostDrive(nint Actor,nint Area,long Sequence,CameraMotionReview.Sample? Motion);
+    internal static bool ReviewReady => _ready && SinglePlayer();
+#else
     private sealed record ClientArea(uint Id, long Tick);
     internal readonly record struct ClientDrive(nint Actor, nint Area);
     private readonly record struct HostDrive(nint Actor, nint Area, long Sequence);
+#endif
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
@@ -62,6 +69,10 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         _clientLine = hooks.InstallTestDirectLine(&OnClientLine);
         _ready &= _clientLine != null;
         log.Info(_ready ? "[wcs-host] enabled clearance-review" : "[wcs-host] disabled a hook failed preparation");
+#elif CX_CAMERA_MOTION_REVIEW
+        _clientLine = hooks.InstallTestDirectLine(&OnClientLine);
+        _ready &= _clientLine != null;
+        log.Info(_ready ? "[wcs-motion] enabled observe-only; native decisions unchanged" : "[wcs-motion] disabled hook preparation failed");
 #else
         log.Info(_ready ? "[wcs-host] enabled observe-only" : "[wcs-host] disabled a hook failed preparation");
 #endif
@@ -72,6 +83,18 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         ClientDrive previous = _client;
         _client = default;
         if (!_ready || _log == null) return new(previous);
+#if CX_CAMERA_MOTION_REVIEW
+        if (player == 0 || areaPtr == 0 || !SinglePlayer() || new CNWCObject(player).AreaPtr != areaPtr)
+        {
+            Volatile.Write(ref _area,null);
+            CameraMotionReview.Invalidate();
+            return new(previous);
+        }
+        uint actorId = new CNWCObject(player).Id, areaId = new CNWCArea(areaPtr).Id;
+        var motion = CameraMotionReview.Current(player,areaPtr,actorId,areaId);
+        Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion));
+        _client = new(player,areaPtr,motion);
+#else
         if (player == 0 || areaPtr == 0 || !SinglePlayer() || !PeninsulaClearance.TryAttest(player, _log, requireNearbyDesired: false,
                 out CNWCArea attestedArea, out _, out _) || attestedArea.Ptr != areaPtr)
         {
@@ -84,6 +107,7 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         if (old == null || old.Id != area || now - old.Tick >= LeaseMs / 2)
             Volatile.Write(ref _area, new(area, now));
         _client = new(player, areaPtr);
+#endif
         return new(previous);
     }
 
@@ -110,11 +134,22 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
                 Environment.TickCount64 - local.Tick >= LeaseMs) return _ai(actor, action);
             var obj = new CNWSObject(actor);
             Vector3 root = obj.Position;
+#if CX_CAMERA_MOTION_REVIEW
+            // Check the local controller before logging an ID mismatch, so unrelated NPCs do not fill the trace.
+#else
             if (!InTrialApproach(root)) return _ai(actor, action);
+#endif
             nint server = EmbeddedDriveWindows.Server;
             if (server == 0 || EmbeddedDriveWindows.IsMultiplayer(server) != 0) return _ai(actor, action);
             nint controller = EmbeddedDriveWindows.FindController(server, obj.Id);
             if (controller == 0 || EmbeddedDriveWindows.GetPlayerObject(controller) != actor) return _ai(actor, action);
+#if CX_CAMERA_MOTION_REVIEW
+            if (!MatchesArea(obj.Id,local.ActorId,ImageNames.ServerIdBit))
+            {
+                if (CanLog) Write($"event=actor_mismatch host={obj.Id:x8} client={local.ActorId:x8}");
+                return _ai(actor,action);
+            }
+#endif
             nint area = EmbeddedDriveWindows.GetObjectArea(actor);
             if (area == 0) return _ai(actor, action);
 
@@ -125,7 +160,11 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
                 if (CanLog) Write(FormattableString.Invariant($"n={seq} event=area_mismatch host={hostArea:x8} client={local.Id:x8}"));
                 return _ai(actor, action);
             }
+#if CX_CAMERA_MOTION_REVIEW
+            _drive = new(actor,area,seq,local.Motion);
+#else
             _drive = new(actor, area, seq);
+#endif
             if (CanLog) Write(FormattableString.Invariant($"n={seq} event=host_begin area={hostArea:x8} actor={obj.Id:x8} root={root}"));
             uint result = _ai(actor, action);
             if (CanLog) Write(FormattableString.Invariant($"n={seq} event=host_end result={result} root={obj.Position}"));
@@ -153,13 +192,24 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
                 return EmbeddedDriveWindows.DriveRefused;
             }
         }
+#elif CX_CAMERA_MOTION_REVIEW
+        var path = new CNWSCreature(actor).DrivePath;
+        if (!path.IsNull && path.WaypointComponents == 2 && path.Waypoints != 0 && CanLog)
+        {
+            Vector2 goal = *(Vector2*)path.Waypoints;
+            Observe(scope.Motion,"host_active_leg_xy_root_z",scope.Sequence,start,start,new(goal,start.Z),-1);
+        }
 #endif
         uint result;
         _drive = default;
         try { result = _update(actor, gait); }
         finally { _drive = scope; }
         Vector3 end = obj.Position;
+#if CX_CAMERA_MOTION_REVIEW
+        Observe(scope.Motion,"host_step",scope.Sequence,start,start,end,(long)result);
+#else
         if (CanLog) Write(FormattableString.Invariant($"n={scope.Sequence} event=host_step result={result} from={start} to={end} overlap={BlocksCandidate(start, start, end)}"));
+#endif
         return result;
     }
 
@@ -178,7 +228,12 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         if (result == 1 && !path.IsNull && new CNWSArea(area).DrivePath == path.Ptr &&
             BlocksHostLine(area, new CNWSObject(scope.Actor).Position, new(x, y), new(endX, endY))) accepted = 0;
 #endif
+#if CX_CAMERA_MOTION_REVIEW
+        Vector3 root = new CNWSObject(scope.Actor).Position;
+        Observe(scope.Motion,"host_line_xy_root_z",scope.Sequence,root,new(x,y,root.Z),new(endX,endY,root.Z),result);
+#else
         if (CanLog) Write(FormattableString.Invariant($"n={scope.Sequence} event=host_line start=({x:R},{y:R}) end=({endX:R},{endY:R}) space={space:R} height={height:R} flags={flags} result={result} accepted={accepted}"));
+#endif
         return accepted;
     }
 
@@ -195,10 +250,15 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         try { result = _recover(area, requested, radius, path, straight, recovered); }
         finally { _drive = scope; }
         if (result == 0)
+        {
             if (CanLog) Write(FormattableString.Invariant($"n={scope.Sequence} event=host_recovery result=0 root={root} request={input}"));
+        }
         else
         {
             Vector3 end = *recovered;
+#if CX_CAMERA_MOTION_REVIEW
+            Observe(scope.Motion,"host_recovery",scope.Sequence,root,root,end,result);
+#else
             bool overlap = BlocksCandidate(root, root, end);
             int accepted = result;
 #if CX_EMBEDDED_HOST_CLEARANCE
@@ -206,6 +266,7 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
 #endif
             if (CanLog) Write(FormattableString.Invariant($"n={scope.Sequence} event=host_recovery result={result} root={root} request={input} end={end} overlap={overlap} accepted={accepted}"));
             return accepted;
+#endif
         }
         return result;
     }
@@ -227,15 +288,25 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         try { result = _walk(actor, &candidate, flags, drive); }
         finally { _selectingPrediction = selecting; }
         if (result == 1) *endpoint = candidate;
+#elif CX_CAMERA_MOTION_REVIEW
+        Observe(_client.Motion,"client_request",0,root,desired,request,-1);
+        bool selecting = _selectingPrediction;
+        _selectingPrediction = true;
+        try { result = _walk(actor,endpoint,flags,drive); }
+        finally { _selectingPrediction = selecting; }
 #else
         result = _walk(actor, endpoint, flags, drive);
 #endif
         Vector3 chosen = result == 1 ? *endpoint : request;
+#if CX_CAMERA_MOTION_REVIEW
+        Observe(_client.Motion,"client_chosen",0,root,desired,chosen,result);
+#else
         if (CanLog) Write(FormattableString.Invariant($"event=client_walk actor={new CNWCObject(actor).Id:x8} root={root} desired={desired} request={request} submitted={submitted} chosen={chosen} flags={flags} drive={drive} result={result} overlap={BlocksCandidate(root, desired, chosen)}"));
+#endif
         return result;
     }
 
-#if CX_EMBEDDED_HOST_CLEARANCE
+#if CX_EMBEDDED_HOST_CLEARANCE || CX_CAMERA_MOTION_REVIEW
     [UnmanagedCallersOnly]
     private static int OnClientLine(nint area, nint actor, VectorArg from, VectorArg to, float space, float height, int flags)
     {
@@ -246,10 +317,32 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         _selectingPrediction = false;
         try { result = _clientLine(area, actor, from, to, space, height, flags); }
         finally { _selectingPrediction = true; }
+#if CX_CAMERA_MOTION_REVIEW
+        Observe(_client.Motion,"client_line",0,new CNWCObject(actor).Position,
+            new(start.X,start.Y,start.Z),new(end.X,end.Y,end.Z),result);
+        return result;
+#else
         if (result != 1) return result;
         return BlocksCandidate(new CNWCObject(actor).Position, new(start.X, start.Y, start.Z), new(end.X, end.Y, end.Z)) ? 0 : result;
+#endif
     }
+#endif
 
+#if CX_CAMERA_MOTION_REVIEW
+    private static void Observe(CameraMotionReview.Sample? sample,string phase,long seq,
+        Vector3 actual,Vector3 start,Vector3 end,long native)
+    {
+        if (!CanLog) return;
+        try
+        {
+            var r = CameraMotionReview.Decide(sample,actual,start,end);
+            Write(FormattableString.Invariant($"event=motion_review phase={phase} n={seq} epoch={sample?.Owner.Epoch ?? 0} frame={sample?.Frame ?? -1} native={native} actual={actual} start={start} end={end} decision={r.Decision} suggested={r.Endpoint}"));
+        }
+        catch (Exception ex) { Write($"event=motion_review phase={phase} error={ex.GetType().Name}"); }
+    }
+#endif
+
+#if CX_EMBEDDED_HOST_CLEARANCE
     private static bool BlocksHostLine(nint area, Vector3 root, Vector2 start, Vector2 end)
     {
         if (!BlocksCandidate(root, new(start, root.Z), new(end, root.Z))) return false;

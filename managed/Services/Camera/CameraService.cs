@@ -661,6 +661,11 @@ public sealed unsafe class CameraService : IExtenderService
                     c.SetViewAngle(eyeFov);
                     _fovWritten = eyeFov;
                 }
+#if CX_CAMERA_MOTION_REVIEW
+                if (mode == 2 && !fpDialog && !airborne && _log != null)
+                    CX.Services.WorldCollision.CameraMotionReview.Track(_log,player,c.DbCameraId,
+                        FirstPersonVisibility.TrackedBody,actor,eye);
+#endif
                 if (mode == 2 && !fpDialog)
                     JumpTimingTrace.Mark("visual_clearance", localVisualCorrection, eye, actor, x: validatedCore ? 1 : 0);
                 if (mode == 2 && !fpDialog && JumpFramingTrace.CaptureEnabled && _log is { } log)

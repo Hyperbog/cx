@@ -161,6 +161,9 @@ public static class RenderSnapshot
 #endif
         JumpFramingTrace.Published(f);
         Fold?.Invoke(f);
+#if CX_CAMERA_MOTION_REVIEW
+        CX.Services.WorldCollision.CameraMotionReview.Publish(f);
+#endif
         SceneDb.Objects.TakeDirty();
         SceneDb.Parts.TakeDirty();
         SceneDb.Scenes.TakeDirty();
