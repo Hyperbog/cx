@@ -1,3 +1,5 @@
+using CX.Engine;
+
 namespace CX.Framework;
 
 public static unsafe partial class EngineLayout
@@ -13,4 +15,19 @@ public static unsafe partial class EngineLayout
 
     /// <summary>The server wrapper loaded by the embedded DriveControl message handler.</summary>
     public static readonly int AppManagerServer = Field<nint>("CAppManager", "server");
+
+    /// <summary>The embedded creature path consumed by DriveUpdateLocation.</summary>
+    public static readonly int HostCreatureDrivePath = Field<CNWSDrivePath>("CNWSCreature", "drivePath");
+
+    /// <summary>The host path currently supplying the area's drive query.</summary>
+    public static readonly int HostAreaDrivePath = Field<nint>("CNWSArea", "drivePath");
+
+    /// <summary>The drive packet sequence copied by AIActionDrive.</summary>
+    public static readonly int HostPathSequence = Field<int>("CNWSDrivePath", "sequence");
+
+    /// <summary>Number of float components stored in the host waypoint array.</summary>
+    public static readonly int HostWaypointComponents = Field<int>("CNWSDrivePath", "waypointComponents");
+
+    /// <summary>The XY waypoint array read by the embedded host's native drive step.</summary>
+    public static readonly int HostWaypoints = Field<nint>("CNWSDrivePath", "waypoints");
 }

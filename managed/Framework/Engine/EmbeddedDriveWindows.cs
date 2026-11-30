@@ -18,6 +18,12 @@ internal static unsafe class EmbeddedDriveWindows
     internal static delegate* unmanaged<nint, nint> GetPlayerObject;
     internal static delegate* unmanaged<nint, int> IsMultiplayer;
     private static nint _appManager;
+#if CX_EMBEDDED_HOST_CLEARANCE
+    internal static delegate* unmanaged<nint, System.Numerics.Vector3*, float> ComputeHeight;
+    internal static delegate* unmanaged<nint, int, void> RetirePath;
+    private const int DriveRefusedRva = 0xdf04e4;
+    internal static uint DriveRefused => *(uint*)(EngineLayout.ImageBase + DriveRefusedRva);
+#endif
 
     /// <summary>The server wrapper for the current embedded session.</summary>
     internal static nint Server
@@ -55,6 +61,15 @@ internal static unsafe class EmbeddedDriveWindows
             "f5e594c8dd6516a36aabf321509ae7867d59d14b3043cb86317ed228c722233d");
         IsMultiplayer = (delegate* unmanaged<nint, int>)Verified(log, "IsMultiplayer", 0x55b630, 0x10,
             "3c6e443b9446a817ea527beb25fe8b5ea2616104109b4b5fc79204758f6a7f3e");
+#if CX_EMBEDDED_HOST_CLEARANCE
+        if (!EngineLayout.Require(log, "EmbeddedDrive.Clearance", "CNWSCreature", "CNWSDrivePath") ||
+            !EngineLayout.InImage(EngineLayout.ImageBase + DriveRefusedRva + sizeof(uint) - 1)) return false;
+        ComputeHeight = (delegate* unmanaged<nint, System.Numerics.Vector3*, float>)Verified(log,
+            "ComputeHeight", 0x36a210, 0x160, "85b776dc05c4f3dd9f2f48e4c3ae218fffe5a3624139a65b12ce650bce5df875");
+        RetirePath = (delegate* unmanaged<nint, int, void>)Verified(log,
+            "TerminateClientSidePath", 0x3da7f0, 0x80, "32cebea2ea49c4ea2aeb23ef998b147b1b0f8fc0759346e466619250bc803ec1");
+        if (ComputeHeight == null || RetirePath == null) return false;
+#endif
 
         return AiDrive != 0 && DriveUpdate != 0 && DirectLine != 0 && SafeLocation != 0 && PredictWalk != 0 &&
             GetObjectArea != null && FindController != null && lookup != 0 && GetPlayerObject != null && IsMultiplayer != null;

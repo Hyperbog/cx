@@ -8,17 +8,17 @@ using static CX.Services.WorldCollision.PeninsulaClearancePolicy;
 
 namespace CX.Services.WorldCollision;
 
-/// <summary>Records only the attested Peninsula keyboard approach and its single-player host drive.</summary>
+/// <summary>Scopes the Peninsula review to one attested keyboard approach and its embedded host drive.</summary>
 public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
 {
     private static ExtenderLog? _log;
     private static bool _ready;
     private static long _sequence;
     private static int _lines;
-    private const int LineLimit = 640;
+    private const int LineLimit = 2048;
     private const long LeaseMs = 250;
     private static ClientArea? _area;
-    [ThreadStatic] private static nint _clientActor;
+    [ThreadStatic] private static ClientDrive _client;
     [ThreadStatic] private static HostDrive _drive;
 
     private static delegate* unmanaged<nint, nint, uint> _ai;
@@ -26,8 +26,13 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
     private static delegate* unmanaged<nint, float, float, float, float, float, float, int, int> _line;
     private static delegate* unmanaged<nint, Vector3*, float, nint, int, Vector3*, int> _recover;
     private static delegate* unmanaged<nint, Vector3*, byte, byte, int> _walk;
+#if CX_EMBEDDED_HOST_CLEARANCE
+    private static TestDirectLineFn _clientLine;
+    [ThreadStatic] private static bool _selectingPrediction;
+#endif
 
     private sealed record ClientArea(uint Id, long Tick);
+    internal readonly record struct ClientDrive(nint Actor, nint Area);
     private readonly record struct HostDrive(nint Actor, nint Area, long Sequence);
 
     public void Initialize(ExtenderLog log, HookService hooks)
@@ -53,31 +58,44 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         _walk = (delegate* unmanaged<nint, Vector3*, byte, byte, int>)hooks.InstallAt(EmbeddedDriveWindows.PredictWalk,
             (nint)(delegate* unmanaged<nint, Vector3*, byte, byte, int>)&OnPredictWalk, "WCS client ClientSideWalkCommand");
         _ready = _ai != null && _update != null && _line != null && _recover != null && _walk != null;
+#if CX_EMBEDDED_HOST_CLEARANCE
+        _clientLine = hooks.InstallTestDirectLine(&OnClientLine);
+        _ready &= _clientLine != null;
+        log.Info(_ready ? "[wcs-host] enabled clearance-review" : "[wcs-host] disabled a hook failed preparation");
+#else
         log.Info(_ready ? "[wcs-host] enabled observe-only" : "[wcs-host] disabled a hook failed preparation");
+#endif
     }
 
-    internal static ClientLease BeginClient(nint player)
+    internal static ClientLease BeginClient(nint player, nint areaPtr)
     {
-        nint previous = _clientActor;
-        _clientActor = 0;
-        if (!_ready || _log == null || Volatile.Read(ref _lines) >= LineLimit) return new(previous);
-        if (player == 0 || !PeninsulaClearance.TryAttest(player, _log, requireNearbyDesired: false,
-                out uint area, out _, out _))
+        ClientDrive previous = _client;
+        _client = default;
+        if (!_ready || _log == null) return new(previous);
+        if (player == 0 || areaPtr == 0 || !SinglePlayer() || !PeninsulaClearance.TryAttest(player, _log, requireNearbyDesired: false,
+                out CNWCArea attestedArea, out _, out _) || attestedArea.Ptr != areaPtr)
         {
             Volatile.Write(ref _area, null);
             return new(previous);
         }
         var old = Volatile.Read(ref _area);
         long now = Environment.TickCount64;
+        uint area = attestedArea.Id;
         if (old == null || old.Id != area || now - old.Tick >= LeaseMs / 2)
             Volatile.Write(ref _area, new(area, now));
-        _clientActor = player;
+        _client = new(player, areaPtr);
         return new(previous);
     }
 
-    internal readonly struct ClientLease(nint previous) : IDisposable
+    private static bool SinglePlayer()
     {
-        public void Dispose() => _clientActor = previous;
+        nint server = EmbeddedDriveWindows.Server;
+        return server != 0 && EmbeddedDriveWindows.IsMultiplayer(server) == 0;
+    }
+
+    internal readonly struct ClientLease(ClientDrive previous) : IDisposable
+    {
+        public void Dispose() => _client = previous;
     }
 
     [UnmanagedCallersOnly]
@@ -88,11 +106,11 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         try
         {
             var local = Volatile.Read(ref _area);
-            if (!_ready || local == null || actor == 0 || action == 0 || Volatile.Read(ref _lines) >= LineLimit ||
+            if (!_ready || local == null || actor == 0 || action == 0 ||
                 Environment.TickCount64 - local.Tick >= LeaseMs) return _ai(actor, action);
             var obj = new CNWSObject(actor);
             Vector3 root = obj.Position;
-            if (!RootNear(root)) return _ai(actor, action);
+            if (!InTrialApproach(root)) return _ai(actor, action);
             nint server = EmbeddedDriveWindows.Server;
             if (server == 0 || EmbeddedDriveWindows.IsMultiplayer(server) != 0) return _ai(actor, action);
             nint controller = EmbeddedDriveWindows.FindController(server, obj.Id);
@@ -102,15 +120,15 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
 
             uint hostArea = new CNWSArea(area).Id;
             long seq = Interlocked.Increment(ref _sequence);
-            if (hostArea != local.Id)
+            if (!MatchesArea(hostArea, local.Id, ImageNames.ServerIdBit))
             {
-                Write(FormattableString.Invariant($"n={seq} event=area_mismatch host={hostArea:x8} client={local.Id:x8}"));
+                if (CanLog) Write(FormattableString.Invariant($"n={seq} event=area_mismatch host={hostArea:x8} client={local.Id:x8}"));
                 return _ai(actor, action);
             }
             _drive = new(actor, area, seq);
-            Write(FormattableString.Invariant($"n={seq} event=host_begin area={hostArea:x8} actor={obj.Id:x8} root={root}"));
+            if (CanLog) Write(FormattableString.Invariant($"n={seq} event=host_begin area={hostArea:x8} actor={obj.Id:x8} root={root}"));
             uint result = _ai(actor, action);
-            Write(FormattableString.Invariant($"n={seq} event=host_end result={result} root={obj.Position}"));
+            if (CanLog) Write(FormattableString.Invariant($"n={seq} event=host_end result={result} root={obj.Position}"));
             return result;
         }
         finally { _drive = old; }
@@ -123,20 +141,45 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         if (actor == 0 || actor != scope.Actor) return _update(actor, gait);
         var obj = new CNWSObject(actor);
         Vector3 start = obj.Position;
-        uint result = _update(actor, gait);
+#if CX_EMBEDDED_HOST_CLEARANCE
+        var path = new CNWSCreature(actor).DrivePath;
+        if (!path.IsNull && path.WaypointComponents == 2 && path.Waypoints != 0)
+        {
+            Vector2 goal = *(Vector2*)path.Waypoints;
+            if (BlocksHostLine(scope.Area, start, new(start.X, start.Y), goal))
+            {
+                EmbeddedDriveWindows.RetirePath(actor, path.Sequence);
+                if (CanLog) Write(FormattableString.Invariant($"n={scope.Sequence} event=active_leg_refused root={start} goal={goal}"));
+                return EmbeddedDriveWindows.DriveRefused;
+            }
+        }
+#endif
+        uint result;
+        _drive = default;
+        try { result = _update(actor, gait); }
+        finally { _drive = scope; }
         Vector3 end = obj.Position;
-        Write(FormattableString.Invariant($"n={scope.Sequence} event=host_step result={result} from={start} to={end} overlap={BlocksCandidate(start, start, end)}"));
+        if (CanLog) Write(FormattableString.Invariant($"n={scope.Sequence} event=host_step result={result} from={start} to={end} overlap={BlocksCandidate(start, start, end)}"));
         return result;
     }
 
     [UnmanagedCallersOnly]
     private static int OnDirectLine(nint area, float x, float y, float endX, float endY, float space, float height, int flags)
     {
-        int result = _line(area, x, y, endX, endY, space, height, flags);
         var scope = _drive;
+        int result;
+        _drive = default;
+        try { result = _line(area, x, y, endX, endY, space, height, flags); }
+        finally { _drive = scope; }
         if (area == 0 || area != scope.Area) return result;
-        Write(FormattableString.Invariant($"n={scope.Sequence} event=host_line start=({x:R},{y:R}) end=({endX:R},{endY:R}) space={space:R} height={height:R} flags={flags} result={result}"));
-        return result;
+        int accepted = result;
+#if CX_EMBEDDED_HOST_CLEARANCE
+        var path = new CNWSCreature(scope.Actor).DrivePath;
+        if (result == 1 && !path.IsNull && new CNWSArea(area).DrivePath == path.Ptr &&
+            BlocksHostLine(area, new CNWSObject(scope.Actor).Position, new(x, y), new(endX, endY))) accepted = 0;
+#endif
+        if (CanLog) Write(FormattableString.Invariant($"n={scope.Sequence} event=host_line start=({x:R},{y:R}) end=({endX:R},{endY:R}) space={space:R} height={height:R} flags={flags} result={result} accepted={accepted}"));
+        return accepted;
     }
 
     [UnmanagedCallersOnly]
@@ -147,13 +190,22 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
             return _recover(area, requested, radius, path, straight, recovered);
         Vector3 root = new CNWSObject(scope.Actor).Position;
         Vector3 input = *requested;
-        int result = _recover(area, requested, radius, path, straight, recovered);
+        int result;
+        _drive = default;
+        try { result = _recover(area, requested, radius, path, straight, recovered); }
+        finally { _drive = scope; }
         if (result == 0)
-            Write(FormattableString.Invariant($"n={scope.Sequence} event=host_recovery result=0 root={root} request={input}"));
+            if (CanLog) Write(FormattableString.Invariant($"n={scope.Sequence} event=host_recovery result=0 root={root} request={input}"));
         else
         {
             Vector3 end = *recovered;
-            Write(FormattableString.Invariant($"n={scope.Sequence} event=host_recovery result={result} root={root} request={input} end={end} overlap={BlocksCandidate(root, root, end)}"));
+            bool overlap = BlocksCandidate(root, root, end);
+            int accepted = result;
+#if CX_EMBEDDED_HOST_CLEARANCE
+            if (overlap && path == new CNWSCreature(scope.Actor).DrivePath.Ptr) accepted = 0;
+#endif
+            if (CanLog) Write(FormattableString.Invariant($"n={scope.Sequence} event=host_recovery result={result} root={root} request={input} end={end} overlap={overlap} accepted={accepted}"));
+            return accepted;
         }
         return result;
     }
@@ -161,15 +213,54 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
     [UnmanagedCallersOnly]
     private static int OnPredictWalk(nint actor, Vector3* endpoint, byte flags, byte drive)
     {
-        if (actor == 0 || actor != _clientActor || endpoint == null) return _walk(actor, endpoint, flags, drive);
+        if (actor == 0 || actor != _client.Actor || endpoint == null || drive != 2) return _walk(actor, endpoint, flags, drive);
         Vector3 root = new CNWCObject(actor).Position;
         Vector3 desired = new CNWCCreature(actor).DesiredPos;
         Vector3 request = *endpoint;
-        int result = _walk(actor, endpoint, flags, drive);
+        Vector3 submitted = request;
+        int result;
+#if CX_EMBEDDED_HOST_CLEARANCE
+        submitted = LimitPrediction(root, desired, request);
+        Vector3 candidate = submitted;
+        bool selecting = _selectingPrediction;
+        _selectingPrediction = true;
+        try { result = _walk(actor, &candidate, flags, drive); }
+        finally { _selectingPrediction = selecting; }
+        if (result == 1) *endpoint = candidate;
+#else
+        result = _walk(actor, endpoint, flags, drive);
+#endif
         Vector3 chosen = result == 1 ? *endpoint : request;
-        Write(FormattableString.Invariant($"event=client_walk actor={new CNWCObject(actor).Id:x8} root={root} desired={desired} request={request} chosen={chosen} flags={flags} drive={drive} result={result} overlap={BlocksCandidate(root, desired, chosen)}"));
+        if (CanLog) Write(FormattableString.Invariant($"event=client_walk actor={new CNWCObject(actor).Id:x8} root={root} desired={desired} request={request} submitted={submitted} chosen={chosen} flags={flags} drive={drive} result={result} overlap={BlocksCandidate(root, desired, chosen)}"));
         return result;
     }
+
+#if CX_EMBEDDED_HOST_CLEARANCE
+    [UnmanagedCallersOnly]
+    private static int OnClientLine(nint area, nint actor, VectorArg from, VectorArg to, float space, float height, int flags)
+    {
+        if (!_selectingPrediction || actor != _client.Actor || area != _client.Area)
+            return _clientLine(area, actor, from, to, space, height, flags);
+        Vec3 start = from.Value, end = to.Value;
+        int result;
+        _selectingPrediction = false;
+        try { result = _clientLine(area, actor, from, to, space, height, flags); }
+        finally { _selectingPrediction = true; }
+        if (result != 1) return result;
+        return BlocksCandidate(new CNWCObject(actor).Position, new(start.X, start.Y, start.Z), new(end.X, end.Y, end.Z)) ? 0 : result;
+    }
+
+    private static bool BlocksHostLine(nint area, Vector3 root, Vector2 start, Vector2 end)
+    {
+        if (!BlocksCandidate(root, new(start, root.Z), new(end, root.Z))) return false;
+        Vector3 floorStart = new(start, 0f), floorEnd = new(end, 0f);
+        floorStart.Z = EmbeddedDriveWindows.ComputeHeight(area, &floorStart);
+        floorEnd.Z = EmbeddedDriveWindows.ComputeHeight(area, &floorEnd);
+        return BlocksCandidate(root, floorStart, floorEnd);
+    }
+#endif
+
+    private static bool CanLog => Volatile.Read(ref _lines) <= LineLimit;
 
     private static void Write(string detail)
     {

@@ -13,10 +13,12 @@ internal static class PeninsulaClearancePolicy
     internal const float GeometryTolerance = .002f;
     private const float FloorTolerance = .02f;
 
-    internal static bool RootNear(Vector3 point) =>
+    internal static bool RootNear(Vector3 point) => point.Y <= FaceY + 1.25f && InTrialApproach(point);
+
+    internal static bool InTrialApproach(Vector3 point) =>
         float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z) &&
         point.X >= EdgeMinX + Support && point.X <= EdgeMaxX - Support &&
-        point.Y >= FaceY - .1f && point.Y <= FaceY + 1.25f &&
+        point.Y >= FaceY - .1f && point.Y <= FaceY + 2.25f &&
         OnTrialFloor(point.Z);
 
     internal static bool Blocks(Vector3 root, Vector3 desired, Vector2 travel)
@@ -39,12 +41,21 @@ internal static class PeninsulaClearancePolicy
     // both origins so an older native path start cannot hide a new overlap.
     internal static bool BlocksCandidate(Vector3 actual, Vector3 pathStart, Vector3 endpoint)
     {
-        if (!RootNear(actual) || !RootNear(pathStart) ||
+        if (!InTrialApproach(actual) || !InTrialApproach(pathStart) ||
             !float.IsFinite(endpoint.X) || !float.IsFinite(endpoint.Y) || !OnTrialFloor(endpoint.Z)) return false;
 
         float limit = MathF.Min(actual.Y, FaceY + Support);
         return CrossesClearance(actual, endpoint, limit) || CrossesClearance(pathStart, endpoint, limit);
     }
+
+    internal static Vector3 LimitPrediction(Vector3 actual, Vector3 pathStart, Vector3 endpoint)
+    {
+        if (BlocksCandidate(actual, pathStart, endpoint)) endpoint.Y = MathF.Min(actual.Y, FaceY + Support);
+        return endpoint;
+    }
+
+    internal static bool MatchesArea(uint host, uint client, uint serverIdBit) =>
+        host != 0 && host != 0x7f000000 && (host & serverIdBit) == 0 && client == (host | serverIdBit);
 
     private static bool OnTrialFloor(float z) => MathF.Abs(z - FloorZ) <= FloorTolerance;
 

@@ -2502,8 +2502,36 @@ public readonly unsafe partial struct CNWSArea(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.HostAreaDrivePath"/>
+    public ref nint DrivePath => ref *(nint*)(Ptr + EngineLayout.HostAreaDrivePath);
     /// <inheritdoc cref="EngineLayout.HostAreaId"/>
     public ref uint Id => ref *(uint*)(Ptr + EngineLayout.HostAreaId);
+}
+
+/// <summary>Typed view of an engine <c>CNWSCreature*</c>.</summary>
+public readonly unsafe partial struct CNWSCreature(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.HostCreatureDrivePath"/>
+    public ref CNWSDrivePath DrivePath => ref *(CNWSDrivePath*)(Ptr + EngineLayout.HostCreatureDrivePath);
+}
+
+/// <summary>Typed view of an engine <c>CNWSDrivePath*</c>.</summary>
+public readonly unsafe partial struct CNWSDrivePath(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.HostPathSequence"/>
+    public ref int Sequence => ref *(int*)(Ptr + EngineLayout.HostPathSequence);
+    /// <inheritdoc cref="EngineLayout.HostWaypointComponents"/>
+    public ref int WaypointComponents => ref *(int*)(Ptr + EngineLayout.HostWaypointComponents);
+    /// <inheritdoc cref="EngineLayout.HostWaypoints"/>
+    public ref nint Waypoints => ref *(nint*)(Ptr + EngineLayout.HostWaypoints);
 }
 
 /// <summary>Typed view of an engine <c>CNWSObject*</c>.</summary>

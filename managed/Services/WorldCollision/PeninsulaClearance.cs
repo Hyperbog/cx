@@ -35,14 +35,14 @@ internal static class PeninsulaClearance
         return blocked;
     }
 
-    internal static bool TryAttest(IntPtr player, ExtenderLog log, bool requireNearbyDesired, out uint areaId,
+    internal static bool TryAttest(IntPtr player, ExtenderLog log, bool requireNearbyDesired, out CNWCArea attestedArea,
         out Vector3 root, out Vector3 desired)
     {
-        areaId = 0;
+        attestedArea = default;
         desired = default;
         var actor = new CNWCObject(player);
         root = actor.Position;
-        if (!RootNear(root)) return false;
+        if (!(requireNearbyDesired ? RootNear(root) : InTrialApproach(root))) return false;
         IntPtr module = CameraService.Module();
         var scope = JumpTerrainRules.Scope(module, player);
         if (scope.Area == IntPtr.Zero) return false;
@@ -84,7 +84,7 @@ internal static class PeninsulaClearance
             if (_boundary == null) return false;
         }
 
-        areaId = area.Id;
+        attestedArea = area;
         return true;
     }
 

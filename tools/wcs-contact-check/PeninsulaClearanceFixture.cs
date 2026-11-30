@@ -42,6 +42,25 @@ internal static class PeninsulaClearanceFixture
         Expect(!BlocksCandidate(origin, origin, full with { Z = float.NaN }), "invalid goal height");
         Expect(!BlocksCandidate(origin, below, full), "unattested path start floor");
         Expect(!BlocksCandidate(origin, origin, full with { X = float.PositiveInfinity }), "invalid goal coordinate");
+        const uint taggedId = 0x80000000;
+        Expect(MatchesArea(0x2c0, 0x800002c0, taggedId), "live Peninsula host/client ID pair");
+        Expect(!MatchesArea(0x2c0, 0x2c0, taggedId), "untagged client ID");
+        Expect(!MatchesArea(0x2c1, 0x800002c0, taggedId), "another authoritative area");
+        Expect(!MatchesArea(0x800002c0, 0x800002c0, taggedId), "tagged host ID");
+        Expect(!MatchesArea(0x7f000000, 0xff000000, taggedId), "invalid server ID");
+        Expect(!MatchesArea(0, 0x80000000, taggedId), "missing host area");
+
+        var observedRoot = new Vector3(141.71135f, 45.1861f, 4.2f);
+        var observedGoal = new Vector3(141.68901f, 44.386414f, 4.2f);
+        var boundedGoal = LimitPrediction(observedRoot, observedRoot, observedGoal);
+        Expect(boundedGoal == observedGoal with { Y = stop.Y }, "observed prediction limits only the inward component");
+        Expect(!BlocksCandidate(observedRoot, observedRoot, boundedGoal), "bounded prediction passes the same contact rule");
+        var outward = overlap with { Y = 44.902973f };
+        Expect(LimitPrediction(overlap, overlap, outward) == outward, "observed retreat remains native");
+        Expect(LimitPrediction(overlap, overlap, full).Y == overlap.Y, "existing overlap cannot deepen or snap outward");
+        Expect(LimitPrediction(origin, origin, full with { Z = 4f }).Y == full.Y, "another floor keeps the engine request");
+        var early = observedRoot with { Y = 45.65f };
+        Expect(!RootNear(early) && InTrialApproach(early), "trial can attest ahead of an existing drive leg");
         var edgeA = new Vector3(140f, 44f, 4.2f);
         var edgeB = new Vector3(143.22f, 44f, 4.2f);
         var floor = new Vector3(141f, 45f, 4.2f);

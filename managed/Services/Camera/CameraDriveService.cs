@@ -367,7 +367,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
 #if CX_EMBEDDED_HOST_TRACE
         nint player = M11KeyboardPath(_m11Player, _m11Area, out _) && !JumpPositionService.AirborneFor(_m11Player)
             ? _m11Player : 0;
-        using (EmbeddedHostDriveTrace.BeginClient(player)) _orig(app);
+        using (EmbeddedHostDriveTrace.BeginClient(player, _m11Area)) _orig(app);
 #else
         _orig(app);
 #endif
