@@ -17,7 +17,7 @@ internal static class PeninsulaClearancePolicy
         float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z) &&
         point.X >= EdgeMinX + Support && point.X <= EdgeMaxX - Support &&
         point.Y >= FaceY - .1f && point.Y <= FaceY + 1.25f &&
-        MathF.Abs(point.Z - FloorZ) <= FloorTolerance;
+        OnTrialFloor(point.Z);
 
     internal static bool Blocks(Vector3 root, Vector3 desired, Vector2 travel)
     {
@@ -34,6 +34,29 @@ internal static class PeninsulaClearancePolicy
     }
 
     private static bool InsideSpan(float x) => x >= EdgeMinX + Support && x <= EdgeMaxX - Support;
+
+    // Callers must first attest the actor, floor and edge for this session. Check
+    // both origins so an older native path start cannot hide a new overlap.
+    internal static bool BlocksCandidate(Vector3 actual, Vector3 pathStart, Vector3 endpoint)
+    {
+        if (!RootNear(actual) || !RootNear(pathStart) ||
+            !float.IsFinite(endpoint.X) || !float.IsFinite(endpoint.Y) || !OnTrialFloor(endpoint.Z)) return false;
+
+        float limit = MathF.Min(actual.Y, FaceY + Support);
+        return CrossesClearance(actual, endpoint, limit) || CrossesClearance(pathStart, endpoint, limit);
+    }
+
+    private static bool OnTrialFloor(float z) => MathF.Abs(z - FloorZ) <= FloorTolerance;
+
+    private static bool CrossesClearance(Vector3 start, Vector3 end, float limit)
+    {
+        limit = MathF.Min(start.Y, limit);
+        if (end.Y >= limit) return false;
+
+        double t = ((double)start.Y - limit) / ((double)start.Y - end.Y);
+        double x = start.X + t * ((double)end.X - start.X);
+        return x >= EdgeMinX + Support && x <= EdgeMaxX - Support;
+    }
 
     internal static bool ExpectedEdge(Vector3 a, Vector3 b, Vector3 walkThird, Vector3 wallThird)
     {
