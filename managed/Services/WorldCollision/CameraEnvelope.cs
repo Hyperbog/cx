@@ -1,0 +1,148 @@
+#if CX_CONTACT_CAPTURE
+using System;
+using System.Numerics;
+
+namespace CX.Services.WorldCollision;
+
+internal enum EnvelopeContact { Invalid, Clear, InitialContact, Impact }
+
+// A finite convex pyramid: the actual camera eye and the four ordered near-plane
+// corners. No character, equipment, appearance or tileset dimensions enter here.
+// All narrow-phase operations are engine-free and allocate no managed memory.
+internal readonly struct CameraEnvelope
+{
+    private readonly Vector3 _eye, _a, _b, _c, _d;
+    private const float AxisTolerance = 1e-7f;
+    private const float ShapeTolerance = 1e-5f;
+
+    private CameraEnvelope(Vector3 eye, ReadOnlySpan<Vector3> q)
+    {
+        _eye = eye; _a = q[0]; _b = q[1]; _c = q[2]; _d = q[3];
+    }
+
+    internal static bool TryCreate(Vector3 eye, ReadOnlySpan<Vector3> near, out CameraEnvelope envelope)
+    {
+        envelope = default;
+        if (near.Length != 4 || !FiniteWallFace.Finite(eye)) return false;
+        foreach (Vector3 p in near)
+            if (!FiniteWallFace.Finite(p)) return false;
+        Vector3 n = Vector3.Cross(near[1] - near[0], near[3] - near[0]);
+        float length = n.Length();
+        if (!float.IsFinite(length) || length <= AxisTolerance) return false;
+        n /= length;
+        if (MathF.Abs(Vector3.Dot(near[2] - near[0], n)) > ShapeTolerance ||
+            MathF.Abs(Vector3.Dot(eye - near[0], n)) <= ShapeTolerance) return false;
+        // The near quad must be planar, convex and ordered around its perimeter.
+        for (int i = 0; i < 4; i++)
+        {
+            Vector3 e = near[(i + 1) % 4] - near[i];
+            Vector3 f = near[(i + 2) % 4] - near[(i + 1) % 4];
+            if (!(Vector3.Dot(Vector3.Cross(e, f), n) > AxisTolerance)) return false;
+        }
+        envelope = new(eye, near);
+        return true;
+    }
+
+    private bool Valid => FiniteWallFace.Finite(_eye) && _a != _b && _a != _d;
+
+    private void Vertices(Span<Vector3> p)
+    {
+        p[0] = _eye; p[1] = _a; p[2] = _b; p[3] = _c; p[4] = _d;
+    }
+
+    // Swept world AABB for a future spatial-index query, not a collision shape.
+    internal bool TrySweptBounds(Vector3 delta, out Vector3 lo, out Vector3 hi)
+    {
+        lo = hi = default;
+        if (!Valid || !FiniteWallFace.Finite(delta)) return false;
+        Span<Vector3> p = stackalloc Vector3[5];
+        Vertices(p);
+        lo = hi = p[0];
+        foreach (Vector3 v in p)
+        {
+            lo = Vector3.Min(lo, v);
+            hi = Vector3.Max(hi, v);
+        }
+        lo += Vector3.Min(Vector3.Zero, delta);
+        hi += Vector3.Max(Vector3.Zero, delta);
+        return FiniteWallFace.Finite(lo) && FiniteWallFace.Finite(hi);
+    }
+
+    // Continuous separating-axis test: translate the whole pyramid by delta
+    // over t in [0,1] against one finite, stationary, two-sided triangle.
+    // Face normals of both shapes and all edge cross-products are sufficient
+    // for these convex polytopes. Initial contact is reported separately;
+    // the caller must not treat an existing overlap as a new inward impact.
+    // This does not claim to sweep changing orientation or moving triangles.
+    internal EnvelopeContact SweepTriangle(Vector3 a, Vector3 b, Vector3 c, Vector3 delta, out float fraction)
+    {
+        fraction = float.NaN;
+        if (!Valid || !FiniteWallFace.Finite(a) || !FiniteWallFace.Finite(b) ||
+            !FiniteWallFace.Finite(c) || !FiniteWallFace.Finite(delta)) return EnvelopeContact.Invalid;
+        Span<Vector3> p = stackalloc Vector3[5];
+        Vertices(p);
+        for (int i = 0; i < p.Length; i++) p[i] -= _eye;
+        Span<Vector3> t = stackalloc Vector3[3] { a - _eye, b - _eye, c - _eye };
+        Span<Vector3> te = stackalloc Vector3[3] { t[1] - t[0], t[2] - t[1], t[0] - t[2] };
+        Vector3 normal = Vector3.Cross(te[0], te[1]);
+        if (!(normal.LengthSquared() > AxisTolerance * AxisTolerance) ||
+            !FiniteWallFace.Finite(normal)) return EnvelopeContact.Invalid;
+
+        double enter = double.NegativeInfinity, exit = double.PositiveInfinity;
+        bool initial = true;
+        if (!ClipAxis(normal, p, t, delta, ref enter, ref exit, ref initial) ||
+            !ClipAxis(Vector3.Cross(p[2] - p[1], p[4] - p[1]), p, t, delta,
+                ref enter, ref exit, ref initial)) return EnvelopeContact.Clear;
+        for (int i = 1; i <= 4; i++)
+        {
+            int next = i == 4 ? 1 : i + 1;
+            if (!ClipAxis(Vector3.Cross(p[i], p[next]), p, t, delta,
+                ref enter, ref exit, ref initial)) return EnvelopeContact.Clear;
+            // Four eye-to-corner edges plus four near-plane perimeter edges.
+            foreach (Vector3 edge in te)
+            {
+                if (!ClipAxis(Vector3.Cross(p[i], edge), p, t, delta,
+                    ref enter, ref exit, ref initial) ||
+                    !ClipAxis(Vector3.Cross(p[next] - p[i], edge), p, t, delta,
+                    ref enter, ref exit, ref initial)) return EnvelopeContact.Clear;
+            }
+        }
+        if (initial) { fraction = 0f; return EnvelopeContact.InitialContact; }
+        if (exit < 0d || enter > 1d || enter > exit) return EnvelopeContact.Clear;
+        fraction = (float)Math.Clamp(enter, 0d, 1d);
+        return EnvelopeContact.Impact;
+    }
+
+    private static double Dot(Vector3 a, Vector3 b) =>
+        (double)a.X * b.X + (double)a.Y * b.Y + (double)a.Z * b.Z;
+
+    private static bool ClipAxis(Vector3 axis, ReadOnlySpan<Vector3> p, ReadOnlySpan<Vector3> t,
+        Vector3 delta, ref double enter, ref double exit, ref bool initial)
+    {
+        // Parallel edges yield a zero axis, not a separation. Normalizing here
+        // makes the interval calculation independent of axis magnitude.
+        double len2 = Dot(axis, axis);
+        if (len2 <= 1e-24) return true;
+        axis /= (float)Math.Sqrt(len2);
+        double pmin = Dot(p[0], axis), pmax = pmin;
+        double tmin = Dot(t[0], axis), tmax = tmin;
+        foreach (Vector3 v in p[1..])
+        {
+            double x = Dot(v, axis); pmin = Math.Min(pmin, x); pmax = Math.Max(pmax, x);
+        }
+        foreach (Vector3 v in t[1..])
+        {
+            double x = Dot(v, axis); tmin = Math.Min(tmin, x); tmax = Math.Max(tmax, x);
+        }
+        bool separate = pmax < tmin || pmin > tmax;
+        initial &= !separate;
+        double speed = Dot(delta, axis);
+        if (speed == 0d) return !separate;
+        double first = (tmin - pmax) / speed, last = (tmax - pmin) / speed;
+        if (first > last) (first, last) = (last, first);
+        enter = Math.Max(enter, first);
+        exit = Math.Min(exit, last);
+        return enter <= exit && exit >= 0d && enter <= 1d;
+    }
+}
+#endif

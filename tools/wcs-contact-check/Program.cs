@@ -7,6 +7,7 @@ if (!NativeContactTrace.SelfCheck())
 Console.WriteLine("WCS_CONTACT_SELFCHECK_PASS");
 FiniteWallFixture.Check();
 PeninsulaClearanceFixture.Check();
+CameraEnvelopeFixture.Check();
 
 // Engine-free typed doubles solely to compile the actual observer for its pure self-check.
 // They do not test engine layout, native hooks or live movement.
