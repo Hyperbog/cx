@@ -579,6 +579,17 @@ public readonly unsafe partial struct CActionTarget(IntPtr ptr)
     public ref int AllowedCount => ref *(int*)(Ptr + EngineLayout.ActionTargetAllowedCount);
 }
 
+/// <summary>Typed view of an engine <c>CAppManager*</c>.</summary>
+public readonly unsafe partial struct CAppManager(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.AppManagerServer"/>
+    public ref nint Server => ref *(nint*)(Ptr + EngineLayout.AppManagerServer);
+}
+
 /// <summary>Typed view of an engine <c>CArmorIcon*</c>.</summary>
 public readonly unsafe partial struct CArmorIcon(IntPtr ptr)
 {
@@ -2482,6 +2493,30 @@ public readonly unsafe partial struct CNWRules(IntPtr ptr)
     public int RulesetIntEntry(ulong key, int fallback) => EngineFn.RulesetIntEntry(Ptr, key, fallback);
     /// <inheritdoc cref="EngineLayout.RulesTwoDimArrays"/>
     public ref IntPtr TwoDimArrays => ref *(IntPtr*)(Ptr + EngineLayout.RulesTwoDimArrays);
+}
+
+/// <summary>Typed view of an engine <c>CNWSArea*</c>.</summary>
+public readonly unsafe partial struct CNWSArea(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.HostAreaId"/>
+    public ref uint Id => ref *(uint*)(Ptr + EngineLayout.HostAreaId);
+}
+
+/// <summary>Typed view of an engine <c>CNWSObject*</c>.</summary>
+public readonly unsafe partial struct CNWSObject(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.HostObjectId"/>
+    public ref uint Id => ref *(uint*)(Ptr + EngineLayout.HostObjectId);
+    /// <inheritdoc cref="EngineLayout.HostObjectPosition"/>
+    public ref System.Numerics.Vector3 Position => ref *(System.Numerics.Vector3*)(Ptr + EngineLayout.HostObjectPosition);
 }
 
 /// <summary>Typed view of an engine <c>CNWTileData*</c>.</summary>

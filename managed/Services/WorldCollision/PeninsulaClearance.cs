@@ -21,8 +21,27 @@ internal static class PeninsulaClearance
 
     internal static bool Filter(IntPtr player, Vector2 request, ExtenderLog log)
     {
+        if (!TryAttest(player, log, requireNearbyDesired: true, out _, out Vector3 root, out Vector3 desired)) return false;
+
+        var creature = new CNWCCreature(player);
+        Vector2 travel = request * StepGuardService.PreviewLookAhead(creature, new CNWCObject(player));
+        bool blocked = Blocks(root, desired, travel);
+        if (blocked != _lastBlocked && _decisions < 40)
+        {
+            _lastBlocked = blocked;
+            _decisions++;
+            log.Info(FormattableString.Invariant($"[wcs-clearance] frame={RenderSnapshot.FrameSeq} action={(blocked ? "block" : "allow")} root={root} desired={desired} wish={travel} server={creature.PathFromServer} waypoints={creature.WaypointCount} correction={creature.CorrectionMs}"));
+        }
+        return blocked;
+    }
+
+    internal static bool TryAttest(IntPtr player, ExtenderLog log, bool requireNearbyDesired, out uint areaId,
+        out Vector3 root, out Vector3 desired)
+    {
+        areaId = 0;
+        desired = default;
         var actor = new CNWCObject(player);
-        Vector3 root = actor.Position;
+        root = actor.Position;
         if (!RootNear(root)) return false;
         IntPtr module = CameraService.Module();
         var scope = JumpTerrainRules.Scope(module, player);
@@ -37,8 +56,8 @@ internal static class PeninsulaClearance
             NoteUnverified(log, "appearance");
             return false;
         }
-        Vector3 desired = creature.DesiredPos;
-        if (!RootNear(desired) || Vector3.DistanceSquared(root, desired) > .20f * .20f)
+        desired = creature.DesiredPos;
+        if (requireNearbyDesired && (!RootNear(desired) || Vector3.DistanceSquared(root, desired) > .20f * .20f))
         {
             NoteUnverified(log, "desired position");
             return false;
@@ -65,15 +84,8 @@ internal static class PeninsulaClearance
             if (_boundary == null) return false;
         }
 
-        Vector2 travel = request * StepGuardService.PreviewLookAhead(creature, actor);
-        bool blocked = Blocks(root, desired, travel);
-        if (blocked != _lastBlocked && _decisions < 40)
-        {
-            _lastBlocked = blocked;
-            _decisions++;
-            log.Info(FormattableString.Invariant($"[wcs-clearance] frame={RenderSnapshot.FrameSeq} action={(blocked ? "block" : "allow")} root={root} desired={desired} wish={travel} server={creature.PathFromServer} waypoints={creature.WaypointCount} correction={creature.CorrectionMs}"));
-        }
-        return blocked;
+        areaId = area.Id;
+        return true;
     }
 
     private static void NoteUnverified(ExtenderLog log, string reason)

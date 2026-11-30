@@ -1182,3 +1182,9 @@ offset	CExoInputEventDesc	action	0x10	0x10	# InputDescAction
 offset	CExoInputEventDesc	key	0x1c	0x1c	# InputDescKey
 offset	CTwoDimArrays	keymap	0x228	0x228	# TwoDimKeymap
 offset	CGameObject	vtbl.AsNWCTrigger	0x80	0x78	# GameObjAsNWCTriggerSlot
+
+# Embedded Windows host, verified from the 8193.37-17 drive function export.
+offset	CNWSObject	id	-	0x8	# HostObjectId
+offset	CNWSObject	position	-	0xa4	# HostObjectPosition
+offset	CNWSArea	id	-	0x140	# HostAreaId
+offset	CAppManager	server	-	0x8	# AppManagerServer

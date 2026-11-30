@@ -24,6 +24,9 @@ using System.Threading;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Nameplate;
+#if CX_EMBEDDED_HOST_TRACE
+using CX.Services.WorldCollision;
+#endif
 
 namespace CX.Services.Camera;
 
@@ -127,7 +130,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
         Vector2 wish = new(right.X * s - right.Y * f, right.Y * s + right.X * f);
         if (wish.LengthSquared() < 0.000001f) return true;
         wish = Vector2.Normalize(wish);
-#if CX_CLEARANCE_PREVIEW
+#if CX_CLEARANCE_PREVIEW && !CX_EMBEDDED_HOST_TRACE
         if (StepGuardService.PreviewBlocks(creature, wish)) return false;
 #endif
         return StepGuardService.M11CanTravel(creature, wish, allowSlide);
@@ -361,7 +364,13 @@ public sealed unsafe class CameraDriveService : IExtenderService
         Fix14CProbe.Drive(Held, a.DriveWalk, keys[Fwd], keys[Back], keys[TurnL], keys[TurnR], keys[StrafeL], keys[StrafeR]);
         DriveReleaseTraceSample trace = DriveReleaseTraceBefore(a);
         D3StepSample d3 = D3Before(a); // observation only; do not alter native arguments
+#if CX_EMBEDDED_HOST_TRACE
+        nint player = M11KeyboardPath(_m11Player, _m11Area, out _) && !JumpPositionService.AirborneFor(_m11Player)
+            ? _m11Player : 0;
+        using (EmbeddedHostDriveTrace.BeginClient(player)) _orig(app);
+#else
         _orig(app);
+#endif
         D3After(a, d3); // observe positional changes inside the original call
         DriveReleaseTraceAfter(a, trace);
     }

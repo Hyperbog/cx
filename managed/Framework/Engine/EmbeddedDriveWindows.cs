@@ -1,0 +1,75 @@
+#if CX_EMBEDDED_HOST_TRACE
+using System.Runtime.InteropServices;
+
+namespace CX.Framework;
+
+/// <summary>Verified embedded host and keyboard prediction entries on Windows 8193.37-17.</summary>
+internal static unsafe class EmbeddedDriveWindows
+{
+    private const int AppManagerRva = 0x12df970;
+
+    internal static nint AiDrive { get; private set; }
+    internal static nint DriveUpdate { get; private set; }
+    internal static nint DirectLine { get; private set; }
+    internal static nint SafeLocation { get; private set; }
+    internal static nint PredictWalk { get; private set; }
+    internal static delegate* unmanaged<nint, nint> GetObjectArea;
+    internal static delegate* unmanaged<nint, uint, nint> FindController;
+    internal static delegate* unmanaged<nint, nint> GetPlayerObject;
+    internal static delegate* unmanaged<nint, int> IsMultiplayer;
+    private static nint _appManager;
+
+    /// <summary>The server wrapper for the current embedded session.</summary>
+    internal static nint Server
+    {
+        get
+        {
+            nint manager = *(nint*)_appManager;
+            return manager == 0 ? 0 : new CX.Engine.CAppManager(manager).Server;
+        }
+    }
+
+    internal static bool Bind(ExtenderLog log)
+    {
+        if (!OperatingSystem.IsWindows() || ClientBuilds.Current?.Name != "8193.37-17") return false;
+        if (!EngineLayout.Require(log, "EmbeddedDrive", "CNWSObject", "CNWSArea", "CAppManager")) return false;
+        _appManager = SymbolMap.Resolve(SymbolMap.AppManager, log);
+        if (_appManager != EngineLayout.ImageBase + AppManagerRva) return false;
+        AiDrive = Verified(log, "AIActionDrive", 0x3b8b60, 0x1670,
+            "3bbd1c41cd4a955aa9b491c008fb9037e01abc83af73cc772aac3757cc9c2225");
+        DriveUpdate = Verified(log, "DriveUpdateLocation", 0x3d4750, 0x440,
+            "1b4f1e3ac8d9eece9ca638139fb79b1d938b2c07cbf0e30509256bbde2de381f");
+        DirectLine = Verified(log, "TestDirectLine", 0x371d30, 0x4f0,
+            "8ce46214d8f0f93d2be2c1f2348407aeb87a8a551d4b0f511060c19f13e79d71");
+        SafeLocation = Verified(log, "ComputeSafeLocation", 0x36aa90, 0x5c0,
+            "d0943cde372489aaebd3798127ee53a259143f1412fd7c1b975c1a095496a590");
+        PredictWalk = Verified(log, "ClientSideWalkCommand", 0x7fdeb0, 0xc5f,
+            "6ca70f153cf6e29eb7f1228c7fb575e59ca993f6328c1146908b69373bc7a5e3");
+        GetObjectArea = (delegate* unmanaged<nint, nint>)Verified(log, "GetObjectArea", 0x494e80, 0x60,
+            "9d79424f454b3b2654531fba3adafb869852ce8445fb01ec4565efba66354786");
+        FindController = (delegate* unmanaged<nint, uint, nint>)Verified(log, "GetClientObjectByObjectId", 0x55b390, 0x10,
+            "6e4b3af7c901906fe54a3067d0538f9386beef4330174ca4c282a3e4453e479e");
+        nint lookup = Verified(log, "FindClientByObjectId", 0x55f720, 0x80,
+            "d453ad9cbff7a22ab5b10a3ad8ec2a3dd1eb05874384d2ecd07de9f783a1230a");
+        GetPlayerObject = (delegate* unmanaged<nint, nint>)Verified(log, "GetPlayerGameObject", 0x4ba840, 0x30,
+            "f5e594c8dd6516a36aabf321509ae7867d59d14b3043cb86317ed228c722233d");
+        IsMultiplayer = (delegate* unmanaged<nint, int>)Verified(log, "IsMultiplayer", 0x55b630, 0x10,
+            "3c6e443b9446a817ea527beb25fe8b5ea2616104109b4b5fc79204758f6a7f3e");
+
+        return AiDrive != 0 && DriveUpdate != 0 && DirectLine != 0 && SafeLocation != 0 && PredictWalk != 0 &&
+            GetObjectArea != null && FindController != null && lookup != 0 && GetPlayerObject != null && IsMultiplayer != null;
+    }
+
+    private static nint Verified(ExtenderLog log, string name, int rva, int length, string expected)
+    {
+        nint code = EngineLayout.ImageBase + rva;
+        if (EngineLayout.InImage(code) && EngineLayout.InImage(code + length - 1))
+        {
+            string actual = Convert.ToHexStringLower(Sha256.HashData(new ReadOnlySpan<byte>((void*)code, length)));
+            if (actual == expected) return code;
+        }
+        log.Info($"[wcs-host] native code mismatch at {name}");
+        return 0;
+    }
+}
+#endif

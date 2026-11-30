@@ -8,6 +8,7 @@
     <DefineConstants Condition="'$(CXWallCapture)' == 'true'">$(DefineConstants);CX_WALL_CAPTURE</DefineConstants>
     <DefineConstants Condition="'$(CXContactCapture)' == 'true'">$(DefineConstants);CX_CONTACT_CAPTURE</DefineConstants>
     <DefineConstants Condition="'$(CXContactCapture)' == 'true' and '$(CXClearancePreview)' == 'true'">$(DefineConstants);CX_CLEARANCE_PREVIEW</DefineConstants>
+    <DefineConstants Condition="'$(CXContactCapture)' == 'true' and '$(CXClearancePreview)' == 'true' and '$(CXEmbeddedHostTrace)' == 'true'">$(DefineConstants);CX_EMBEDDED_HOST_TRACE</DefineConstants>
     <PublishAot>true</PublishAot>
     <NativeLib>Shared</NativeLib>
     <AssemblyName>cx_managed</AssemblyName>

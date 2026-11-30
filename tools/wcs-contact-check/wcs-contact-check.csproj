@@ -6,6 +6,6 @@
     <DefineConstants>$(DefineConstants);CX_CONTACT_CAPTURE;CX_CLEARANCE_PREVIEW</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../managed/Services/WorldCollision/*.cs" Exclude="../../managed/Services/WorldCollision/WallFrameTrace.cs;../../managed/Services/WorldCollision/PeninsulaClearance.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../../managed/Services/WorldCollision/*.cs" Exclude="../../managed/Services/WorldCollision/WallFrameTrace.cs;../../managed/Services/WorldCollision/PeninsulaClearance.cs;../../managed/Services/WorldCollision/EmbeddedHostDriveTrace.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
