@@ -148,6 +148,25 @@ public static unsafe partial class HitTestCheck
             return o;
         }
 
+#if CX_CONTACT_CAPTURE
+        internal static DbId CameraWall(DbId scene, Vector3 pos, bool aligned, byte cls = 0, bool statics = true)
+        {
+            MeshDef mesh = Cube(.5f, 0);
+            mesh.Indices = new uint[mesh.Faces.Length * 3];
+            for (int i = 0; i < mesh.Faces.Length; i++)
+            {
+                ref FaceDef f = ref mesh.Faces[i];
+                mesh.Indices[3*i] = (uint)f.V0; mesh.Indices[3*i+1] = (uint)f.V1; mesh.Indices[3*i+2] = (uint)f.V2;
+            }
+            if (!aligned) Array.Reverse(mesh.Indices);
+            DbId o = Obj(scene, Model("camera-wall", cls, mesh, NodeKind.TriMesh),
+                pos, Quaternion.Identity, 1f, cls, statics, drawn: mesh);
+            Array.Resize(ref _objs, _objs.Length + 1);
+            _objs[^1] = o;
+            return o;
+        }
+#endif
+
         private static DbId NewScene()
         {
             DbId s = SceneDb.Scenes.Alloc();

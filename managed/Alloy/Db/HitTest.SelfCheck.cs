@@ -61,9 +61,59 @@ public static unsafe partial class HitTestCheck
         ok &= MergedHead(log);
         ok &= ThroughWater(log);
         ok &= OneWalkmeshPerCell(log);
+#if CX_CONTACT_CAPTURE
+        ok &= CameraGeometry(log);
+#endif
         ok &= Bench(log);
         log.Info(ok ? "HitTest.SelfCheck: passed" : "HitTest.SelfCheck: see failures above");
     }
+
+#if CX_CONTACT_CAPTURE
+    private static bool CameraGeometry(ExtenderLog log)
+    {
+        var w = Fixture.Build();
+        DbId rider = default;
+        try
+        {
+            // Cube nearest face y=9.5, near quad starts y=10.9.
+            DbId wall = Fixture.CameraWall(w.Scene, new(299.3f,9f,1f), true);
+            DbId fallback = Fixture.CameraWall(w.Scene, new(299.3f,7f,1f), false);
+            DbId creature = Fixture.CameraWall(w.Scene, new(299.8f,10f,1f), true, HitTest.ClassCharacter);
+            rider = Fixture.CameraWall(w.Scene, new(299.8f,10f,1f), true);
+            SceneDb.SetAttachTo(rider.Index, creature);
+            _ = Fixture.CameraWall(w.Scene, new(299.8f,10f,1f), true, statics:false);
+            Vector3 eye = new(300.1f,11f,1f);
+            Span<Vector3> q = stackalloc Vector3[4] {
+                new(299.7f,10.9f,.8f),new(300.5f,10.9f,.8f),
+                new(300.5f,10.9f,1.2f),new(299.7f,10.9f,1.2f) };
+            if (!CX.Services.WorldCollision.CameraEnvelope.TryCreate(eye,q,out var envelope))
+                return Fail(log,"camera geometry invalid fixture");
+            var delta = new Vector3(0,-5,0);
+            var r = CX.Services.WorldCollision.CameraWorldGeometry.Sweep(w.Scene,envelope,delta);
+            if (!r.Complete || r.Contact != CX.Services.WorldCollision.EnvelopeContact.Impact ||
+                r.Object != wall || MathF.Abs(r.Fraction-.28f)>1e-4f || r.FallbackParts<1)
+                return Fail(log,$"camera geometry expected nearest static wall, got {r}");
+            SceneDb.PartEnabled[SceneDb.ObjPartFirst[wall.Index]] = false;
+            r = CX.Services.WorldCollision.CameraWorldGeometry.Sweep(w.Scene,envelope,delta);
+            if (!r.Complete || r.Object != fallback || MathF.Abs(r.Fraction-.68f)>1e-4f)
+                return Fail(log,$"camera geometry expected fallback draw triangles, got {r}");
+            SceneDb.PartEnabled[SceneDb.ObjPartFirst[fallback.Index]] = false;
+            r = CX.Services.WorldCollision.CameraWorldGeometry.Sweep(w.Scene,envelope,delta);
+            if (!r.Complete || r.Contact != CX.Services.WorldCollision.EnvelopeContact.Clear)
+                return Fail(log,$"camera geometry admitted character, attachment or non-static object: {r}");
+            Span<int> tiny = stackalloc int[1];
+            HitGrid.QueryBox(new(299,6,0),new(301,12,2),tiny,out bool complete);
+            if (complete) return Fail(log,"camera geometry candidate truncation not reported");
+            log.Info("WCS_CAMERA_WORLD_GEOMETRY_SELFCHECK_PASS");
+            return true;
+        }
+        finally
+        {
+            if (SceneDb.Objects.Valid(rider)) SceneDb.SetAttachTo(rider.Index, default);
+            Fixture.Tear();
+        }
+    }
+#endif
 
     private static bool Fail(ExtenderLog log, string what)
     { log.Info("HitTest.SelfCheck: FAILED -- " + what); return false; }

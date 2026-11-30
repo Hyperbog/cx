@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - 'managed/Services/WorldCollision/**'
+      - 'managed/Alloy/Db/HitGrid.cs'
+      - 'managed/Alloy/Db/HitTest.Fixture.cs'
+      - 'managed/Alloy/Db/HitTest.SelfCheck.cs'
+      - 'tools/wcs-contact-check/**'
       - '.github/workflows/wcs-contact-compile.yml'
 permissions:
   contents: read

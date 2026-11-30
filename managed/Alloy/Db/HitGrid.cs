@@ -212,6 +212,41 @@ public static class HitGrid
         return n;
     }
 
+#if CX_CONTACT_CAPTURE
+    // Volume broadphase: a diagonal segment cannot cover the other two corners
+    // of a swept rectangle. Share the existing index, stamps and oversize list.
+    internal static int QueryBox(Vector3 lo, Vector3 hi, Span<int> candidates, out bool complete)
+    {
+        complete = false;
+        if (!float.IsFinite(lo.X) || !float.IsFinite(lo.Y) || !float.IsFinite(hi.X) ||
+            !float.IsFinite(hi.Y) || lo.X > hi.X || lo.Y > hi.Y ||
+            MathF.Abs(lo.X) > 1e8f || MathF.Abs(lo.Y) > 1e8f ||
+            MathF.Abs(hi.X) > 1e8f || MathF.Abs(hi.Y) > 1e8f) return 0;
+        int x0 = Cell(lo.X), x1 = Cell(hi.X), y0 = Cell(lo.Y), y1 = Cell(hi.Y);
+        if (((long)x1 - x0 + 1) * ((long)y1 - y0 + 1) > MaxQuery) return 0;
+        unchecked { _stampNow++; }
+        if (_stampNow == 0) { Array.Clear(_stamp); _stampNow = 1; }
+        int stamp = _stampNow, n = 0;
+        foreach (int o in _oversize.AsSpan(0, _oversizeN))
+        {
+            if (n == candidates.Length) { Truncated++; return n; }
+            if (_stamp[o] == stamp) continue;
+            _stamp[o] = stamp;
+            candidates[n++] = o;
+        }
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                n = Gather(x, y, stamp, candidates, n);
+                // Gather cannot distinguish an exact fill from a lost candidate.
+                // Conservatively report incomplete even on an exact fill.
+                if (n == candidates.Length) { Truncated++; return n; }
+            }
+        complete = true;
+        return n;
+    }
+#endif
+
     /// <summary>Append one cell's chain. Only this cell is needed: an object is filed into EVERY cell its
     /// bounds overlap, so a neighbour sweep would only re-find what the DDA visits next.</summary>
     private static int Gather(int cx, int cy, int stamp, Span<int> candidates, int n)
