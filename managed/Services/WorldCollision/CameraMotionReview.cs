@@ -20,7 +20,7 @@ internal static class CameraMotionReview
     private static Solve? _solve;
     private static Sample? _sample;
     private static ulong _epoch;
-    private static long _nextLog;
+    private static long _nextLog, _nextSummary;
     private static long _published, _rejected;
     private static string? _lastStatus, _lastHistory;
     private static readonly CameraPoseHistory History = new();
@@ -63,6 +63,12 @@ internal static class CameraMotionReview
     {
         var s = _solve;
         _solve = null;
+        long flushTick=Environment.TickCount64;
+        if(flushTick>=_nextSummary)
+        {
+            _nextSummary=flushTick+1000;
+            EmbeddedHostDriveTrace.FlushMotionStatistics(flushTick);
+        }
         // Every eligible frame produces a fresh pose and geometry. The old
         // publication remains readable during construction, not during a
         // failed/missing solve. No timer-driven null gap or unchecked reuse.

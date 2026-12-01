@@ -15,11 +15,7 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
     private static bool _ready;
     private static long _sequence;
     private static int _lines;
-#if CX_CAMERA_MOTION_REVIEW
-    private const int LineLimit = 32768;
-#else
-    private const int LineLimit = 2048;
-#endif
+    private const int LineLimit = 2048; // legacy and exceptional messages only
     private const long LeaseMs = 250;
     private static ClientArea? _area;
     [ThreadStatic] private static ClientDrive _client;
@@ -204,7 +200,7 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         }
 #elif CX_CAMERA_MOTION_REVIEW
         var path = new CNWSCreature(actor).DrivePath;
-        if (!path.IsNull && path.WaypointComponents == 2 && path.Waypoints != 0 && CanLog)
+        if (!path.IsNull && path.WaypointComponents == 2 && path.Waypoints != 0)
         {
             Vector2 goal = *(Vector2*)path.Waypoints;
             Observe(scope.Motion,"host_active_leg_xy_root_z",scope.Sequence,start,start,new(goal,start.Z),-1);
@@ -339,16 +335,38 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
 #endif
 
 #if CX_CAMERA_MOTION_REVIEW
+    private static readonly string[] MotionPhases=["client_request","client_chosen","client_line",
+        "host_line_xy_root_z","host_active_leg_xy_root_z","host_step","host_recovery"];
+    private static readonly CameraMotionStatistics[] MotionStats=Array.ConvertAll(MotionPhases,
+        static _=>new CameraMotionStatistics());
+
+    internal static void FlushMotionStatistics(long now)
+    {
+        for(int i=0;i<MotionStats.Length;i++)
+            if(MotionStats[i].Flush(now) is { } summary)
+                _log?.Info($"[wcs-motion-summary] phase={MotionPhases[i]} {summary}");
+    }
+
     private static void Observe(CameraMotionReview.Sample? sample,string phase,long seq,
         Vector3 actual,Vector3 start,Vector3 end,long native)
     {
-        if (!CanLog) return;
+        int i=Array.IndexOf(MotionPhases,phase);
+        if(i<0) return;
+        var stats=MotionStats[i];
+        long now=Environment.TickCount64;
         try
         {
-            var r = CameraMotionReview.Decide(sample,actual,start,end);
-            Write(FormattableString.Invariant($"event=motion_review phase={phase} n={seq} epoch={sample?.Owner.Epoch ?? 0} frame={sample?.Frame ?? -1} native={native} actual={actual} start={start} end={end} decision={r.Decision} reason={r.Reason ?? "none"} suggested={r.Endpoint}"));
+            long t=System.Diagnostics.Stopwatch.GetTimestamp();
+            var r=CameraMotionReview.Decide(sample,actual,start,end);
+            double us=(System.Diagnostics.Stopwatch.GetTimestamp()-t)*1000000d/System.Diagnostics.Stopwatch.Frequency;
+            if(stats.Record(now,sample?.Frame??-1,sample?.Owner.Epoch??0,native,actual,start,end,r,us) is { } summary)
+                _log?.Info($"[wcs-motion-summary] phase={phase} n={seq} {summary}");
         }
-        catch (Exception ex) { Write($"event=motion_review phase={phase} error={ex.GetType().Name}"); }
+        catch(Exception ex)
+        {
+            if(stats.Error(now) is { } summary)
+                _log?.Info($"[wcs-motion-summary] phase={phase} error={ex.GetType().Name} {summary}");
+        }
     }
 #endif
 

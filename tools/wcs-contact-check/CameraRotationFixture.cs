@@ -23,7 +23,7 @@ internal static class CameraRotationFixture
             "both endpoints clear");
         Expect(a.SweepPose(b,wall)==PoseSweep.Contact,"interior angular collision");
         Expect(b.SweepPose(a,wall)==PoseSweep.Contact,"reverse angular collision");
-        var awayA=Pose(155,eye),awayB=Pose(205,eye);
+        var awayA=Pose(155,eye); var awayB=Pose(205,eye);
         Expect(awayA.SweepPose(awayB,wall)==PoseSweep.Clear,"safe turn within old sphere bound");
         Expect(awayA.SweepPose(Pose(205,eye+new Vector3(.1f,0,0)),wall)==PoseSweep.Clear,
             "turn with translation");
