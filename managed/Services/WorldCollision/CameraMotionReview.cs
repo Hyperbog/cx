@@ -82,6 +82,7 @@ internal static class CameraMotionReview
         long start = Stopwatch.GetTimestamp();
         string status = "view_unverified", history = "unavailable";
         long referenceFrame=-1;
+        int contacts=0; bool evidenceLost=false;
         try
         {
             var scope = JumpTerrainRules.Scope(CameraService.Module(),s.Player);
@@ -103,6 +104,7 @@ internal static class CameraMotionReview
                 var resolved=History.Observe(new(s.Player,s.Area,s.ActorId,s.AreaId,s.Scene.Value),
                     frame.Index,now,window);
                 history=resolved.Status; referenceFrame=resolved.ReferenceFrame;
+                contacts=resolved.OutstandingContacts; evidenceLost=resolved.LocalEvidenceLost;
                 Volatile.Write(ref _sample,new Sample(s.Player,s.Area,owner,frame.Index,resolved.Window));
                 status="published";
                 return;
@@ -116,7 +118,7 @@ internal static class CameraMotionReview
             if (now >= _nextLog || status!=_lastStatus || history!=_lastHistory)
             {
                 _nextLog=now+250; _lastStatus=status; _lastHistory=history;
-                s.Log.Info(FormattableString.Invariant($"[wcs-motion-view] frame={frame.Index} epoch={_epoch} status={status} history={history} reference_frame={referenceFrame} published={_published} rejected={_rejected} root={s.Root} eye={s.Eye} capture_us={(Stopwatch.GetTimestamp()-start)*1000000d/Stopwatch.Frequency:F1}"));
+                s.Log.Info(FormattableString.Invariant($"[wcs-motion-view] frame={frame.Index} epoch={_epoch} status={status} history={history} reference_frame={referenceFrame} local_contacts={contacts} local_evidence_lost={evidenceLost} published={_published} rejected={_rejected} root={s.Root} eye={s.Eye} capture_us={(Stopwatch.GetTimestamp()-start)*1000000d/Stopwatch.Frequency:F1}"));
             }
         }
     }

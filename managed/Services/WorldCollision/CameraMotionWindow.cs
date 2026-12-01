@@ -100,6 +100,25 @@ internal sealed class CameraMotionWindow
         return null;
     }
 
+    // Examine the adjacent observed segment, not the increasingly distant
+    // historical anchor. Every possibly touched triangle must be accounted
+    // for; missing coverage or an unknown side cannot silently clear an episode.
+    internal bool TraceLocal(in CameraEnvelope previous,CameraContactEpisode episode)
+    {
+        if (!previous.TryBridgeBounds(_envelope,out var delta,out var lo,out var hi,out bool fixedShape) ||
+            !Contains(_lo,_hi,lo,hi)) return false;
+        int budget=2048;
+        foreach (var t in _triangles)
+        {
+            if (!Touches(t,lo,hi)) continue;
+            bool clear=fixedShape
+                ? previous.SweepTriangle(t.A,t.B,t.C,delta,out _)==EnvelopeContact.Clear
+                : previous.SweepPose(_envelope,t,ref budget)==PoseSweep.Clear;
+            if (!clear && !episode.Record(previous,t)) return false;
+        }
+        return true;
+    }
+
     // New immutable wrapper, sharing only the already-owned triangle array.
     // A reference outside this publication's geometry cannot authorize escape.
     internal CameraMotionWindow WithHistory(CameraEnvelope? reference,bool continuous)

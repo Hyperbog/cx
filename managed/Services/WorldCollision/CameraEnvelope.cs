@@ -177,11 +177,22 @@ internal readonly partial struct CameraEnvelope
     // and nearest exit distance are not reliable evidence of that side.
     internal ContactDirection DirectionFromClearSide(Vector3 a, Vector3 b, Vector3 c, Vector3 delta)
     {
+        if (!FiniteWallFace.Finite(delta)) return ContactDirection.Unknown;
+        int side=ClearSide(a,b,c);
+        if (side==0) return ContactDirection.Unknown;
+        Vector3 n=Vector3.Normalize(Vector3.Cross(b-a,c-a));
+        double travel=side*Dot(delta,n);
+        return travel<0d ? ContactDirection.Inward : travel>0d ? ContactDirection.Retreat : ContactDirection.Tangent;
+    }
+
+    // Signed side is meaningful only for an envelope wholly off the plane.
+    internal int ClearSide(Vector3 a,Vector3 b,Vector3 c)
+    {
         if (!Valid || !FiniteWallFace.Finite(a) || !FiniteWallFace.Finite(b) ||
-            !FiniteWallFace.Finite(c) || !FiniteWallFace.Finite(delta)) return ContactDirection.Unknown;
+            !FiniteWallFace.Finite(c)) return 0;
         Vector3 n = Vector3.Cross(b-a,c-a);
         float length = n.Length();
-        if (!float.IsFinite(length) || length <= AxisTolerance) return ContactDirection.Unknown;
+        if (!float.IsFinite(length) || length <= AxisTolerance) return 0;
         n /= length;
         Span<Vector3> p = stackalloc Vector3[5];
         Vertices(p);
@@ -194,11 +205,7 @@ internal readonly partial struct CameraEnvelope
         }
         // A reference merely clear of a finite triangle but straddling its
         // infinite plane cannot establish a side. No tolerance permits inward drift.
-        double side = min > ShapeTolerance ? 1d : max < -ShapeTolerance ? -1d : 0d;
-        if (side == 0d) return ContactDirection.Unknown;
-        double travel = side*Dot(delta,n);
-        return travel < 0d ? ContactDirection.Inward :
-            travel > 0d ? ContactDirection.Retreat : ContactDirection.Tangent;
+        return min > ShapeTolerance ? 1 : max < -ShapeTolerance ? -1 : 0;
     }
 
     private static double Dot(Vector3 a, Vector3 b) =>

@@ -61,8 +61,63 @@ internal static class CameraHistoryFixture
         // This declared arc rotates away while the eye approaches, remaining
         // clear despite the old spherical broadphase overlapping the wall.
         Expect(nearWindow.BridgeFailure(e)==null,"near-wall clear turn and translation");
+        LocalRecovery(e,owner,identity);
         Console.WriteLine("WCS_CAMERA_HISTORY_SELFCHECK_PASS");
     }
+    private static void LocalRecovery(CameraEnvelope e,MotionOwner owner,CameraHistoryOwner identity)
+    {
+        // The straight anchor-to-current chord crosses a second finite wall.
+        // The actual consecutive path skirts that wall while retreating from
+        // the first. Local contact history must recover without the old box.
+        MotionTriangle floorWall=new(new(-4,0,-1),new(4,0,-1),new(0,0,4));
+        MotionTriangle divider=new(new(.5f,.2f,-1),new(.5f,2,-1),new(.5f,1,4));
+        MotionTriangle[] walls=[floorWall,divider];
+        var h=new CameraPoseHistory();
+        CameraHistoryResult Step(long frame,float x,float y)
+        {
+            Expect(e.TryTranslate(new(x,y-1,0),out var pose),"local pose");
+            // Deliberately shrink capture around each local observation.
+            Vector3 lo=new(x-.7f,y-.7f,-2),hi=new(x+.7f,y+.7f,5);
+            return h.Observe(identity,frame,frame*10,
+                CameraMotionWindow.Create(owner,frame*10,pose,new(x,y,0),lo,hi,walls,true)!);
+        }
+        Expect(Step(1,0,.4f).Status=="bootstrap_clear","local bootstrap");
+        Expect(Step(2,0,.05f).Status=="contact_retained","local contact");
+        Step(3,.3f,.05f); Step(4,.6f,.05f); Step(5,.9f,.05f);
+        var recover=Step(6,.9f,.4f);
+        Expect(recover.Status=="local_reconnected" && recover.ReferenceFrame==6,
+            "recover after local retreat beyond anchor coverage");
+        Expect(Step(7,1.1f,.4f).Status=="continuous_clear","advance recovered reference");
+
+        // An adjacent coplanar triangle with reversed winding can inherit
+        // the known side while the camera already straddles the seam.
+        var ledger=new CameraContactEpisode();
+        MotionTriangle a=new(new(-1,0,0),new(1,0,0),new(-1,0,2));
+        MotionTriangle b=new(new(1,0,0),new(-1,0,2),new(1,0,2));
+        Expect(ledger.Record(e,a),"initial ledger side");
+        Expect(e.TryTranslate(new(0,-.95f,0),out var intersecting),"seam pose");
+        Expect(ledger.Record(intersecting,b) && ledger.Count==2,"coplanar seam side");
+        Expect(!ledger.Resolve(intersecting),"overlap cannot discharge");
+        Expect(ledger.Resolve(e),"both seam triangles discharged on original side");
+        // A shared edge at a crease does not justify guessing a side.
+        ledger.Reset();
+        MotionTriangle seed=new(new(0,0,0),new(0,0,2),new(1,0,0));
+        MotionTriangle crease=new(seed.A,seed.B,new(0,1,0));
+        Expect(ledger.Record(e,seed),"crease seed");
+        Expect(!ledger.Record(intersecting,crease),"no side inheritance across crease");
+        // A complete crossing stays unresolved even after traveling outside
+        // the old anchor box; never reset solely for distance or elapsed time.
+        h=new CameraPoseHistory();
+        Step(1,0,.4f); Step(2,0,.05f); Step(3,0,-.2f);
+        var far=Step(4,0,-.5f);
+        Expect(far.ReferenceFrame==1 && far.Status!="local_reconnected","opposite side cannot reseed");
+        // A missing observation cannot be repaired by an unrelated local pose.
+        h=new CameraPoseHistory();
+        Step(1,0,.4f); Step(2,0,.05f); h.Gap();
+        Step(4,.3f,.05f); Step(5,.6f,.05f); Step(6,.9f,.05f);
+        Expect(Step(7,.9f,.4f).ReferenceFrame==1,"gap cannot authorize local recovery");
+    }
+
     private static void Expect(bool pass,string label)
     {
         if (!pass) throw new InvalidOperationException("Camera history: "+label);
