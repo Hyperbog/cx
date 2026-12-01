@@ -6,7 +6,7 @@ namespace CX.Services.WorldCollision;
 
 internal readonly record struct MotionTriangle(Vector3 A, Vector3 B, Vector3 C);
 internal readonly record struct MotionOwner(uint Actor, uint Area, ulong Epoch);
-internal enum MotionDecision { Pending, Clear, Limited, InitialContact }
+internal enum MotionDecision { Pending, Clear, Limited, InitialContact, ContactEscape }
 internal readonly record struct MotionResult(MotionDecision Decision, Vector3 Endpoint, string? Reason = null);
 
 // Immutable by-value geometry across the client/host thread boundary.
@@ -21,17 +21,21 @@ internal sealed class CameraMotionWindow
     private readonly MotionOwner _owner;
     private readonly long _tick;
     private readonly CameraEnvelope _envelope;
+    private readonly CameraEnvelope? _clearReference;
     private readonly Vector3 _root, _lo, _hi;
 
     private CameraMotionWindow(MotionOwner owner, long tick, CameraEnvelope envelope,
-        Vector3 root, Vector3 lo, Vector3 hi, ReadOnlySpan<MotionTriangle> triangles)
+        Vector3 root, Vector3 lo, Vector3 hi, ReadOnlySpan<MotionTriangle> triangles,
+        CameraEnvelope? clearReference)
     {
         _owner = owner; _tick = tick; _envelope = envelope; _root = root;
         _lo = lo; _hi = hi; _triangles = triangles.ToArray();
+        _clearReference = clearReference;
     }
 
     internal static CameraMotionWindow? Create(MotionOwner owner, long tick, CameraEnvelope envelope,
-        Vector3 root, Vector3 lo, Vector3 hi, ReadOnlySpan<MotionTriangle> triangles, bool complete)
+        Vector3 root, Vector3 lo, Vector3 hi, ReadOnlySpan<MotionTriangle> triangles, bool complete,
+        CameraEnvelope? clearReference = null)
     {
         if (!complete || owner.Actor == 0 || owner.Area == 0 || owner.Epoch == 0 || tick < 0 ||
             triangles.Length > MaxTriangles || !FiniteWallFace.Finite(root) ||
@@ -40,7 +44,19 @@ internal sealed class CameraMotionWindow
         foreach (var t in triangles)
             if (!FiniteWallFace.Finite(t.A) || !FiniteWallFace.Finite(t.B) || !FiniteWallFace.Finite(t.C) ||
                 !(Vector3.Cross(t.B-t.A,t.C-t.A).LengthSquared() > 1e-14f)) return null;
-        return new(owner, tick, envelope, root, lo, hi, triangles);
+        // Recheck the supplied historical pose against this exact geometry
+        // and coverage. Invalid evidence does not invalidate ordinary sweeps,
+        // but can never authorize escape. The live publisher must separately
+        // attest provenance, identity and continuity before supplying it.
+        if (clearReference is { } reference)
+        {
+            if (!reference.TrySweptBounds(Vector3.Zero,out var rlo,out var rhi) ||
+                !Contains(lo,hi,rlo,rhi)) clearReference=null;
+            else foreach (var t in triangles)
+                if (reference.SweepTriangle(t.A,t.B,t.C,Vector3.Zero,out _) != EnvelopeContact.Clear)
+                { clearReference=null; break; }
+        }
+        return new(owner, tick, envelope, root, lo, hi, triangles, clearReference);
     }
 
     // Only a fully covered, current sweep can authorize a candidate. Evaluate
@@ -57,11 +73,18 @@ internal sealed class CameraMotionWindow
         if (a.Decision == MotionDecision.Pending) return a with { Endpoint=start };
         if (b.Decision == MotionDecision.Pending) return b;
         if (a.Decision == MotionDecision.InitialContact || b.Decision == MotionDecision.InitialContact)
-            return new(MotionDecision.InitialContact, start);
+            return new(MotionDecision.InitialContact,start,
+                a.Decision == MotionDecision.InitialContact ? a.Reason : b.Reason);
         // A limited endpoint computed from a different origin may be off the
         // native requested segment. Refuse instead of inventing a redirect.
         if (actual != start && (a.Decision == MotionDecision.Limited || b.Decision == MotionDecision.Limited))
             return new(MotionDecision.Limited, start);
+        if (a.Decision == MotionDecision.ContactEscape || b.Decision == MotionDecision.ContactEscape)
+        {
+            if (b.Decision == MotionDecision.Limited) return b;
+            return new(MotionDecision.ContactEscape,end,
+                a.Reason=="retreat" || b.Reason=="retreat" ? "retreat" : "tangent");
+        }
         return b;
     }
 
@@ -73,18 +96,31 @@ internal sealed class CameraMotionWindow
             !moved.TrySweptBounds(delta, out var lo, out var hi)) return pending;
         if (!Contains(_lo,_hi,lo,hi)) return new(MotionDecision.Pending,start,"outside_coverage");
         float fraction = 1f;
-        bool impact = false, initial = false;
+        bool impact = false, initial = false, retreat = false;
+        string? hold = null;
         foreach (var t in _triangles)
         {
             Vector3 a=Vector3.Min(t.A,Vector3.Min(t.B,t.C)), b=Vector3.Max(t.A,Vector3.Max(t.B,t.C));
             if (lo.X>b.X || hi.X<a.X || lo.Y>b.Y || hi.Y<a.Y || lo.Z>b.Z || hi.Z<a.Z) continue;
             var hit = moved.SweepTriangle(t.A,t.B,t.C,delta,out float f);
             if (hit == EnvelopeContact.Invalid) return pending;
-            if (hit == EnvelopeContact.InitialContact) initial = true;
+            if (hit == EnvelopeContact.InitialContact)
+            {
+                initial = true;
+                ContactDirection direction = _clearReference?.DirectionFromClearSide(t.A,t.B,t.C,delta)
+                    ?? ContactDirection.Unknown;
+                if (direction == ContactDirection.Unknown) hold ??= "unknown_clear_side";
+                else if (direction == ContactDirection.Inward) hold = "inward_contact";
+                else if (direction == ContactDirection.Retreat) retreat = true;
+            }
             if (hit == EnvelopeContact.Impact) { impact = true; fraction = MathF.Min(fraction,f); }
         }
-        if (initial) return new(MotionDecision.InitialContact,start);
-        if (!impact) return new(MotionDecision.Clear,end);
+        // Every initial contact must be non-worsening. Even a safe escape
+        // remains subject to new finite-triangle impacts along its path.
+        if (hold != null) return new(MotionDecision.InitialContact,start,hold);
+        if (!impact) return initial
+            ? new(MotionDecision.ContactEscape,end,retreat ? "retreat" : "tangent")
+            : new(MotionDecision.Clear,end);
         float length = delta.Length();
         if (!float.IsFinite(length) || length <= 0f) return pending;
         // Stop short of contact without changing direction or moving the root.

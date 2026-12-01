@@ -5,6 +5,7 @@ using System.Numerics;
 namespace CX.Services.WorldCollision;
 
 internal enum EnvelopeContact { Invalid, Clear, InitialContact, Impact }
+internal enum ContactDirection { Unknown, Inward, Tangent, Retreat }
 
 // A finite convex pyramid: the actual camera eye and the four ordered near-plane
 // corners. No character, equipment, appearance or tileset dimensions enter here.
@@ -147,6 +148,35 @@ internal readonly struct CameraEnvelope
         if (exit < 0d || enter > 1d || enter > exit) return EnvelopeContact.Clear;
         fraction = (float)Math.Clamp(enter, 0d, 1d);
         return EnvelopeContact.Impact;
+    }
+
+    // Only a previously verified clear envelope can establish which side
+    // of a two-sided rendered triangle is safe. Winding, current eye, root
+    // and nearest exit distance are not reliable evidence of that side.
+    internal ContactDirection DirectionFromClearSide(Vector3 a, Vector3 b, Vector3 c, Vector3 delta)
+    {
+        if (!Valid || !FiniteWallFace.Finite(a) || !FiniteWallFace.Finite(b) ||
+            !FiniteWallFace.Finite(c) || !FiniteWallFace.Finite(delta)) return ContactDirection.Unknown;
+        Vector3 n = Vector3.Cross(b-a,c-a);
+        float length = n.Length();
+        if (!float.IsFinite(length) || length <= AxisTolerance) return ContactDirection.Unknown;
+        n /= length;
+        Span<Vector3> p = stackalloc Vector3[5];
+        Vertices(p);
+        double baseDistance = Dot(_eye-a,n);
+        double min = double.PositiveInfinity, max = double.NegativeInfinity;
+        foreach (Vector3 v in p)
+        {
+            double d = baseDistance + Dot(v,n);
+            min = Math.Min(min,d); max = Math.Max(max,d);
+        }
+        // A reference merely clear of a finite triangle but straddling its
+        // infinite plane cannot establish a side. No tolerance permits inward drift.
+        double side = min > ShapeTolerance ? 1d : max < -ShapeTolerance ? -1d : 0d;
+        if (side == 0d) return ContactDirection.Unknown;
+        double travel = side*Dot(delta,n);
+        return travel < 0d ? ContactDirection.Inward :
+            travel > 0d ? ContactDirection.Retreat : ContactDirection.Tangent;
     }
 
     private static double Dot(Vector3 a, Vector3 b) =>
