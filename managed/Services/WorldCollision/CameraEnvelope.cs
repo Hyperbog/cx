@@ -106,6 +106,27 @@ internal readonly struct CameraEnvelope
         return FiniteWallFace.Finite(lo) && FiniteWallFace.Finite(hi);
     }
 
+    // Bridge between sampled poses. Exact for a fixed shape translated along
+    // the eye segment; otherwise a conservative box enclosing a swept eye
+    // sphere with the largest endpoint corner reach. The latter can refuse a
+    // safe turn, but must not be treated as a precise rotational sweep.
+    internal bool TryBridgeBounds(in CameraEnvelope next, out Vector3 delta,
+        out Vector3 lo,out Vector3 hi,out bool fixedShape)
+    {
+        delta=next._eye-_eye; lo=hi=default;
+        fixedShape=_a==next._a && _b==next._b && _c==next._c && _d==next._d;
+        if (!Valid || !next.Valid || !FiniteWallFace.Finite(delta)) return false;
+        if (fixedShape) return TrySweptBounds(delta,out lo,out hi);
+        float r=MathF.Sqrt(MathF.Max(RadiusSquared(),next.RadiusSquared()));
+        if (!float.IsFinite(r)) return false;
+        Vector3 pad=new(r+.0001f);
+        lo=Vector3.Min(_eye,next._eye)-pad; hi=Vector3.Max(_eye,next._eye)+pad;
+        return FiniteWallFace.Finite(lo) && FiniteWallFace.Finite(hi);
+    }
+
+    private float RadiusSquared() => MathF.Max(MathF.Max(_a.LengthSquared(),_b.LengthSquared()),
+        MathF.Max(_c.LengthSquared(),_d.LengthSquared()));
+
     // Continuous separating-axis test: translate the whole pyramid by delta
     // over t in [0,1] against one finite, stationary, two-sided triangle.
     // Face normals of both shapes and all edge cross-products are sufficient

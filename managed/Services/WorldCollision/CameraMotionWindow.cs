@@ -22,15 +22,20 @@ internal sealed class CameraMotionWindow
     private readonly long _tick;
     private readonly CameraEnvelope _envelope;
     private readonly CameraEnvelope? _clearReference;
+    private readonly bool _historyUnverified;
     private readonly Vector3 _root, _lo, _hi;
 
     private CameraMotionWindow(MotionOwner owner, long tick, CameraEnvelope envelope,
         Vector3 root, Vector3 lo, Vector3 hi, ReadOnlySpan<MotionTriangle> triangles,
         CameraEnvelope? clearReference)
+        : this(owner,tick,envelope,root,lo,hi,triangles.ToArray(),clearReference,false) { }
+
+    private CameraMotionWindow(MotionOwner owner,long tick,CameraEnvelope envelope,Vector3 root,
+        Vector3 lo,Vector3 hi,MotionTriangle[] triangles,CameraEnvelope? clearReference,bool historyUnverified)
     {
-        _owner = owner; _tick = tick; _envelope = envelope; _root = root;
-        _lo = lo; _hi = hi; _triangles = triangles.ToArray();
-        _clearReference = clearReference;
+        _owner=owner; _tick=tick; _envelope=envelope; _root=root;
+        _lo=lo; _hi=hi; _triangles=triangles; _clearReference=clearReference;
+        _historyUnverified=historyUnverified;
     }
 
     internal static CameraMotionWindow? Create(MotionOwner owner, long tick, CameraEnvelope envelope,
@@ -59,6 +64,38 @@ internal sealed class CameraMotionWindow
         return new(owner, tick, envelope, root, lo, hi, triangles, clearReference);
     }
 
+    internal CameraEnvelope Pose => _envelope;
+
+    internal bool IsClear(in CameraEnvelope pose)
+    {
+        if (!pose.TrySweptBounds(Vector3.Zero,out var lo,out var hi) || !Contains(_lo,_hi,lo,hi))
+            return false;
+        foreach (var t in _triangles)
+            if (Touches(t,lo,hi) && pose.SweepTriangle(t.A,t.B,t.C,Vector3.Zero,out _)!=EnvelopeContact.Clear)
+                return false;
+        return true;
+    }
+
+    internal string? BridgeFailure(in CameraEnvelope reference)
+    {
+        if (!reference.TryBridgeBounds(_envelope,out var delta,out var lo,out var hi,out bool fixedShape) ||
+            !Contains(_lo,_hi,lo,hi)) return "bridge_coverage";
+        foreach (var t in _triangles)
+        {
+            if (!Touches(t,lo,hi)) continue;
+            if (!fixedShape) return "rotation_bound_contact";
+            if (reference.SweepTriangle(t.A,t.B,t.C,delta,out _)!=EnvelopeContact.Clear)
+                return "bridge_contact";
+        }
+        return null;
+    }
+
+    // New immutable wrapper, sharing only the already-owned triangle array.
+    // A reference outside this publication's geometry cannot authorize escape.
+    internal CameraMotionWindow WithHistory(CameraEnvelope? reference,bool continuous)
+        => new(_owner,_tick,_envelope,_root,_lo,_hi,_triangles,
+            reference is { } p && IsClear(p) ? p : null,!continuous);
+
     // Only a fully covered, current sweep can authorize a candidate. Evaluate
     // the actual root and the native path start independently; neither a stale
     // path origin nor an initial overlap can be silently declared safe.
@@ -75,6 +112,10 @@ internal sealed class CameraMotionWindow
         if (a.Decision == MotionDecision.InitialContact || b.Decision == MotionDecision.InitialContact)
             return new(MotionDecision.InitialContact,start,
                 a.Decision == MotionDecision.InitialContact ? a.Reason : b.Reason);
+        if (_historyUnverified &&
+            (a.Decision is MotionDecision.Clear or MotionDecision.Limited) &&
+            (b.Decision is MotionDecision.Clear or MotionDecision.Limited))
+            return new(MotionDecision.Pending,start,"history_unverified");
         // A limited endpoint computed from a different origin may be off the
         // native requested segment. Refuse instead of inventing a redirect.
         if (actual != start && (a.Decision == MotionDecision.Limited || b.Decision == MotionDecision.Limited))
@@ -100,8 +141,7 @@ internal sealed class CameraMotionWindow
         string? hold = null;
         foreach (var t in _triangles)
         {
-            Vector3 a=Vector3.Min(t.A,Vector3.Min(t.B,t.C)), b=Vector3.Max(t.A,Vector3.Max(t.B,t.C));
-            if (lo.X>b.X || hi.X<a.X || lo.Y>b.Y || hi.Y<a.Y || lo.Z>b.Z || hi.Z<a.Z) continue;
+            if (!Touches(t,lo,hi)) continue;
             var hit = moved.SweepTriangle(t.A,t.B,t.C,delta,out float f);
             if (hit == EnvelopeContact.Invalid) return pending;
             if (hit == EnvelopeContact.InitialContact)
@@ -125,6 +165,12 @@ internal sealed class CameraMotionWindow
         if (!float.IsFinite(length) || length <= 0f) return pending;
         // Stop short of contact without changing direction or moving the root.
         return new(MotionDecision.Limited,start + delta * MathF.Max(0f,fraction-Margin/length));
+    }
+
+    private static bool Touches(in MotionTriangle t,Vector3 lo,Vector3 hi)
+    {
+        Vector3 a=Vector3.Min(t.A,Vector3.Min(t.B,t.C)), b=Vector3.Max(t.A,Vector3.Max(t.B,t.C));
+        return lo.X<=b.X && hi.X>=a.X && lo.Y<=b.Y && hi.Y>=a.Y && lo.Z<=b.Z && hi.Z>=a.Z;
     }
 
     private static bool Contains(Vector3 lo, Vector3 hi, Vector3 a, Vector3 b) =>

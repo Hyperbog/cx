@@ -22,7 +22,8 @@ internal static class CameraMotionReview
     private static ulong _epoch;
     private static long _nextLog;
     private static long _published, _rejected;
-    private static string? _lastStatus;
+    private static string? _lastStatus, _lastHistory;
+    private static readonly CameraPoseHistory History = new();
 
     internal static void Track(ExtenderLog log,nint player,DbId camera,DbId body,Vector3 root,Vector3 eye)
     {
@@ -36,6 +37,7 @@ internal static class CameraMotionReview
     internal static void Invalidate()
     {
         _solve = null;
+        History.Gap();
         Volatile.Write(ref _sample,null);
     }
 
@@ -66,12 +68,14 @@ internal static class CameraMotionReview
         // failed/missing solve. No timer-driven null gap or unchecked reuse.
         if (s == null || s.Frame != frame.Index)
         {
+            History.Gap();
             Volatile.Write(ref _sample,null);
             return;
         }
         long now = Environment.TickCount64;
         long start = Stopwatch.GetTimestamp();
-        string status = "view_unverified";
+        string status = "view_unverified", history = "unavailable";
+        long referenceFrame=-1;
         try
         {
             var scope = JumpTerrainRules.Scope(CameraService.Module(),s.Player);
@@ -90,7 +94,10 @@ internal static class CameraMotionReview
                 MotionOwner owner = new(s.ActorId,s.AreaId,++_epoch);
                 var window = CameraWorldGeometry.Capture(v.Scene,owner,now,envelope,s.Root,new(1.5f,1.5f,.5f));
                 if (window == null) { status="geometry_incomplete"; return; }
-                Volatile.Write(ref _sample,new Sample(s.Player,s.Area,owner,frame.Index,window));
+                var resolved=History.Observe(new(s.Player,s.Area,s.ActorId,s.AreaId,s.Scene.Value),
+                    frame.Index,now,window);
+                history=resolved.Status; referenceFrame=resolved.ReferenceFrame;
+                Volatile.Write(ref _sample,new Sample(s.Player,s.Area,owner,frame.Index,resolved.Window));
                 status="published";
                 return;
             }
@@ -99,11 +106,11 @@ internal static class CameraMotionReview
         finally
         {
             if (status=="published") _published++;
-            else { _rejected++; Volatile.Write(ref _sample,null); }
-            if (now >= _nextLog || status!=_lastStatus)
+            else { _rejected++; History.Gap(); Volatile.Write(ref _sample,null); }
+            if (now >= _nextLog || status!=_lastStatus || history!=_lastHistory)
             {
-                _nextLog=now+250; _lastStatus=status;
-                s.Log.Info(FormattableString.Invariant($"[wcs-motion-view] frame={frame.Index} epoch={_epoch} status={status} published={_published} rejected={_rejected} root={s.Root} eye={s.Eye} capture_us={(Stopwatch.GetTimestamp()-start)*1000000d/Stopwatch.Frequency:F1}"));
+                _nextLog=now+250; _lastStatus=status; _lastHistory=history;
+                s.Log.Info(FormattableString.Invariant($"[wcs-motion-view] frame={frame.Index} epoch={_epoch} status={status} history={history} reference_frame={referenceFrame} published={_published} rejected={_rejected} root={s.Root} eye={s.Eye} capture_us={(Stopwatch.GetTimestamp()-start)*1000000d/Stopwatch.Frequency:F1}"));
             }
         }
     }
