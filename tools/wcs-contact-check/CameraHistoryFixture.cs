@@ -58,7 +58,9 @@ internal static class CameraHistoryFixture
         Expect(turnedWindow.BridgeFailure(e)==null,"rotation bound clear in open space");
         Expect(rotated.TryTranslate(overlap,out var nearTurn),"near rotation");
         var nearWindow=CameraMotionWindow.Create(owner,100,nearTurn,root+overlap,lo,hi,triangles,true)!;
-        Expect(nearWindow.BridgeFailure(e)=="rotation_bound_contact","near-wall rotation conservatively unresolved");
+        // This declared arc rotates away while the eye approaches, remaining
+        // clear despite the old spherical broadphase overlapping the wall.
+        Expect(nearWindow.BridgeFailure(e)==null,"near-wall clear turn and translation");
         Console.WriteLine("WCS_CAMERA_HISTORY_SELFCHECK_PASS");
     }
     private static void Expect(bool pass,string label)

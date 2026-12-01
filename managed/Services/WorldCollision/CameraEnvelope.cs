@@ -10,7 +10,7 @@ internal enum ContactDirection { Unknown, Inward, Tangent, Retreat }
 // A finite convex pyramid: the actual camera eye and the four ordered near-plane
 // corners. No character, equipment, appearance or tileset dimensions enter here.
 // All narrow-phase operations are engine-free and allocate no managed memory.
-internal readonly struct CameraEnvelope
+internal readonly partial struct CameraEnvelope
 {
     private readonly Vector3 _eye, _a, _b, _c, _d;
     private const float AxisTolerance = 1e-7f;
@@ -133,11 +133,12 @@ internal readonly struct CameraEnvelope
     // for these convex polytopes. Initial contact is reported separately;
     // the caller must not treat an existing overlap as a new inward impact.
     // This does not claim to sweep changing orientation or moving triangles.
-    internal EnvelopeContact SweepTriangle(Vector3 a, Vector3 b, Vector3 c, Vector3 delta, out float fraction)
+    internal EnvelopeContact SweepTriangle(Vector3 a, Vector3 b, Vector3 c, Vector3 delta, out float fraction, float padding = 0f)
     {
         fraction = float.NaN;
         if (!Valid || !FiniteWallFace.Finite(a) || !FiniteWallFace.Finite(b) ||
-            !FiniteWallFace.Finite(c) || !FiniteWallFace.Finite(delta)) return EnvelopeContact.Invalid;
+            !FiniteWallFace.Finite(c) || !FiniteWallFace.Finite(delta) ||
+            !float.IsFinite(padding) || padding < 0f) return EnvelopeContact.Invalid;
         Span<Vector3> p = stackalloc Vector3[5];
         Vertices(p);
         Span<Vector3> t = stackalloc Vector3[3] { a - _eye, b - _eye, c - _eye };
@@ -148,21 +149,21 @@ internal readonly struct CameraEnvelope
 
         double enter = double.NegativeInfinity, exit = double.PositiveInfinity;
         bool initial = true;
-        if (!ClipAxis(normal, p, t, delta, ref enter, ref exit, ref initial) ||
+        if (!ClipAxis(normal, p, t, delta, ref enter, ref exit, ref initial, padding) ||
             !ClipAxis(Vector3.Cross(p[2] - p[1], p[4] - p[1]), p, t, delta,
-                ref enter, ref exit, ref initial)) return EnvelopeContact.Clear;
+                ref enter, ref exit, ref initial, padding)) return EnvelopeContact.Clear;
         for (int i = 1; i <= 4; i++)
         {
             int next = i == 4 ? 1 : i + 1;
             if (!ClipAxis(Vector3.Cross(p[i], p[next]), p, t, delta,
-                ref enter, ref exit, ref initial)) return EnvelopeContact.Clear;
+                ref enter, ref exit, ref initial, padding)) return EnvelopeContact.Clear;
             // Four eye-to-corner edges plus four near-plane perimeter edges.
             foreach (Vector3 edge in te)
             {
                 if (!ClipAxis(Vector3.Cross(p[i], edge), p, t, delta,
-                    ref enter, ref exit, ref initial) ||
+                    ref enter, ref exit, ref initial, padding) ||
                     !ClipAxis(Vector3.Cross(p[next] - p[i], edge), p, t, delta,
-                    ref enter, ref exit, ref initial)) return EnvelopeContact.Clear;
+                    ref enter, ref exit, ref initial, padding)) return EnvelopeContact.Clear;
             }
         }
         if (initial) { fraction = 0f; return EnvelopeContact.InitialContact; }
@@ -204,7 +205,7 @@ internal readonly struct CameraEnvelope
         (double)a.X * b.X + (double)a.Y * b.Y + (double)a.Z * b.Z;
 
     private static bool ClipAxis(Vector3 axis, ReadOnlySpan<Vector3> p, ReadOnlySpan<Vector3> t,
-        Vector3 delta, ref double enter, ref double exit, ref bool initial)
+        Vector3 delta, ref double enter, ref double exit, ref bool initial, float padding)
     {
         // Parallel edges yield a zero axis, not a separation. Normalizing here
         // makes the interval calculation independent of axis magnitude.
@@ -221,6 +222,9 @@ internal readonly struct CameraEnvelope
         {
             double x = Dot(v, axis); tmin = Math.Min(tmin, x); tmax = Math.Max(tmax, x);
         }
+        // Padding expands the support intervals by a Euclidean motion bound.
+        // Clear on any axis certifies separation of the entire bounded interval.
+        pmin -= padding; pmax += padding;
         bool separate = pmax < tmin || pmin > tmax;
         initial &= !separate;
         double speed = Dot(delta, axis);

@@ -80,12 +80,22 @@ internal sealed class CameraMotionWindow
     {
         if (!reference.TryBridgeBounds(_envelope,out var delta,out var lo,out var hi,out bool fixedShape) ||
             !Contains(_lo,_hi,lo,hi)) return "bridge_coverage";
+        // Shared work bound for the entire bridge, not per triangle alone.
+        int rotationBudget=2048;
         foreach (var t in _triangles)
         {
             if (!Touches(t,lo,hi)) continue;
-            if (!fixedShape) return "rotation_bound_contact";
-            if (reference.SweepTriangle(t.A,t.B,t.C,delta,out _)!=EnvelopeContact.Clear)
-                return "bridge_contact";
+            if (fixedShape)
+            {
+                if (reference.SweepTriangle(t.A,t.B,t.C,delta,out _)!=EnvelopeContact.Clear)
+                    return "bridge_contact";
+            }
+            else
+            {
+                var sweep=reference.SweepPose(_envelope,t,ref rotationBudget);
+                if (sweep==PoseSweep.Contact) return "rotation_contact";
+                if (sweep!=PoseSweep.Clear) return "rotation_unresolved";
+            }
         }
         return null;
     }
