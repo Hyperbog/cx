@@ -23,7 +23,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: f79501caf4fb1eee4bdccfe4bfa1d6b6ac4d70d1
+          ref: 3c69498afd2e39269ea972be98ccd64723aa68c7
           fetch-depth: 0
           submodules: recursive
           persist-credentials: false
@@ -47,7 +47,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((git rev-parse HEAD) -ne 'f79501caf4fb1eee4bdccfe4bfa1d6b6ac4d70d1' -or (git rev-parse 'HEAD^{tree}') -ne 'a5a3b7171eec583ec82371c8bf0016cd633dec52') {
+          if ((git rev-parse HEAD) -ne '3c69498afd2e39269ea972be98ccd64723aa68c7' -or (git rev-parse 'HEAD^{tree}') -ne 'ed52b318c788642324be19293c6d128445bac036') {
             throw 'Unexpected observer source identity'
           }
           $expected = [ordered]@{
@@ -81,8 +81,8 @@ jobs:
           $manifest = [ordered]@{
             schema = 1
             purpose = 'WCS camera geometry single-player observation review'
-            source = 'f79501caf4fb1eee4bdccfe4bfa1d6b6ac4d70d1'
-            tree = 'a5a3b7171eec583ec82371c8bf0016cd633dec52'
+            source = '3c69498afd2e39269ea972be98ccd64723aa68c7'
+            tree = 'ed52b318c788642324be19293c6d128445bac036'
             workflow_run = $env:GITHUB_RUN_ID
             workflow_attempt = $env:GITHUB_RUN_ATTEMPT
             diagnostic_flag = 'CXContactCapture=true'
@@ -113,6 +113,6 @@ jobs:
           Write-Host 'WCS_REVIEW_PACKAGE_STAGED (not security cleared or installed)'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: WCS-camera-motion-f79501ca-review
+          name: WCS-camera-motion-3c69498a-review
           path: wcs-review/
           if-no-files-found: error
