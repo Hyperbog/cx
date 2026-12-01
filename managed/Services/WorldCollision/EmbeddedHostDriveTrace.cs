@@ -15,7 +15,11 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
     private static bool _ready;
     private static long _sequence;
     private static int _lines;
+#if CX_CAMERA_MOTION_REVIEW
+    private const int LineLimit = 32768;
+#else
     private const int LineLimit = 2048;
+#endif
     private const long LeaseMs = 250;
     private static ClientArea? _area;
     [ThreadStatic] private static ClientDrive _client;
@@ -87,7 +91,9 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         if (player == 0 || areaPtr == 0 || !SinglePlayer() || new CNWCObject(player).AreaPtr != areaPtr)
         {
             Volatile.Write(ref _area,null);
-            CameraMotionReview.Invalidate();
+            // An idle keyboard step revokes movement ownership, not the
+            // verified camera pose. The publisher invalidates missing views.
+            if (player != 0) CameraMotionReview.Invalidate();
             return new(previous);
         }
         uint actorId = new CNWCObject(player).Id, areaId = new CNWCArea(areaPtr).Id;
@@ -165,9 +171,13 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
 #else
             _drive = new(actor, area, seq);
 #endif
+#if !CX_CAMERA_MOTION_REVIEW
             if (CanLog) Write(FormattableString.Invariant($"n={seq} event=host_begin area={hostArea:x8} actor={obj.Id:x8} root={root}"));
+#endif
             uint result = _ai(actor, action);
+#if !CX_CAMERA_MOTION_REVIEW
             if (CanLog) Write(FormattableString.Invariant($"n={seq} event=host_end result={result} root={obj.Position}"));
+#endif
             return result;
         }
         finally { _drive = old; }
@@ -206,7 +216,7 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         finally { _drive = scope; }
         Vector3 end = obj.Position;
 #if CX_CAMERA_MOTION_REVIEW
-        Observe(scope.Motion,"host_step",scope.Sequence,start,start,end,(long)result);
+        if (start!=end) Observe(scope.Motion,"host_step",scope.Sequence,start,start,end,(long)result);
 #else
         if (CanLog) Write(FormattableString.Invariant($"n={scope.Sequence} event=host_step result={result} from={start} to={end} overlap={BlocksCandidate(start, start, end)}"));
 #endif
@@ -336,7 +346,7 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         try
         {
             var r = CameraMotionReview.Decide(sample,actual,start,end);
-            Write(FormattableString.Invariant($"event=motion_review phase={phase} n={seq} epoch={sample?.Owner.Epoch ?? 0} frame={sample?.Frame ?? -1} native={native} actual={actual} start={start} end={end} decision={r.Decision} suggested={r.Endpoint}"));
+            Write(FormattableString.Invariant($"event=motion_review phase={phase} n={seq} epoch={sample?.Owner.Epoch ?? 0} frame={sample?.Frame ?? -1} native={native} actual={actual} start={start} end={end} decision={r.Decision} reason={r.Reason ?? "none"} suggested={r.Endpoint}"));
         }
         catch (Exception ex) { Write($"event=motion_review phase={phase} error={ex.GetType().Name}"); }
     }

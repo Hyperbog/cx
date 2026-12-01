@@ -45,6 +45,25 @@ internal static class CameraEnvelopeFixture
         Expect(CameraEnvelope.TryCreate(Vector3.Zero,projected,out var wide), "renderer-derived wide envelope");
         Expect(wide.TrySweptBounds(Vector3.Zero,out lo,out hi) &&
             MathF.Abs(hi.X-.2f)<1e-5f && MathF.Abs(lo.Z+.1f)<1e-5f, "projection determines extent");
+        // Analytic projection at the Peninsula coordinate scale, and much
+        // farther from the origin. Compare translated copies of one shape.
+        const float near=.1f, farZ=100f;
+        var gl = new Matrix4x4(.5f,0,0,0, 0,1,0,0, 0,0,-(farZ+near)/(farZ-near),-1,
+            0,0,-2*farZ*near/(farZ-near),0);
+        for(int i=0;i<96;i++)
+        {
+            var rot=Matrix4x4.CreateFromYawPitchRoll(i*.071f,i*.019f,i*.013f);
+            Vector3 origin = i%2==0 ? new(141.84317f,45.110382f,5.9829965f) : new(2048.25f,-1024.5f,64f);
+            var view=Matrix4x4.CreateTranslation(-origin)*rot;
+            Expect(CameraEnvelope.TryProjected(origin,view,gl,out var world),"camera-relative projection");
+            Expect(CameraEnvelope.TryProjected(Vector3.Zero,rot,gl,out var local),"origin projection");
+            Expect(world.TrySweptBounds(Vector3.Zero,out var wlo,out var whi) &&
+                local.TrySweptBounds(Vector3.Zero,out var llo,out var lhi) &&
+                Vector3.Distance(wlo-origin,llo)<.0005f && Vector3.Distance(whi-origin,lhi)<.0005f,
+                "translation invariant bounds");
+            Expect(world.TryTranslate(new(.013f,-.028f,.007f),out _),"translation preserves validated shape");
+        }
+        Expect(!CameraEnvelope.TryProjected(new(1,2,3),Matrix4x4.Identity,gl,out _),"eye/view mismatch rejected");
         Console.WriteLine("WCS_CAMERA_ENVELOPE_SELFCHECK_PASS");
     }
 

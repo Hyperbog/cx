@@ -27,6 +27,10 @@ internal static class CameraMotionFixture
         Expect(window.Evaluate(owner,101,root,root,new(0,5,0)).Decision==MotionDecision.Pending,"outside coverage");
         Vector3 overlap = new(0,.05f,0);
         Expect(window.Evaluate(owner,101,overlap,overlap,root).Decision==MotionDecision.InitialContact,"overlap not falsely clear");
+        Expect(window.Evaluate(owner,200,root,root,root).Reason=="expired","expiry diagnostic");
+        Expect(window.Evaluate(owner,101,root,root,new(0,5,0)).Reason=="outside_coverage","coverage diagnostic");
+        Expect(window.Evaluate(owner,101,root,root,new(0,-2,0)).Decision==MotionDecision.Limited,
+            "complete crossing from known clear side");
         Console.WriteLine("WCS_CAMERA_MOTION_SELFCHECK_PASS");
     }
     private static void Expect(bool ok,string label)

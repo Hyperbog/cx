@@ -7,7 +7,7 @@ namespace CX.Services.WorldCollision;
 internal readonly record struct MotionTriangle(Vector3 A, Vector3 B, Vector3 C);
 internal readonly record struct MotionOwner(uint Actor, uint Area, ulong Epoch);
 internal enum MotionDecision { Pending, Clear, Limited, InitialContact }
-internal readonly record struct MotionResult(MotionDecision Decision, Vector3 Endpoint);
+internal readonly record struct MotionResult(MotionDecision Decision, Vector3 Endpoint, string? Reason = null);
 
 // Immutable by-value geometry across the client/host thread boundary.
 // Actor and area IDs must be canonicalized by the eventual native adapter;
@@ -48,12 +48,14 @@ internal sealed class CameraMotionWindow
     // path origin nor an initial overlap can be silently declared safe.
     internal MotionResult Evaluate(MotionOwner owner, long tick, Vector3 actual, Vector3 start, Vector3 end)
     {
-        var pending = new MotionResult(MotionDecision.Pending, start);
-        if (owner != _owner || tick < _tick || tick - _tick >= LifetimeMs ||
-            !FiniteWallFace.Finite(actual) || !FiniteWallFace.Finite(start) || !FiniteWallFace.Finite(end)) return pending;
+        if (owner != _owner) return new(MotionDecision.Pending,start,"owner");
+        if (tick < _tick || tick - _tick >= LifetimeMs) return new(MotionDecision.Pending,start,"expired");
+        if (!FiniteWallFace.Finite(actual) || !FiniteWallFace.Finite(start) || !FiniteWallFace.Finite(end))
+            return new(MotionDecision.Pending,start,"nonfinite");
         var a = From(actual, end);
-        var b = From(start, end);
-        if (a.Decision == MotionDecision.Pending || b.Decision == MotionDecision.Pending) return pending;
+        var b = actual == start ? a : From(start, end);
+        if (a.Decision == MotionDecision.Pending) return a with { Endpoint=start };
+        if (b.Decision == MotionDecision.Pending) return b;
         if (a.Decision == MotionDecision.InitialContact || b.Decision == MotionDecision.InitialContact)
             return new(MotionDecision.InitialContact, start);
         // A limited endpoint computed from a different origin may be off the
@@ -65,14 +67,17 @@ internal sealed class CameraMotionWindow
 
     private MotionResult From(Vector3 start, Vector3 end)
     {
-        var pending = new MotionResult(MotionDecision.Pending, start);
+        var pending = new MotionResult(MotionDecision.Pending, start,"invalid_sweep");
         Vector3 delta = end - start;
         if (!_envelope.TryTranslate(start - _root, out var moved) ||
-            !moved.TrySweptBounds(delta, out var lo, out var hi) || !Contains(_lo,_hi,lo,hi)) return pending;
+            !moved.TrySweptBounds(delta, out var lo, out var hi)) return pending;
+        if (!Contains(_lo,_hi,lo,hi)) return new(MotionDecision.Pending,start,"outside_coverage");
         float fraction = 1f;
         bool impact = false, initial = false;
         foreach (var t in _triangles)
         {
+            Vector3 a=Vector3.Min(t.A,Vector3.Min(t.B,t.C)), b=Vector3.Max(t.A,Vector3.Max(t.B,t.C));
+            if (lo.X>b.X || hi.X<a.X || lo.Y>b.Y || hi.Y<a.Y || lo.Z>b.Z || hi.Z<a.Z) continue;
             var hit = moved.SweepTriangle(t.A,t.B,t.C,delta,out float f);
             if (hit == EnvelopeContact.Invalid) return pending;
             if (hit == EnvelopeContact.InitialContact) initial = true;

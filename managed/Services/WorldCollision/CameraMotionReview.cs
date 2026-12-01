@@ -20,7 +20,9 @@ internal static class CameraMotionReview
     private static Solve? _solve;
     private static Sample? _sample;
     private static ulong _epoch;
-    private static long _nextCapture, _nextLog;
+    private static long _nextLog;
+    private static long _published, _rejected;
+    private static string? _lastStatus;
 
     internal static void Track(ExtenderLog log,nint player,DbId camera,DbId body,Vector3 root,Vector3 eye)
     {
@@ -46,21 +48,28 @@ internal static class CameraMotionReview
 
     internal static MotionResult Decide(Sample? sample,Vector3 actual,Vector3 start,Vector3 end)
     {
-        if (sample == null || !ReferenceEquals(sample,Volatile.Read(ref _sample)))
-            return new(MotionDecision.Pending,start);
-        return sample.Window.Evaluate(sample.Owner,Environment.TickCount64,actual,start,end);
+        if (sample == null) return new(MotionDecision.Pending,start,"no_snapshot");
+        if (!ReferenceEquals(sample,Volatile.Read(ref _sample)))
+            return new(MotionDecision.Pending,start,"superseded");
+        var result = sample.Window.Evaluate(sample.Owner,Environment.TickCount64,actual,start,end);
+        // A concurrent publication can supersede a host-side calculation.
+        return ReferenceEquals(sample,Volatile.Read(ref _sample)) ? result :
+            new(MotionDecision.Pending,start,"superseded_during_query");
     }
 
     internal static void Publish(RenderSnapshot.Frame frame)
     {
         var s = _solve;
         _solve = null;
-        // Never carry a stale solve through a camera/mode/area transition.
-        Volatile.Write(ref _sample,null);
-        if (s == null || s.Frame != frame.Index) return;
+        // Every eligible frame produces a fresh pose and geometry. The old
+        // publication remains readable during construction, not during a
+        // failed/missing solve. No timer-driven null gap or unchecked reuse.
+        if (s == null || s.Frame != frame.Index)
+        {
+            Volatile.Write(ref _sample,null);
+            return;
+        }
         long now = Environment.TickCount64;
-        if (now < _nextCapture) return;
-        _nextCapture = now + 33;
         long start = Stopwatch.GetTimestamp();
         string status = "view_unverified";
         try
@@ -70,7 +79,6 @@ internal static class CameraMotionReview
                 new CNWCObject(s.Player).Id != s.ActorId || new CNWCArea(s.Area).Id != s.AreaId ||
                 Vector3.DistanceSquared(new CNWCObject(s.Player).Position,s.Root) > .000001f)
                 return;
-            Span<Vector3> q = stackalloc Vector3[4];
             for (int i=0;i<frame.ViewCount;i++)
             {
                 ref var v = ref frame.Views[i];
@@ -78,8 +86,7 @@ internal static class CameraMotionReview
                     !SceneDb.Cameras.Valid(v.Camera) || SceneDb.CamFollow[v.Camera.Index] != s.Body ||
                     !SceneDb.Objects.Valid(s.Body) || SceneDb.ObjScene[s.Body.Index] != v.Scene ||
                     Vector3.DistanceSquared(v.CamPos,s.Eye) > .000001f) continue;
-                if (!FiniteWallFace.NearQuad(v.View*v.Proj,-1f,q) ||
-                    !CameraEnvelope.TryCreate(v.CamPos,q,out var envelope)) { status="projection_invalid"; return; }
+                if (!CameraEnvelope.TryProjected(v.CamPos,v.View,v.Proj,out var envelope)) { status="projection_invalid"; return; }
                 MotionOwner owner = new(s.ActorId,s.AreaId,++_epoch);
                 var window = CameraWorldGeometry.Capture(v.Scene,owner,now,envelope,s.Root,new(1.5f,1.5f,.5f));
                 if (window == null) { status="geometry_incomplete"; return; }
@@ -91,10 +98,12 @@ internal static class CameraMotionReview
         catch (Exception ex) { status=ex.GetType().Name; }
         finally
         {
-            if (now >= _nextLog)
+            if (status=="published") _published++;
+            else { _rejected++; Volatile.Write(ref _sample,null); }
+            if (now >= _nextLog || status!=_lastStatus)
             {
-                _nextLog=now+250;
-                s.Log.Info(FormattableString.Invariant($"[wcs-motion-view] frame={frame.Index} epoch={_epoch} status={status} root={s.Root} eye={s.Eye} capture_us={(Stopwatch.GetTimestamp()-start)*1000000d/Stopwatch.Frequency:F1}"));
+                _nextLog=now+250; _lastStatus=status;
+                s.Log.Info(FormattableString.Invariant($"[wcs-motion-view] frame={frame.Index} epoch={_epoch} status={status} published={_published} rejected={_rejected} root={s.Root} eye={s.Eye} capture_us={(Stopwatch.GetTimestamp()-start)*1000000d/Stopwatch.Frequency:F1}"));
             }
         }
     }

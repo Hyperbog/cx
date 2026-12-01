@@ -24,14 +24,40 @@ internal readonly struct CameraEnvelope
     {
         envelope = default;
         if (near.Length != 4 || !FiniteWallFace.Finite(eye)) return false;
+        Span<Vector3> offsets = stackalloc Vector3[4];
+        for (int i=0;i<4;i++) offsets[i]=near[i]-eye;
+        return TryCreateRelative(eye,offsets,out envelope);
+    }
+
+    // The world camera's view is affine: translation(-eye) followed by
+    // orientation and viewport scales. Remove that large translation BEFORE
+    // inversion, retaining the complete linear transform and GL projection.
+    internal static bool TryProjected(Vector3 eye, Matrix4x4 view, Matrix4x4 projection,
+        out CameraEnvelope envelope)
+    {
+        envelope=default;
+        if (!FiniteWallFace.Finite(eye) || view.M14!=0f || view.M24!=0f ||
+            view.M34!=0f || view.M44!=1f) return false;
+        Vector3 origin=Vector3.Transform(eye,view);
+        if (!FiniteWallFace.Finite(origin) || origin.LengthSquared()>1e-6f) return false;
+        view.Translation=Vector3.Zero;
+        Span<Vector3> offsets=stackalloc Vector3[4];
+        return FiniteWallFace.NearQuad(view*projection,-1f,offsets) &&
+            TryCreateRelative(eye,offsets,out envelope);
+    }
+
+    private static bool TryCreateRelative(Vector3 eye, ReadOnlySpan<Vector3> near, out CameraEnvelope envelope)
+    {
+        envelope=default;
+        if (!FiniteWallFace.Finite(eye) || near.Length!=4) return false;
         foreach (Vector3 p in near)
-            if (!FiniteWallFace.Finite(p)) return false;
+            if (!FiniteWallFace.Finite(p) || !FiniteWallFace.Finite(eye+p)) return false;
         Vector3 n = Vector3.Cross(near[1] - near[0], near[3] - near[0]);
         float length = n.Length();
         if (!float.IsFinite(length) || length <= AxisTolerance) return false;
         n /= length;
         if (MathF.Abs(Vector3.Dot(near[2] - near[0], n)) > ShapeTolerance ||
-            MathF.Abs(Vector3.Dot(eye - near[0], n)) <= ShapeTolerance) return false;
+            MathF.Abs(Vector3.Dot(near[0], n)) <= ShapeTolerance) return false;
         // The near quad must be planar, convex and ordered around its perimeter.
         for (int i = 0; i < 4; i++)
         {
@@ -47,15 +73,18 @@ internal readonly struct CameraEnvelope
 
     private void Vertices(Span<Vector3> p)
     {
-        p[0] = _eye; p[1] = _a; p[2] = _b; p[3] = _c; p[4] = _d;
+        p[0] = Vector3.Zero; p[1] = _a; p[2] = _b; p[3] = _c; p[4] = _d;
     }
 
     internal bool TryTranslate(Vector3 offset, out CameraEnvelope translated)
     {
         translated = default;
         if (!Valid || !FiniteWallFace.Finite(offset)) return false;
-        Span<Vector3> q = stackalloc Vector3[4] { _a + offset, _b + offset, _c + offset, _d + offset };
-        return TryCreate(_eye + offset, q, out translated);
+        Vector3 eye = _eye+offset;
+        if (!FiniteWallFace.Finite(eye)) return false;
+        Span<Vector3> q = stackalloc Vector3[4] { _a, _b, _c, _d };
+        translated = new(eye,q);
+        return true;
     }
 
     // Swept world AABB for a spatial-index query, not a collision shape.
@@ -71,8 +100,8 @@ internal readonly struct CameraEnvelope
             lo = Vector3.Min(lo, v);
             hi = Vector3.Max(hi, v);
         }
-        lo += Vector3.Min(Vector3.Zero, delta);
-        hi += Vector3.Max(Vector3.Zero, delta);
+        lo += _eye + Vector3.Min(Vector3.Zero, delta);
+        hi += _eye + Vector3.Max(Vector3.Zero, delta);
         return FiniteWallFace.Finite(lo) && FiniteWallFace.Finite(hi);
     }
 
@@ -89,7 +118,6 @@ internal readonly struct CameraEnvelope
             !FiniteWallFace.Finite(c) || !FiniteWallFace.Finite(delta)) return EnvelopeContact.Invalid;
         Span<Vector3> p = stackalloc Vector3[5];
         Vertices(p);
-        for (int i = 0; i < p.Length; i++) p[i] -= _eye;
         Span<Vector3> t = stackalloc Vector3[3] { a - _eye, b - _eye, c - _eye };
         Span<Vector3> te = stackalloc Vector3[3] { t[1] - t[0], t[2] - t[1], t[0] - t[2] };
         Vector3 normal = Vector3.Cross(te[0], te[1]);
