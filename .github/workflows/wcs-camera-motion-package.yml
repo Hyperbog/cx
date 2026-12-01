@@ -1,0 +1,118 @@
+name: WCS camera motion observation package
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/wcs-camera-motion-package.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    env:
+      CXContactCapture: 'true'
+      CXClearancePreview: 'true'
+      CXEmbeddedHostTrace: 'true'
+      CXEmbeddedHostClearance: 'false'
+      CXCameraMotionReview: 'true'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 40
+    steps:
+      # Git for Windows defaults to autocrlf=true; a CRLF submodule tree makes the LF funchook patch not apply.
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 4f8630b11a2e20a26b2d93d8599bcc97d762a3d7
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.401 # the SDK flake.lock pins; bump the two together
+
+      - name: Off-game observer checks
+        run: dotnet run --project tools/wcs-contact-check/wcs-contact-check.csproj -c Release
+
+      - name: Real scene database and motion snapshot checks
+        run: dotnet run --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:CXContactCapture=true -p:PublishAot=false -p:RuntimeIdentifier=win-x64
+
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+
+      - name: Compile contact observer
+        shell: bash
+        run: ./build-win-native.sh
+      - name: Verify and stage review package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne '4f8630b11a2e20a26b2d93d8599bcc97d762a3d7' -or (git rev-parse 'HEAD^{tree}') -ne '158211e3a5e9fe2789bc46675d8af63ee79dec21') {
+            throw 'Unexpected observer source identity'
+          }
+          $expected = [ordered]@{
+            'cx_openal.dll' = '3963b06e319180700be0bcc0d027336664bb3a4975876b4a5442f10746fab5b4'
+            'phonon.dll' = 'ca3dbc01dbc24492717011e80f6a51404ca143ae344ca660971d2c983f1e058d'
+            'shaderc_shared.dll' = '8e13592eac48b94755e4aa4c41552b210b41ca906d0bfe35b0a6d47a97d0b7c6'
+            'vma.dll' = '504da73d9a8bb5acca40d8b563d8898c536329de07a1638f8cd9dbe1126d661e'
+          }
+          $observed = [ordered]@{}
+          foreach ($name in $expected.Keys) {
+            $path = Join-Path 'cx-windows-x64' $name
+            $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected[$name]) { throw "Companion mismatch: $name $actual" }
+            $observed[$name] = $actual
+            Write-Host "COMPANION_MATCH $name $actual"
+          }
+          $dll = 'cx-windows-x64/version.dll'
+          $f = [System.IO.File]::OpenRead((Resolve-Path -LiteralPath $dll).Path)
+          try {
+            $reader = [System.IO.BinaryReader]::new($f)
+            if ($reader.ReadUInt16() -ne 0x5A4D) { throw 'Invalid MZ signature' }
+            $f.Position = 0x3c
+            $pe = $reader.ReadInt32()
+            if ($pe -lt 64 -or $pe -gt $f.Length - 26) { throw 'Invalid PE offset' }
+            $f.Position = $pe
+            if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw 'Not x64 PE' }
+            $f.Position = $pe + 24
+            if ($reader.ReadUInt16() -ne 0x20b) { throw 'Not PE32+' }
+          } finally { $f.Dispose() }
+          $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest = [ordered]@{
+            schema = 1
+            purpose = 'WCS camera geometry single-player observation review'
+            source = '4f8630b11a2e20a26b2d93d8599bcc97d762a3d7'
+            tree = '158211e3a5e9fe2789bc46675d8af63ee79dec21'
+            workflow_run = $env:GITHUB_RUN_ID
+            workflow_attempt = $env:GITHUB_RUN_ATTEMPT
+            diagnostic_flag = 'CXContactCapture=true'
+            preview_flag = 'CXClearancePreview=true'
+            host_trace_flag = 'CXEmbeddedHostTrace=true'
+            host_clearance_flag = 'CXEmbeddedHostClearance=false'
+            camera_motion_review_flag = 'CXCameraMotionReview=true'
+            host_clearance_active = $false
+            observation_only = $true
+            baseline_source = 'd9461489f66a81c785a257f689b2495e8d0ebbb3'
+            baseline_game_sha256 = '3b7cb1252e0edb2ce22d7971f333aade027039ae30a45b4bc64732c3e6bec73a'
+            baseline_version_sha256 = 'd5e7355ca919a549b58c7e587db484a5b9c4d5e092a0ccfc51af43f3abcef138'
+            companion_sha256 = $observed
+            version_sha256 = $hash
+            version_bytes = (Get-Item -LiteralPath $dll).Length
+            machine = 'PE32+ x64'
+            security_scan = 'not performed by this workflow'
+            installed = $false
+          }
+          New-Item -ItemType Directory -Path 'wcs-review' | Out-Null
+          Copy-Item -LiteralPath $dll -Destination 'wcs-review/version.dll'
+          Copy-Item -LiteralPath 'cx-windows-x64/LICENSES.txt' -Destination 'wcs-review/LICENSES.txt'
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 'wcs-review/manifest.json'
+          "$hash  version.dll" | Set-Content -Encoding ascii 'wcs-review/SHA256SUMS.txt'
+          if ((Get-FileHash -LiteralPath 'wcs-review/version.dll' -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash) { throw 'Staged hash mismatch' }
+          Write-Host "WCS_REVIEW_DLL_SHA256 $hash"
+          Write-Host "WCS_REVIEW_DLL_BYTES $($manifest.version_bytes)"
+          Write-Host 'WCS_REVIEW_PACKAGE_STAGED (not security cleared or installed)'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: WCS-camera-motion-4f8630b1-review
+          path: wcs-review/
+          if-no-files-found: error
