@@ -1,5 +1,6 @@
 using System;
 using CX.Alloy.Mdl;
+using CX.Services.Camera;
 
 namespace CX.Alloy.Db;
 
@@ -10,6 +11,29 @@ namespace CX.Alloy.Db;
 public static unsafe partial class DbAnim
 {
     private static int Slot(int i, int k) => _block[i] * MaxRuns + k;
+
+    /// <summary>Game-thread observation of this body's queue, including overlays
+    /// and fades. Not a forecast: attached models, pending pose writes and future
+    /// animation changes are not certified here.</summary>
+    internal static EyeRunEvidence CameraRunEvidence(DbId obj)
+    {
+        if (!SceneDb.Objects.Valid(obj)) return EyeRunEvidence.Unavailable;
+        int i = obj.Index, count = _runN[i];
+        if (count == 0 || count > MaxRuns || _block[i] < 0 || _block[i] >= MaxBlocks)
+            return EyeRunEvidence.Unavailable;
+        EyeRunEvidence result = EyeRunEvidence.None;
+        bool active = false;
+        for (int k = 0; k < count; k++)
+        {
+            int s = Slot(i, k), flags = _rFlags[s];
+            bool queued = (flags & RunFlags.Queued) != 0;
+            active |= !queued;
+            result |= EyeStateReview.ClassifyRun(_rAnim[s]?.Name, _rTime[s], _rBlend[s],
+                _rRate[s], _rPosScale[s], (flags & RunFlags.FadeOut) != 0,
+                (flags & RunFlags.AddIn) != 0, queued);
+        }
+        return active ? result : result | EyeRunEvidence.Unavailable;
+    }
 
     /// <summary>Has every run on <paramref name="obj"/> finished blending in, so its light values are the
     /// animation's own and not a point on the ramp? A queued run is skipped; a fading-out run or one below

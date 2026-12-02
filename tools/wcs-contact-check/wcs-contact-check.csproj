@@ -6,6 +6,7 @@
     <DefineConstants>$(DefineConstants);CX_CONTACT_CAPTURE;CX_CLEARANCE_PREVIEW</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../managed/Services/Camera/EyeStateReview.cs" Link="EyeStateReview.cs" />
     <Compile Include="../../managed/Services/Camera/FirstPersonEyeState.cs" Link="FirstPersonEyeState.cs" />
     <Compile Include="../../managed/Services/Camera/RigEyeMath.cs" Link="RigEyeMath.cs" />
     <Compile Include="../../managed/Services/Camera/JumpPhysics/JumpEyeHeight.cs" Link="JumpEyeHeight.cs" />

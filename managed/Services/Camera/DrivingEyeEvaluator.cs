@@ -1,6 +1,8 @@
 using System;
 using System.Numerics;
 using CX.Engine;
+using CX.Alloy.Db;
+using CX.Services.Anim;
 
 namespace CX.Services.Camera;
 
@@ -99,8 +101,19 @@ internal static class DrivingEyeEvaluator
     internal static DesiredDrivingEye Evaluate(IntPtr camera, IntPtr player, float dt,
         bool dialog, Vector3 actor, Vector3 dock, Vector3 fallback, Quaternion aim, bool airborne)
     {
+        var fallbackPose = new FirstPersonEyePose(fallback, aim);
         bool tracked = RestoreAnimatedEye(player, dt, dialog, fallback, ref dock, ref aim);
         if (!dialog) SetJumpEyeHeight(camera, player, actor.Z, airborne, dt, ref dock);
-        return new(new(dock, aim), tracked);
+        var desired = new FirstPersonEyePose(dock, aim);
+        EyeRunEvidence runs = EyeRunEvidence.Unavailable;
+        if (PoseRig.Db && player != IntPtr.Zero)
+        {
+            IntPtr gob = PoseService.GobOf(player);
+            if (gob != IntPtr.Zero) runs = DbAnim.CameraRunEvidence(PoseRig.Obj(gob));
+        }
+        // Review after ALL desired-eye adjustments, including jump height.
+        // Legacy publication remains unchanged until the certified path exists.
+        return new(desired, tracked, EyeStateReview.Evaluate(actor, desired, fallbackPose,
+            tracked, dialog, runs));
     }
 }

@@ -14,9 +14,9 @@ internal static class EyePublicationFixture
         }
         Vector3 p = new(10, 20, 5.75f);
         Quaternion q = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2);
-        var desired = new DesiredDrivingEye(new(p, q), true);
+        var desired = new DesiredDrivingEye(new(p, q), true, default);
         var frozen = new LegacyEyePublication(desired.Pose, 60f);
-        desired = new(new(p + Vector3.UnitX, Quaternion.Identity), false);
+        desired = new(new(p + Vector3.UnitX, Quaternion.Identity), false, default);
         Expect(frozen.Pose.Position == p && frozen.Pose.Rotation == q, "publication by value");
         Expect(frozen.VerticalFov == 60f, "lens intent by value");
         Expect(new LegacyEyePublication(frozen.Pose, null).VerticalFov == null, "preserve old lens");

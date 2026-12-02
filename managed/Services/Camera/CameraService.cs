@@ -379,14 +379,16 @@ public sealed unsafe class CameraService : IExtenderService
 
     private static int _eyeTraceCount, _eyeLastAnim = -1;
     private static bool _eyeLastTracked;
+    private static (EyeReviewKind Kind, EyeRunEvidence Runs, EyeReviewReason Reasons) _eyeLastReview;
 
-    private static void TraceAnimatedEye(IntPtr player, bool tracked, Vector3 fallback, Vector3 eye, Vector3 shift)
+    private static void TraceAnimatedEye(IntPtr player, bool tracked, Vector3 fallback, Vector3 eye, Vector3 shift, EyeReview review)
     {
         if (_log == null || _eyeTraceCount >= 120) return;
         int anim = new CNWCObject(player).Animation;
-        if (_eyeTraceCount != 0 && anim == _eyeLastAnim && tracked == _eyeLastTracked) return;
-        _eyeLastAnim = anim; _eyeLastTracked = tracked; _eyeTraceCount++;
-        _log.Info(FormattableString.Invariant($"[efpcombat] anim={anim} tracked={(tracked ? 1 : 0)} eyeDelta={Vector3.Distance(fallback, eye):F3} modelShift={shift.Length():F3} samples={_eyeTraceCount}/120"));
+        var state = (review.Kind, review.Runs, review.Reasons);
+        if (_eyeTraceCount != 0 && anim == _eyeLastAnim && tracked == _eyeLastTracked && state == _eyeLastReview) return;
+        _eyeLastAnim = anim; _eyeLastTracked = tracked; _eyeLastReview = state; _eyeTraceCount++;
+        _log.Info(FormattableString.Invariant($"[efpcombat] anim={anim} tracked={(tracked ? 1 : 0)} eyeDelta={Vector3.Distance(fallback, eye):F3} modelShift={shift.Length():F3} samples={_eyeTraceCount}/120 review={review.Kind} runs={review.Runs} reasons={review.Reasons}"));
     }
 
     private static Vector3 PlayerModelAnchor(IntPtr player)
@@ -528,6 +530,7 @@ public sealed unsafe class CameraService : IExtenderService
                 Vector3 fallback = actor + Vector3.UnitZ * m.EyeHeight.V;
                 bool airborne = false;
                 bool tracked = false;
+                EyeReview review = default;
                 if (mode == 2)
                 {
                     if (!fpDialog) HeadBoneCamera.TurnCharacter(player, q);
@@ -544,6 +547,7 @@ public sealed unsafe class CameraService : IExtenderService
                     eye = desired.Pose.Position;
                     q = desired.Pose.Rotation;
                     tracked = desired.Tracked;
+                    review = desired.Review;
                 }
                 else
                 {
@@ -564,7 +568,7 @@ public sealed unsafe class CameraService : IExtenderService
                 Vector3 localVisualCorrection = UniversalEyeClearance.Apply(player, finalEye, finalRotation,
                     mode == 2 ? Vector3.Zero : FirstPersonWorldGuard.LastEyeCorrection, out bool validatedCore);
                 FirstPersonVisibility.PublishEyeCollision(player, localVisualCorrection, validatedCore);
-                if (mode == 2) TraceAnimatedEye(player, tracked, fallback, finalEye, localVisualCorrection);
+                if (mode == 2) TraceAnimatedEye(player, tracked, fallback, finalEye, localVisualCorrection, review);
 #if CX_WALL_CAPTURE
                 if (mode == 2 && !fpDialog && _log != null)
                     PeninsulaWallTrace.Solve(_log, c.DbCameraId, actor, new CNWCCreature(player).DesiredPos, finalEye);

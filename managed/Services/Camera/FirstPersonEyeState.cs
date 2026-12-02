@@ -21,7 +21,7 @@ internal readonly record struct FirstPersonEyePose(Vector3 Position, Quaternion 
     }
 }
 
-internal readonly record struct DesiredDrivingEye(FirstPersonEyePose Pose, bool Tracked);
+internal readonly record struct DesiredDrivingEye(FirstPersonEyePose Pose, bool Tracked, EyeReview Review);
 
 /// <summary>Immutable legacy publication intent. Null lens preserves the existing
 /// view angle. Neither pose nor lens intent certifies a complete projection or
