@@ -61,11 +61,11 @@ internal static class MovementAcknowledgment
         return new(AcknowledgmentStatus.Applied, new(current, receipt.End, null));
     }
 
-    private static bool Finite(Vector3 point) =>
+    internal static bool Finite(Vector3 point) =>
         float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z);
 
     /// <summary>The offline encoding rounds each certified coordinate to float once.</summary>
-    private static Vector3 PrefixPoint(Vector3 start, Vector3 end, double fraction)
+    internal static Vector3 PrefixPoint(Vector3 start, Vector3 end, double fraction)
     {
         if (fraction == 0) return start;
         if (fraction == 1) return end;
