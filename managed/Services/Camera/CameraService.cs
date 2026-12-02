@@ -339,6 +339,14 @@ public sealed unsafe class CameraService : IExtenderService
             DbCamera.Publish(_db);
         }
 
+        // A legacy publication is explicitly NOT an authorized world-safe pose.
+        // Future enforcement must provide a different, certified publication path.
+        internal void PublishLegacyEye(in LegacyEyePublication final)
+        {
+            Place(final.Pose.Position, final.Pose.Rotation);
+            if (final.VerticalFov is { } fov) SetViewAngle(fov);
+        }
+
         internal void SetViewAngle(float degrees)
         {
             if (CX.Alloy.Renderer.On) DbCamera.SetViewAngle(_db, degrees);
@@ -347,12 +355,7 @@ public sealed unsafe class CameraService : IExtenderService
     }
 
     internal static bool TryVerticalFov(float horizontal, float aspect, out float vertical)
-    {
-        vertical = float.NaN;
-        if (!(horizontal > 0f && horizontal < 180f && aspect > 0f) || !float.IsFinite(aspect)) return false;
-        vertical = MathF.Atan2(MathF.Tan(horizontal * Deg * 0.5f), aspect) * (2f / Deg);
-        return vertical > 0f && vertical < 180f;
-    }
+        => FirstPersonEyePose.TryVerticalFov(horizontal, aspect, out vertical);
 
     /// <summary>One-shot: the layer had a pose to write and no live camera to write it to (DB mode only).</summary>
     private static bool _noSinkSaid;
@@ -374,98 +377,8 @@ public sealed unsafe class CameraService : IExtenderService
         }
     }
 
-    // ADR-002: the eye may follow the animated rig, never world collision.
-    private static IntPtr _eyePlayer, _eyeArea;
-    private static bool _eyeTracking;
     private static int _eyeTraceCount, _eyeLastAnim = -1;
     private static bool _eyeLastTracked;
-    private static JumpEyeHeight _jumpEyeHeight;
-    private static (IntPtr Camera, IntPtr Player, IntPtr Area) _jumpEyeOwner;
-
-    private static void ResetJumpEye()
-    {
-        _jumpEyeHeight.Reset();
-        _jumpEyeOwner = default;
-    }
-
-    private static void SetJumpEyeHeight(IntPtr camera, IntPtr player, float actorZ,
-                                         bool airborne, float dt, ref Vector3 eye)
-    {
-        IntPtr module = Module();
-        IntPtr area = module == IntPtr.Zero ? IntPtr.Zero : new CNWCModule(module).CurrentArea.Ptr;
-        if (area == IntPtr.Zero || !MouseLookService.ActionHeld)
-        {
-            ResetJumpEye();
-            return;
-        }
-        var owner = (camera, player, area);
-        if (_jumpEyeOwner != owner)
-        {
-            _jumpEyeHeight.Reset();
-            _jumpEyeOwner = owner;
-        }
-        eye.Z = _jumpEyeHeight.Resolve(actorZ, eye.Z, airborne, dt);
-    }
-
-    private static void ResetAnimatedEye()
-    {
-        HeadBoneCamera.ResetPresentation();
-        AnimationCameraMotion.Reset();
-        UniversalEyeClearance.ResetPresentation();
-        _eyePlayer = _eyeArea = IntPtr.Zero;
-        _eyeTracking = false;
-    }
-
-    private static bool FiniteEye(Vector3 p, Quaternion q) =>
-        float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z) &&
-        float.IsFinite(q.X) && float.IsFinite(q.Y) && float.IsFinite(q.Z) && float.IsFinite(q.W) &&
-        float.IsFinite(q.LengthSquared()) && q.LengthSquared() > 0.5f;
-
-    // Use the same live eye pose on the ground and in flight. HeadWorld already includes world travel.
-    private static bool AnimatedEyeAllowed(bool dialog, bool validArea) =>
-        !dialog && validArea;
-
-    private static bool RestoreAnimatedEye(IntPtr player, float dt, bool dialog, Vector3 fallback,
-                                           ref Vector3 eye, ref Quaternion q)
-    {
-        IntPtr module = Module();
-        IntPtr area = module == IntPtr.Zero ? IntPtr.Zero : new CNWCModule(module).CurrentArea.Ptr;
-        if (!AnimatedEyeAllowed(dialog, area != IntPtr.Zero))
-        {
-            if (_eyeTracking || _eyePlayer != IntPtr.Zero) ResetAnimatedEye();
-            eye = fallback;
-            return false;
-        }
-        if (_eyePlayer != player || _eyeArea != area)
-        {
-            ResetAnimatedEye();
-            _eyePlayer = player; _eyeArea = area;
-        }
-        Quaternion aim = q;
-        // Keep the historical calibrated model dock as a sampling reference;
-        // the direct head position replaces it, never adds world translation twice.
-        if (!HeadBoneCamera.Apply(player, dt, ref eye, q, out var rig, turnCharacter: false))
-        {
-            if (_eyeTracking) ResetAnimatedEye();
-            eye = fallback;
-            return false;
-        }
-        JumpTimingTrace.Mark("eye_head", eye);
-        AnimationCameraMotion.Apply(true, player, dt, ref eye, ref q, rig);
-        JumpTimingTrace.Mark("eye_anim", eye);
-        HeadBoneCamera.MaintainHeadClearance(player, ref eye, q, rig);
-        JumpTimingTrace.Mark("eye_clear", eye);
-        // The old locomotion tether and world retreat remain bypassed in Driving.
-        // Keep the native jump/drive behavior and let local model clearance run last.
-        if (!FiniteEye(eye, q))
-        {
-            ResetAnimatedEye();
-            eye = fallback; q = aim;
-            return false;
-        }
-        _eyeTracking = true;
-        return true;
-    }
 
     private static void TraceAnimatedEye(IntPtr player, bool tracked, Vector3 fallback, Vector3 eye, Vector3 shift)
     {
@@ -510,7 +423,7 @@ public sealed unsafe class CameraService : IExtenderService
         bool fpDialog = g == Gate.Active && mode == 2 && !FreeCameraService.Active && NpcDialogActive;
         if (g != Gate.NotWorldCamera && (g != Gate.Active || mode != 2 || fpDialog
             || FreeCameraService.Active || !CameraModes.Driving.FirstPersonActive || !MouseLook.ActionEnabled))
-            ResetJumpEye();
+            DrivingEyeEvaluator.ResetJumpEye();
         if (fpDialog)
         {
             if (!_npcDialogHold)
@@ -543,11 +456,11 @@ public sealed unsafe class CameraService : IExtenderService
             // The free camera owns the pose; the frame it lets go is a weld (snap + cut) like any gate's.
             // _fovWritten is kept: Leave() puts the entry angle back, which is the layer's last write or nothing.
             FreeCameraService.Frame(c, g, dt);
-            if (FreeCameraService.Active) { if (_eyePlayer != IntPtr.Zero) ResetAnimatedEye(); _welded = true; _wantNoCollision = true; _offsetOn = false; return; }
+            if (FreeCameraService.Active) { if (DrivingEyeEvaluator.HasOwner) DrivingEyeEvaluator.ResetAnimatedEye(); _welded = true; _wantNoCollision = true; _offsetOn = false; return; }
         }
         if (g != Gate.Active)
         {
-            if (g != Gate.NotWorldCamera) { JumpPreview.Reset(); if (_eyePlayer != IntPtr.Zero) ResetAnimatedEye(); }
+            if (g != Gate.NotWorldCamera) { JumpPreview.Reset(); if (DrivingEyeEvaluator.HasOwner) DrivingEyeEvaluator.ResetAnimatedEye(); }
             // Off is enterable by the free camera: the seed it reads (Rendered) must be the engine's pose, not a stale lag.
             if (g == Gate.Off) { RestoreFov(c); _sYaw = _yaw; _outPitch = _pitch; }
             _welded = true; _offsetOn = _wantNoCollision = false; _yawWatch.Prev = float.NaN; return;
@@ -590,7 +503,7 @@ public sealed unsafe class CameraService : IExtenderService
         if (mode != 2 || !m.FirstPersonActive)
         {
             JumpPreview.Reset();
-            if (_eyePlayer != IntPtr.Zero) ResetAnimatedEye();
+            if (DrivingEyeEvaluator.HasOwner) DrivingEyeEvaluator.ResetAnimatedEye();
         }
         // Use the player actor's *world position*, not the orbit's follow focus:
         // turning or pitching cannot move the camera in a circle around the feet.
@@ -626,8 +539,11 @@ public sealed unsafe class CameraService : IExtenderService
                         try { JumpPresentationSync.ObserveCamera(player, actor); }
                         catch (Exception) { /* Observation only. */ }
                     }
-                    tracked = RestoreAnimatedEye(player, dt, fpDialog, fallback, ref eye, ref q);
-                    if (!fpDialog) SetJumpEyeHeight(cam, player, actor.Z, airborne, dt, ref eye);
+                    DesiredDrivingEye desired = DrivingEyeEvaluator.Evaluate(cam, player, dt,
+                        fpDialog, actor, eye, fallback, q, airborne);
+                    eye = desired.Pose.Position;
+                    q = desired.Pose.Rotation;
+                    tracked = desired.Tracked;
                 }
                 else
                 {
@@ -637,45 +553,47 @@ public sealed unsafe class CameraService : IExtenderService
                     HeadBoneCamera.KeepMovementModelBehindEye(player, dt, ref eye, q);
                     FirstPersonWorldGuard.Resolve(player, ref eye, q);
                 }
-                // Same-frame render-only body/attachment clearance against the final eye.
-                Vector3 localVisualCorrection = UniversalEyeClearance.Apply(player, eye, q,
+                // Freeze the desired pose and lens intent before presentation. The legacy
+                // world path is unverified; no certificate is synthesized from these values.
+                float eyeFov = m.Fov.V;
+                bool writeFov = mode != 2 || c.TryDrivingFov(eyeFov, out eyeFov);
+                var final = new LegacyEyePublication(new(eye, q), writeFov ? eyeFov : null);
+                Vector3 finalEye = final.Pose.Position;
+                Quaternion finalRotation = final.Pose.Rotation;
+                // Render-only body/attachment clearance consumes the frozen eye.
+                Vector3 localVisualCorrection = UniversalEyeClearance.Apply(player, finalEye, finalRotation,
                     mode == 2 ? Vector3.Zero : FirstPersonWorldGuard.LastEyeCorrection, out bool validatedCore);
                 FirstPersonVisibility.PublishEyeCollision(player, localVisualCorrection, validatedCore);
-                if (mode == 2) TraceAnimatedEye(player, tracked, fallback, eye, localVisualCorrection);
+                if (mode == 2) TraceAnimatedEye(player, tracked, fallback, finalEye, localVisualCorrection);
 #if CX_WALL_CAPTURE
                 if (mode == 2 && !fpDialog && _log != null)
-                    PeninsulaWallTrace.Solve(_log, c.DbCameraId, actor, new CNWCCreature(player).DesiredPos, eye);
+                    PeninsulaWallTrace.Solve(_log, c.DbCameraId, actor, new CNWCCreature(player).DesiredPos, finalEye);
 #endif
 #if CX_CONTACT_CAPTURE
                 if (mode == 2 && !fpDialog && _log != null)
                     CX.Services.WorldCollision.WallFrameTrace.Track(_log, player, c.DbCameraId,
-                        FirstPersonVisibility.TrackedBody, actor, new CNWCCreature(player).DesiredPos, eye);
+                        FirstPersonVisibility.TrackedBody, actor, new CNWCCreature(player).DesiredPos, finalEye);
 #endif
-                c.Place(eye, q);
-                _pos = eye;
+                c.PublishLegacyEye(final);
+                _pos = finalEye;
                 _offsetOn = false;
                 _wantNoCollision = true;
-                float eyeFov = m.Fov.V;
-                if (mode != 2 || c.TryDrivingFov(eyeFov, out eyeFov))
-                {
-                    c.SetViewAngle(eyeFov);
-                    _fovWritten = eyeFov;
-                }
+                if (final.VerticalFov is { } writtenFov) _fovWritten = writtenFov;
 #if CX_CAMERA_MOTION_REVIEW
                 if (mode == 2 && !fpDialog && !airborne && _log != null)
                     CX.Services.WorldCollision.CameraMotionReview.Track(_log,player,c.DbCameraId,
-                        FirstPersonVisibility.TrackedBody,actor,eye);
+                        FirstPersonVisibility.TrackedBody,actor,finalEye);
 #endif
                 if (mode == 2 && !fpDialog)
-                    JumpTimingTrace.Mark("visual_clearance", localVisualCorrection, eye, actor, x: validatedCore ? 1 : 0);
+                    JumpTimingTrace.Mark("visual_clearance", localVisualCorrection, finalEye, actor, x: validatedCore ? 1 : 0);
                 if (mode == 2 && !fpDialog && JumpFramingTrace.CaptureEnabled && _log is { } log)
                     JumpFramingTrace.Solved(log, cam, c.DbCameraId, player, airborne, tracked,
-                        actor, eye, q, eyeFov, _fovRead, c.ViewAngle);
+                        actor, finalEye, finalRotation, eyeFov, _fovRead, c.ViewAngle);
                 return;
             }
         }
-        ResetJumpEye();
-        if (_eyePlayer != IntPtr.Zero) ResetAnimatedEye();
+        DrivingEyeEvaluator.ResetJumpEye();
+        if (DrivingEyeEvaluator.HasOwner) DrivingEyeEvaluator.ResetAnimatedEye();
         Vector3 pos = _sFocus + _sDist * Forward(q);
         pos = Rig(pos, q, m.OffsetX.V, m.OffsetY.V, out _offsetOn);
         _wantNoCollision = _offsetOn;
@@ -1088,11 +1006,11 @@ public sealed unsafe class CameraService : IExtenderService
         float v = 0, x = 0;
         for (int i = 0; i < 240; i++) x = SmoothDamp(x, 1f, ref v, 0.2f, 1f / 60f);
         check.Expect(MathF.Abs(x - 1f) < 1e-3f, "the spring settles on its target");
-        check.Expect(AnimatedEyeAllowed(false, true) && !AnimatedEyeAllowed(true, true)
-            && !AnimatedEyeAllowed(false, false) && !AnimatedEyeAllowed(true, false),
+        check.Expect(DrivingEyeEvaluator.AnimatedEyeAllowed(false, true) && !DrivingEyeEvaluator.AnimatedEyeAllowed(true, true)
+            && !DrivingEyeEvaluator.AnimatedEyeAllowed(false, false) && !DrivingEyeEvaluator.AnimatedEyeAllowed(true, false),
             "ADR-002: the same eye tracker is allowed in valid non-dialogue context, regardless of flight");
-        check.Expect(FiniteEye(Vector3.Zero, Quaternion.Identity) && !FiniteEye(new Vector3(float.NaN, 0, 0), Quaternion.Identity)
-            && !FiniteEye(Vector3.Zero, default), "ADR-002: reject invalid eye transforms");
+        check.Expect(FirstPersonEyePose.IsFinite(Vector3.Zero, Quaternion.Identity) && !FirstPersonEyePose.IsFinite(new Vector3(float.NaN, 0, 0), Quaternion.Identity)
+            && !FirstPersonEyePose.IsFinite(Vector3.Zero, default), "ADR-002: reject invalid eye transforms");
         check.Expect(TryVerticalFov(90f, 16f / 9f, out float wide) && MathF.Abs(wide - 58.7155f) < 0.001f &&
             TryVerticalFov(90f, 4f / 3f, out float standard) && MathF.Abs(standard - 73.7398f) < 0.001f &&
             TryVerticalFov(90f, 32f / 9f, out float ultrawide) && MathF.Abs(ultrawide - 31.4173f) < 0.001f &&
