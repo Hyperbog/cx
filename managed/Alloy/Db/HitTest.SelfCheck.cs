@@ -123,6 +123,24 @@ public static unsafe partial class HitTestCheck
                         (t.Evidence&CX.Services.WorldCollision.ObstacleEvidence.MaterialUnverified)==0)
                         return Fail(log,$"obstacle evidence {t.Object} {t.Evidence} expected={expected}");
             }
+            // A direct unmarked transform change is not a reason to reuse the
+            // prior capture. Review takes a new observation even in one tick.
+            var revisions=new CX.Services.WorldCollision.GeometryCaptureOwner(1);
+            Vector3 centreDoor=new(600,0,z), lower=centreDoor-new Vector3(1), upper=centreDoor+new Vector3(1);
+            var before=CX.Services.WorldCollision.CameraDrawReference.ReviewObstacles(revisions,w.Scene,100,
+                lower,upper,centreDoor,centreDoor,.1);
+            int part=SceneDb.ObjPartFirst[door.Index];
+            var moved=SceneDb.PartWorld[part];
+            moved.Translation+=new Vector3(0,10,0);
+            SceneDb.PartWorld[part]=moved;
+            var after=CX.Services.WorldCollision.CameraDrawReference.ReviewObstacles(revisions,w.Scene,100,
+                lower,upper,centreDoor,centreDoor,.1);
+            if (before.Count!=12 || after.Count!=0 || before.Revision.Scene!=w.Scene.Value ||
+                after.Revision.Revision!=before.Revision.Revision+1 ||
+                before.Sweep.Kind!=CX.Services.WorldCollision.GeometrySweepKind.Unknown ||
+                after.Sweep.Kind!=CX.Services.WorldCollision.GeometrySweepKind.Unknown)
+                return Fail(log,"obstacle reference capture reused stale geometry or certified incomplete world");
+            log.Info("EFP_GEOMETRY_RECAPTURE_SELFCHECK_PASS (unmarked transform, new revision, no authorization)");
             log.Info("EFP_OBSTACLE_EVIDENCE_SELFCHECK_PASS (faded door, mover, character attachment, world attachment, effect, water)");
             return true;
         }

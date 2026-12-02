@@ -54,6 +54,22 @@ internal static class CameraDrawReference
     // old static comparison scope for diagnosing legacy picking omissions.
     internal static Result ScanObstacles(DbId scene, Vector3 lo, Vector3 hi) => ScanCore(scene,lo,hi,true);
 
+    // Fresh, synchronous reference review. Never expose a reusable live
+    // snapshot or infer a future validity interval from an observed frame.
+    internal static (GeometryRevision Revision, GeometryGap Gaps, int Count, GeometrySweep Sweep)
+        ReviewObstacles(GeometryCaptureOwner owner,DbId scene,long tick,Vector3 lo,Vector3 hi,
+            Vector3 start,Vector3 finish,double radius)
+    {
+        var ticket=owner.BeginCapture(scene.Value,tick);
+        if (ticket==default)
+            return (default,GeometryGap.SceneInventory,0,owner.Review(null,tick,tick,start,finish,radius));
+        var result=ScanObstacles(scene,lo,hi);
+        var triangles=new MotionTriangle[result.Triangles.Length];
+        for (int i=0;i<triangles.Length;i++) triangles[i]=result.Triangles[i].Triangle;
+        var snapshot=owner.FinishCapture(ticket,tick+1,lo,hi,triangles,result.Gaps);
+        return (ticket,result.Gaps,triangles.Length,owner.Review(snapshot,tick,tick,start,finish,radius));
+    }
+
     private static Result ScanCore(DbId scene, Vector3 lo, Vector3 hi, bool obstacles)
     {
         var found = new List<DrawTriangle>();

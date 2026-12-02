@@ -19,6 +19,8 @@ EyePublicationFixture.Check();
 EyeReviewFixture.Check();
 CameraSphereFixture.Check();
 GeometrySnapshotFixture.Check();
+GeometryCaptureFixture.Check();
+SphereOracleFixture.Check();
 
 // Engine-free typed doubles solely to compile the actual observer for its pure self-check.
 // They do not test engine layout, native hooks or live movement.
