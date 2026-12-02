@@ -63,6 +63,7 @@ public static unsafe partial class HitTestCheck
         ok &= OneWalkmeshPerCell(log);
 #if CX_CONTACT_CAPTURE
         ok &= CameraGeometry(log);
+        ok &= CameraDrawCoverage(log);
 #endif
         ok &= Bench(log);
         log.Info(ok ? "HitTest.SelfCheck: passed" : "HitTest.SelfCheck: see failures above");
@@ -73,7 +74,52 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && CameraGeometry(log);
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log);
+    }
+
+    private static bool CameraDrawCoverage(ExtenderLog log)
+    {
+        var w=Fixture.Build();
+        try
+        {
+            var rot=Quaternion.CreateFromAxisAngle(Vector3.UnitZ,MathF.PI/2);
+            DbId wall=Fixture.CameraDrawOnlyWall(w.Scene,new(600,0,1),Quaternion.Identity,1);
+            DbId mirrored=Fixture.CameraDrawOnlyWall(w.Scene,new(700,0,1),rot,-1);
+            DbId control=Fixture.CameraWall(w.Scene,new(800,0,1),true);
+            foreach (var item in new[] { (wall,new Vector3(600,30,1),true),
+                (mirrored,new Vector3(730,0,1),true), (control,new Vector3(800,0,1),false) })
+            {
+                var (obj,centre,miss)=item;
+                var r=CX.Services.WorldCollision.CameraDrawReference.Scan(w.Scene,centre-new Vector3(1),centre+new Vector3(1));
+                if (r.ScanGaps!=CX.Services.WorldCollision.GeometryGap.None || !r.GridComplete ||
+                    r.Triangles.Length!=12 || r.MissingGrid!=(miss?12:0) ||
+                    (miss?r.OutsideHitBounds!=12:r.OutsideHitBounds!=0))
+                    return Fail(log,$"draw reference {obj}: count={r.Triangles.Length} gaps={r.ScanGaps} missing={r.MissingGrid} bounds={r.OutsideHitBounds}");
+                foreach (var t in r.Triangles)
+                    if (t.Object!=obj || t.Part!=SceneDb.Parts.IdAt(SceneDb.ObjPartFirst[obj.Index]))
+                        return Fail(log,"draw reference provenance");
+                if (r.Gaps==CX.Services.WorldCollision.GeometryGap.None)
+                    return Fail(log,"scoped scan incorrectly certified full world");
+            }
+            Vector3 eye=new(600,32,1),delta=new(0,-4,0);
+            Span<Vector3> q=stackalloc Vector3[4] { new(599.9f,31.9f,.9f),new(600.1f,31.9f,.9f),
+                new(600.1f,31.9f,1.1f),new(599.9f,31.9f,1.1f) };
+            if (!CX.Services.WorldCollision.CameraEnvelope.TryCreate(eye,q,out var envelope) ||
+                !envelope.TrySweptBounds(delta,out var lo,out var hi))
+                return Fail(log,"draw reference invalid envelope");
+            var legacy=CX.Services.WorldCollision.CameraWorldGeometry.Sweep(w.Scene,envelope,delta);
+            var reference=CX.Services.WorldCollision.CameraDrawReference.Scan(w.Scene,lo,hi);
+            bool impact=false;
+            foreach(var t in reference.Triangles)
+                if (envelope.SweepTriangle(t.Triangle.A,t.Triangle.B,t.Triangle.C,delta,out _) ==
+                    CX.Services.WorldCollision.EnvelopeContact.Impact) impact=true;
+            if (!legacy.Complete || legacy.Contact!=CX.Services.WorldCollision.EnvelopeContact.Clear ||
+                reference.ScanGaps!=CX.Services.WorldCollision.GeometryGap.None || !impact)
+                return Fail(log,$"draw-only omission not reproduced: legacy={legacy} impact={impact} gaps={reference.ScanGaps}");
+            log.Info("EFP_DRAW_REFERENCE_SELFCHECK_PASS (2 displaced meshes, control, legacy omission)");
+            return true;
+        }
+        finally { Fixture.Tear(); }
     }
 
     private static bool CameraGeometry(ExtenderLog log)

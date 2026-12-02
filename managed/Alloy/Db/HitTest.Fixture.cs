@@ -149,6 +149,28 @@ public static unsafe partial class HitTestCheck
         }
 
 #if CX_CONTACT_CAPTURE
+        // Draw-only replacement deliberately outside authored picking bounds.
+        internal static DbId CameraDrawOnlyWall(DbId scene, Vector3 pos, Quaternion rot, float scale)
+        {
+            MeshDef authored = Cube(.5f,0), drawn = Cube(.5f,0);
+            drawn.Indices = new uint[drawn.Faces.Length*3];
+            for (int i=0;i<drawn.Faces.Length;i++)
+            {
+                var f=drawn.Faces[i];
+                drawn.Indices[3*i]=(uint)f.V0;
+                drawn.Indices[3*i+1]=(uint)f.V1;
+                drawn.Indices[3*i+2]=(uint)f.V2;
+            }
+            for (int i=0;i<drawn.Positions.Length;i++) drawn.Positions[i]+=new Vector3(0,30,0);
+            drawn.BMin+=new Vector3(0,30,0); drawn.BMax+=new Vector3(0,30,0);
+            drawn.Faces=Array.Empty<FaceDef>();
+            DbId o=Obj(scene,Model("camera-draw-only",0,authored,NodeKind.TriMesh),
+                pos,rot,scale,0,true,drawn:drawn);
+            Array.Resize(ref _objs,_objs.Length+1);
+            _objs[^1]=o;
+            return o;
+        }
+
         internal static DbId CameraWall(DbId scene, Vector3 pos, bool aligned, byte cls = 0, bool statics = true)
         {
             MeshDef mesh = Cube(.5f, 0);

@@ -1,0 +1,133 @@
+#if CX_CONTACT_CAPTURE
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
+
+namespace CX.Services.WorldCollision;
+
+internal readonly record struct DrawTriangle(DbId Object, DbId Part, int Index, MotionTriangle Triangle);
+
+/// <summary>Cold game-thread reference scan over composed scene records. Static
+/// rigid mesh definitions only; not a GPU readback or live authorization source.
+/// The picking grid is queried ONLY for comparison, never for selection.</summary>
+internal static class CameraDrawReference
+{
+    internal sealed class Result
+    {
+        private readonly DrawTriangle[] _triangles;
+        internal ReadOnlySpan<DrawTriangle> Triangles => _triangles;
+        internal GeometryGap ScanGaps { get; }
+        internal bool GridComplete { get; }
+        internal int MissingGrid { get; }
+        internal int OutsideHitBounds { get; }
+        // Even a clean scoped scan does not attest full world completeness.
+        internal GeometryGap Gaps => ScanGaps | GeometryGap.SceneInventory |
+            GeometryGap.Material | GeometryGap.Dynamic;
+        internal Result(List<DrawTriangle> triangles, GeometryGap gaps,
+            bool gridComplete, int missingGrid, int outsideHitBounds)
+        {
+            _triangles = triangles.ToArray(); ScanGaps = gaps;
+            GridComplete = gridComplete; MissingGrid = missingGrid; OutsideHitBounds = outsideHitBounds;
+        }
+    }
+
+    private const int WorkBudget = 262144;
+    private static bool Ordered(Vector3 lo, Vector3 hi) =>
+        FiniteWallFace.Finite(lo) && FiniteWallFace.Finite(hi) &&
+        lo.X <= hi.X && lo.Y <= hi.Y && lo.Z <= hi.Z;
+    private static bool Contains(Vector3 lo, Vector3 hi, Vector3 p) =>
+        p.X >= lo.X && p.Y >= lo.Y && p.Z >= lo.Z &&
+        p.X <= hi.X && p.Y <= hi.Y && p.Z <= hi.Z;
+    private static bool Touches(Vector3 lo, Vector3 hi, Vector3 a, Vector3 b, Vector3 c)
+    {
+        Vector3 min = Vector3.Min(a, Vector3.Min(b,c)), max = Vector3.Max(a, Vector3.Max(b,c));
+        return min.X <= hi.X && max.X >= lo.X && min.Y <= hi.Y && max.Y >= lo.Y &&
+            min.Z <= hi.Z && max.Z >= lo.Z;
+    }
+
+    internal static Result Scan(DbId scene, Vector3 lo, Vector3 hi)
+    {
+        var found = new List<DrawTriangle>();
+        if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index] ||
+            !Ordered(lo,hi))
+            return new(found,GeometryGap.SceneInventory,false,0,0);
+        HitFeed.Sync();
+        var candidates = new int[HitGrid.MaxQuery];
+        int n = HitGrid.QueryBox(lo,hi,candidates,out bool gridComplete);
+        var indexed = new HashSet<int>();
+        for (int k=0;k<n;k++) indexed.Add(candidates[k]);
+        GeometryGap gaps = GeometryGap.None;
+        int missing = 0, outside = 0, tested = 0;
+        for (int o=0;o<SceneDb.Objects.High;o++)
+        {
+            if (!SceneDb.Objects.LiveAt(o) || SceneDb.ObjScene[o]!=scene ||
+                !SceneDb.HitObjStatic[o] || !SceneDb.ObjVisible[o] ||
+                SceneDb.ObjKindOf[o]!=ObjKind.Model ||
+                (SceneDb.HitObjClass[o] & (HitTest.ClassCharacter|HitTest.ClassEffect|HitTest.ClassDoor))!=0 ||
+                !SceneDb.ObjAttachTo[o].IsNull || DbAnim.GraftRoot(o)!=o) continue;
+            DbId owner = SceneDb.Objects.IdAt(o);
+            int first=SceneDb.ObjPartFirst[o], count=SceneDb.ObjPartCount[o];
+            if (first<0 || count<0 || (long)first+count>SceneDb.Parts.High)
+            { gaps |= GeometryGap.Malformed; continue; }
+            for (int p=first;p<first+count;p++)
+            {
+                if (!SceneDb.Parts.LiveAt(p) || SceneDb.PartObj[p]!=owner)
+                { gaps |= GeometryGap.Malformed; continue; }
+                if (SceneDb.PartMerged[p]) continue;
+                bool enabled=true;
+                for (int parent=p;parent!=-1;parent=SceneDb.PartParent[parent])
+                {
+                    if (parent<first || parent>p || !SceneDb.Parts.LiveAt(parent) ||
+                        SceneDb.PartObj[parent]!=owner || SceneDb.PartParent[parent]>=parent)
+                    { gaps |= GeometryGap.Malformed; enabled=false; break; }
+                    if (!SceneDb.PartEnabled[parent]) { enabled=false; break; }
+                }
+                if (!enabled || SceneDb.PartAlpha[p]<=0 || HitTest.IsWater(p)) continue;
+                if (SceneDb.PartModel[p] is not { } model ||
+                    (uint)SceneDb.PartNode[p]>=(uint)model.Nodes.Length)
+                { gaps |= GeometryGap.Malformed; continue; }
+                if (model.Refusals!=0) gaps |= GeometryGap.Malformed;
+                NodeDef node=model.Nodes[SceneDb.PartNode[p]];
+                // Merged bucket head geometry is already in model space.
+                // Never reconstruct the original node mesh under its new pose.
+                MeshDef? mesh=SceneDb.PartMeshDef[p];
+                if (mesh==null)
+                {
+                    if (node.Mesh is { Render:true, WalkMesh:false, Indices.Length:>0 })
+                        gaps |= GeometryGap.DrawBounds;
+                    continue;
+                }
+                if (!mesh.Render || mesh.WalkMesh || mesh.Indices.Length==0) continue;
+                if (node.Kind!=NodeKind.TriMesh) { gaps |= GeometryGap.Dynamic; continue; }
+                Matrix4x4 world=SceneDb.PartWorld[p];
+                if (world.M14!=0 || world.M24!=0 || world.M34!=0 || world.M44!=1)
+                { gaps |= GeometryGap.Transform; continue; }
+                if (mesh.Indices.Length%3!=0) gaps |= GeometryGap.Malformed;
+                for (int k=0;k+2<mesh.Indices.Length;k+=3)
+                {
+                    if (++tested>WorkBudget) return new(found,gaps|GeometryGap.Budget,gridComplete,missing,outside);
+                    uint ia=mesh.Indices[k], ib=mesh.Indices[k+1], ic=mesh.Indices[k+2];
+                    if (ia>=mesh.Positions.Length || ib>=mesh.Positions.Length || ic>=mesh.Positions.Length)
+                    { gaps |= GeometryGap.Malformed; continue; }
+                    Vector3 a=mesh.Positions[ia], b=mesh.Positions[ib], c=mesh.Positions[ic];
+                    Vector3 x=Vector3.Transform(a,world), y=Vector3.Transform(b,world), z=Vector3.Transform(c,world);
+                    if (!FiniteWallFace.Finite(x)||!FiniteWallFace.Finite(y)||!FiniteWallFace.Finite(z))
+                    { gaps |= GeometryGap.Transform; continue; }
+                    if (!Touches(lo,hi,x,y,z)) continue;
+                    if (found.Count>=CameraGeometrySnapshot.MaxTriangles)
+                        return new(found,gaps|GeometryGap.Budget,gridComplete,missing,outside);
+                    found.Add(new(owner,SceneDb.Parts.IdAt(p),k/3,new(x,y,z)));
+                    if (!indexed.Contains(o)) missing++;
+                    Vector3 pl=SceneDb.HitPartBMin[p], ph=SceneDb.HitPartBMax[p];
+                    Vector3 ol=SceneDb.HitObjBMin[o], oh=SceneDb.HitObjBMax[o];
+                    if (!Contains(pl,ph,a)||!Contains(pl,ph,b)||!Contains(pl,ph,c)||
+                        !Contains(ol,oh,x)||!Contains(ol,oh,y)||!Contains(ol,oh,z)) outside++;
+                }
+            }
+        }
+        return new(found,gaps,gridComplete,missing,outside);
+    }
+}
+#endif
