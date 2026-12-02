@@ -25,7 +25,8 @@ internal readonly partial struct CameraEnvelope
 internal static class CameraSphere
 {
     // Experimental numerical padding, distinct from the caller's physical skin.
-    private const double Eps = 1e-8;
+    internal const double NumericalPadding = 1e-8;
+    private const double Eps = NumericalPadding;
 
     private readonly record struct D(double X, double Y, double Z)
     {
