@@ -64,6 +64,7 @@ public static unsafe partial class HitTestCheck
 #if CX_CONTACT_CAPTURE
         ok &= CameraGeometry(log);
         ok &= CameraDrawCoverage(log);
+        ok &= CameraObstacleCoverage(log);
 #endif
         ok &= Bench(log);
         log.Info(ok ? "HitTest.SelfCheck: passed" : "HitTest.SelfCheck: see failures above");
@@ -74,7 +75,63 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log);
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log);
+    }
+
+    private static bool CameraObstacleCoverage(ExtenderLog log)
+    {
+        var w=Fixture.Build();
+        DbId equipment=default, attached=default;
+        try
+        {
+            const float z=1;
+            DbId door=Fixture.CameraWall(w.Scene,new(600,0,z),true,HitTest.ClassDoor,false);
+            DbId mover=Fixture.CameraWall(w.Scene,new(620,0,z),true,statics:false);
+            DbId body=Fixture.CameraWall(w.Scene,new(640,0,z),true,HitTest.ClassCharacter,false);
+            equipment=Fixture.CameraWall(w.Scene,new(640,0,z),true);
+            SceneDb.SetAttachTo(equipment.Index,body);
+            DbId prop=Fixture.CameraWall(w.Scene,new(660,0,z),true);
+            attached=Fixture.CameraWall(w.Scene,new(680,0,z),true);
+            SceneDb.SetAttachTo(attached.Index,prop);
+            DbId effect=Fixture.CameraWall(w.Scene,new(700,0,z),true,HitTest.ClassEffect);
+            DbId water=Fixture.CameraWall(w.Scene,new(720,0,z),true);
+            SceneDb.PartMeshDef[SceneDb.ObjPartFirst[water.Index]]!.RenderHint="water";
+            // Picking's faded-door exclusion is not a camera exclusion.
+            SceneDb.HitObjFadeAlpha[door.Index]=.1f;
+            SceneDb.ObjVisible[door.Index]=false;
+            SceneDb.PartAlpha[SceneDb.ObjPartFirst[door.Index]]=0;
+            var tests=new[] {
+                (600,door,12,CX.Services.WorldCollision.ObstacleEvidence.Door |
+                    CX.Services.WorldCollision.ObstacleEvidence.MotionUnverified |
+                    CX.Services.WorldCollision.ObstacleEvidence.HiddenOrFaded),
+                (620,mover,12,CX.Services.WorldCollision.ObstacleEvidence.MotionUnverified),
+                (640,body,0,CX.Services.WorldCollision.ObstacleEvidence.None),
+                (680,attached,12,CX.Services.WorldCollision.ObstacleEvidence.MotionUnverified),
+                (700,effect,12,CX.Services.WorldCollision.ObstacleEvidence.EffectModel),
+                (720,water,12,CX.Services.WorldCollision.ObstacleEvidence.Water)
+            };
+            foreach(var (x,obj,count,expected) in tests)
+            {
+                var centre=new Vector3(x,0,z);
+                var r=CX.Services.WorldCollision.CameraDrawReference.ScanObstacles(w.Scene,centre-new Vector3(1),centre+new Vector3(1));
+                if (r.Triangles.Length!=count ||
+                    (r.Gaps&(CX.Services.WorldCollision.GeometryGap.Material|CX.Services.WorldCollision.GeometryGap.Dynamic))!=
+                    (CX.Services.WorldCollision.GeometryGap.Material|CX.Services.WorldCollision.GeometryGap.Dynamic))
+                    return Fail(log,$"obstacle evidence count={r.Triangles.Length} expected={count} gaps={r.Gaps}");
+                foreach(var t in r.Triangles)
+                    if (t.Object!=obj || (t.Evidence&expected)!=expected ||
+                        (t.Evidence&CX.Services.WorldCollision.ObstacleEvidence.MaterialUnverified)==0)
+                        return Fail(log,$"obstacle evidence {t.Object} {t.Evidence} expected={expected}");
+            }
+            log.Info("EFP_OBSTACLE_EVIDENCE_SELFCHECK_PASS (faded door, mover, character attachment, world attachment, effect, water)");
+            return true;
+        }
+        finally
+        {
+            if (SceneDb.Objects.Valid(equipment)) SceneDb.SetAttachTo(equipment.Index,default);
+            if (SceneDb.Objects.Valid(attached)) SceneDb.SetAttachTo(attached.Index,default);
+            Fixture.Tear();
+        }
     }
 
     private static bool CameraDrawCoverage(ExtenderLog log)

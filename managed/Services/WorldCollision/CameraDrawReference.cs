@@ -7,7 +7,8 @@ using CX.Alloy.Mdl;
 
 namespace CX.Services.WorldCollision;
 
-internal readonly record struct DrawTriangle(DbId Object, DbId Part, int Index, MotionTriangle Triangle);
+internal readonly record struct DrawTriangle(DbId Object, DbId Part, int Index, MotionTriangle Triangle,
+    ObstacleEvidence Evidence = ObstacleEvidence.None);
 
 /// <summary>Cold game-thread reference scan over composed scene records. Static
 /// rigid mesh definitions only; not a GPU readback or live authorization source.
@@ -47,7 +48,13 @@ internal static class CameraDrawReference
             min.Z <= hi.Z && max.Z >= lo.Z;
     }
 
-    internal static Result Scan(DbId scene, Vector3 lo, Vector3 hi)
+    internal static Result Scan(DbId scene, Vector3 lo, Vector3 hi) => ScanCore(scene,lo,hi,false);
+
+    // Expanded obstacle observation uses the SAME draw enumeration. Keep
+    // old static comparison scope for diagnosing legacy picking omissions.
+    internal static Result ScanObstacles(DbId scene, Vector3 lo, Vector3 hi) => ScanCore(scene,lo,hi,true);
+
+    private static Result ScanCore(DbId scene, Vector3 lo, Vector3 hi, bool obstacles)
     {
         var found = new List<DrawTriangle>();
         if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index] ||
@@ -63,8 +70,16 @@ internal static class CameraDrawReference
         for (int o=0;o<SceneDb.Objects.High;o++)
         {
             if (!SceneDb.Objects.LiveAt(o) || SceneDb.ObjScene[o]!=scene ||
-                !SceneDb.HitObjStatic[o] || !SceneDb.ObjVisible[o] ||
-                SceneDb.ObjKindOf[o]!=ObjKind.Model ||
+                SceneDb.ObjKindOf[o]!=ObjKind.Model) continue;
+            ObstacleEvidence objectEvidence=ObstacleEvidence.None;
+            if (obstacles)
+            {
+                if (CameraObstacleEvidence.CharacterOwned(scene,o,out bool unknown)) continue;
+                objectEvidence=CameraObstacleEvidence.Object(o,unknown);
+                if ((objectEvidence&ObstacleEvidence.MotionUnverified)!=0) gaps|=GeometryGap.Dynamic;
+                if (unknown) gaps|=GeometryGap.SceneInventory;
+            }
+            else if (!SceneDb.HitObjStatic[o] || !SceneDb.ObjVisible[o] ||
                 (SceneDb.HitObjClass[o] & (HitTest.ClassCharacter|HitTest.ClassEffect|HitTest.ClassDoor))!=0 ||
                 !SceneDb.ObjAttachTo[o].IsNull || DbAnim.GraftRoot(o)!=o) continue;
             DbId owner = SceneDb.Objects.IdAt(o);
@@ -84,7 +99,8 @@ internal static class CameraDrawReference
                     { gaps |= GeometryGap.Malformed; enabled=false; break; }
                     if (!SceneDb.PartEnabled[parent]) { enabled=false; break; }
                 }
-                if (!enabled || SceneDb.PartAlpha[p]<=0 || HitTest.IsWater(p)) continue;
+                if (!enabled) continue;
+                if (!obstacles && (SceneDb.PartAlpha[p]<=0 || HitTest.IsWater(p))) continue;
                 if (SceneDb.PartModel[p] is not { } model ||
                     (uint)SceneDb.PartNode[p]>=(uint)model.Nodes.Length)
                 { gaps |= GeometryGap.Malformed; continue; }
@@ -101,6 +117,12 @@ internal static class CameraDrawReference
                 }
                 if (!mesh.Render || mesh.WalkMesh || mesh.Indices.Length==0) continue;
                 if (node.Kind!=NodeKind.TriMesh) { gaps |= GeometryGap.Dynamic; continue; }
+                ObstacleEvidence evidence=objectEvidence;
+                if (obstacles)
+                {
+                    evidence|=CameraObstacleEvidence.Part(p,mesh);
+                    gaps|=GeometryGap.Material;
+                }
                 Matrix4x4 world=SceneDb.PartWorld[p];
                 if (world.M14!=0 || world.M24!=0 || world.M34!=0 || world.M44!=1)
                 { gaps |= GeometryGap.Transform; continue; }
@@ -118,7 +140,7 @@ internal static class CameraDrawReference
                     if (!Touches(lo,hi,x,y,z)) continue;
                     if (found.Count>=CameraGeometrySnapshot.MaxTriangles)
                         return new(found,gaps|GeometryGap.Budget,gridComplete,missing,outside);
-                    found.Add(new(owner,SceneDb.Parts.IdAt(p),k/3,new(x,y,z)));
+                    found.Add(new(owner,SceneDb.Parts.IdAt(p),k/3,new(x,y,z),evidence));
                     if (!indexed.Contains(o)) missing++;
                     Vector3 pl=SceneDb.HitPartBMin[p], ph=SceneDb.HitPartBMax[p];
                     Vector3 ol=SceneDb.HitObjBMin[o], oh=SceneDb.HitObjBMax[o];
