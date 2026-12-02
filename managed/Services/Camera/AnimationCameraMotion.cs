@@ -59,7 +59,8 @@ internal static class AnimationCameraMotion
     }
 
     internal static void Apply(bool firstPerson, IntPtr player, float dt,
-                               ref Vector3 cameraPosition, ref Quaternion cameraRotation)
+                               ref Vector3 cameraPosition, ref Quaternion cameraRotation,
+                               PoseService.CameraRigSample? capturedRig = null)
     {
         if (!AnimationCameraSettings.Enabled.V || !firstPerson || player == IntPtr.Zero
             || !Finite(cameraPosition) || !Finite(cameraRotation))
@@ -83,7 +84,8 @@ internal static class AnimationCameraMotion
 
         Vector3 target = Vector3.Zero;
         float targetRoll = 0f, targetPush = 0f;
-        bool sampled = PoseService.TryCameraRig(player, out var rig);
+        var rig = capturedRig.GetValueOrDefault();
+        bool sampled = capturedRig.HasValue || PoseService.TryCameraRig(player, out rig);
         if (sampled && rig.Root != IntPtr.Zero && Finite(rig.TorsoLocal)
             && Finite(rig.TorsoUp) && Finite(rig.HeadLocal) && Finite(rig.HeadWorld)
             && Finite(rig.RootRotation) && rig.RootRotation.LengthSquared() > 0.5f)
@@ -154,11 +156,8 @@ internal static class AnimationCameraMotion
         { Reset(); return; }
 
         // Apply only to the rendered eye. The creature and its camera dock remain untouched.
-        Vector3 look = Vector3.Transform(-Vector3.UnitZ, cameraRotation);
-        cameraPosition += Vector3.Transform(_offset, _lastRootRotation) + look * _headPush;
-        if (AnimationCameraSettings.Roll.V && MathF.Abs(_roll) > 1e-6f)
-            cameraRotation = Quaternion.Normalize(cameraRotation *
-                Quaternion.CreateFromAxisAngle(Vector3.UnitZ, _roll));
+        RigEyeMath.ApplyCombat(ref cameraPosition, ref cameraRotation, _offset,
+                               _lastRootRotation, _headPush, _roll, AnimationCameraSettings.Roll.V);
     }
 
     internal static string Diagnostics() =>

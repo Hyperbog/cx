@@ -838,9 +838,19 @@ public sealed unsafe class PoseService : IExtenderService
         if (root == IntPtr.Zero) return false;
         Bones bones = default;
         PoseRig.FindBones(gob, root, RigOf(gob, IntPtr.Zero), ref bones);
-        if (bones.Torso == IntPtr.Zero) return false;
-        PoseRig.World(root, out Vector3 rootWorld, out Quaternion rootQuat);
-        PoseRig.World(bones.Torso, out Vector3 torsoWorld, out Quaternion torsoQuat);
+        return TryCameraTorso(root, bones.Torso, out _, out relative, out relativeRotation, out rootRotation);
+    }
+
+    // The full camera sample shares the same resolved bones and root transform.
+    private static bool TryCameraTorso(IntPtr root, IntPtr torso, out Vector3 rootWorld,
+                                       out Vector3 relative, out Quaternion relativeRotation,
+                                       out Quaternion rootRotation)
+    {
+        rootWorld = relative = default;
+        relativeRotation = rootRotation = Quaternion.Identity;
+        if (torso == IntPtr.Zero) return false;
+        PoseRig.World(root, out rootWorld, out Quaternion rootQuat);
+        PoseRig.World(torso, out Vector3 torsoWorld, out Quaternion torsoQuat);
         if (!float.IsFinite(rootWorld.X) || !float.IsFinite(rootWorld.Y) || !float.IsFinite(rootWorld.Z)
             || !float.IsFinite(torsoWorld.X) || !float.IsFinite(torsoWorld.Y) || !float.IsFinite(torsoWorld.Z)
             || rootQuat.LengthSquared() < 0.5f || torsoQuat.LengthSquared() < 0.5f)
@@ -865,26 +875,25 @@ public sealed unsafe class PoseService : IExtenderService
     internal static bool TryCameraRig(IntPtr creature, out CameraRigSample sample)
     {
         sample = default;
-        // Reuse the working Fix8 torso sampler and its finite/rig validation.
-        if (!TryCameraTorso(creature, out Vector3 torso, out Quaternion torsoRot,
-                            out Quaternion rootRot)) return false;
+        if (creature == IntPtr.Zero) return false;
         IntPtr gob = GobOf(creature);
         if (gob == IntPtr.Zero) return false;
         IntPtr root = PoseRig.Root(gob);
         if (root == IntPtr.Zero) return false;
+        Bones bones = default;
+        PoseRig.FindBones(gob, root, RigOf(gob, IntPtr.Zero), ref bones);
+        if (!TryCameraTorso(root, bones.Torso, out Vector3 rootWorld, out Vector3 torso,
+                            out Quaternion torsoRot, out Quaternion rootRot)) return false;
         sample.Root = root;
         sample.TorsoLocal = torso;
         sample.TorsoUp = Vector3.Transform(Vector3.UnitZ, torsoRot);
         sample.RootRotation = rootRot;
-        Bones bones = default;
-        PoseRig.FindBones(gob, root, RigOf(gob, IntPtr.Zero), ref bones);
         // HEAD_NAME comes from appearance.2da and cx_rig.2da; neck is a safe
         // fallback for a model with an unusual or missing head node.
         IntPtr head = bones.Head != IntPtr.Zero ? bones.Head : bones.Neck;
         if (head != IntPtr.Zero && head != root)
         {
             PoseRig.World(head, out Vector3 headWorld, out _);
-            PoseRig.World(root, out Vector3 rootWorld, out _);
             if (float.IsFinite(headWorld.X) && float.IsFinite(headWorld.Y) && float.IsFinite(headWorld.Z)
                 && float.IsFinite(rootWorld.X) && float.IsFinite(rootWorld.Y) && float.IsFinite(rootWorld.Z))
             {

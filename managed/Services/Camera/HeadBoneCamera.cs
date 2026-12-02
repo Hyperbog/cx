@@ -110,7 +110,13 @@ internal static class HeadBoneCamera
     /// drives creature facing in the horizontal plane, but NEVER inherits head rotations.
     /// </summary>
     internal static bool Apply(IntPtr player, float dt, ref Vector3 eye, Quaternion rotation, bool turnCharacter = true)
+        => Apply(player, dt, ref eye, rotation, out _, turnCharacter);
+
+    // Driving passes the very same evaluated rig to its remaining eye stages.
+    internal static bool Apply(IntPtr player, float dt, ref Vector3 eye, Quaternion rotation,
+                               out PoseService.CameraRigSample rig, bool turnCharacter = true)
     {
+        rig = default;
         if (player == IntPtr.Zero || !Finite(eye) || !Finite(rotation))
         { Clear(false); return false; }
         if (turnCharacter) TurnCharacter(player, rotation);
@@ -135,7 +141,7 @@ internal static class HeadBoneCamera
         if (_havePrevious && Vector3.Distance(eye, _lastEye) > 2.5f)
         { Clear(true); _player = player; _lastMode = mode; }
         _lastEye = eye; _havePrevious = true;
-        if (!PoseService.TryCameraRig(player, out var rig) || !rig.HasHead || rig.Root == IntPtr.Zero
+        if (!PoseService.TryCameraRig(player, out rig) || !rig.HasHead || rig.Root == IntPtr.Zero
             || !Finite(rig.HeadWorld) || !Finite(rig.HeadLocal) || !Finite(rig.RootRotation))
         { _missing++; _offset = Vector3.Zero; return false; }
         if (_root != rig.Root)
@@ -171,14 +177,9 @@ internal static class HeadBoneCamera
         {
             // Bone world location is already animated, including native jump
             // and creature locomotion. Offset toward the view, not helmet geometry.
-            Vector3 forward = Vector3.Transform(-Vector3.UnitZ, rotation);
-            forward.Z = 0f;
-            if (forward.LengthSquared() < 0.001f)
-                forward = Vector3.Transform(Vector3.UnitY, rig.RootRotation);
-            forward.Z = 0f;
-            if (forward.LengthSquared() < 0.001f) { _missing++; return false; }
-            forward = Vector3.Normalize(forward);
-            Vector3 desiredEye = rig.HeadWorld + forward * Forward.V + Vector3.UnitZ * Up.V;
+            if (!RigEyeMath.TryDirect(rig.HeadWorld, rig.RootRotation, rotation,
+                                      Forward.V, Up.V, out Vector3 desiredEye))
+            { _missing++; return false; }
             correction = desiredEye - eye;
             _direct++;
             // No time-lag during jumps or fast attacks: match this frame's
@@ -308,20 +309,17 @@ internal static class HeadBoneCamera
     /// lateral camera animation, but prevent the head pivot overtaking the eye
     /// along the horizontal viewing direction. World collision runs afterward;
     /// its retreat is paired with a render-only model translation.</summary>
-    internal static void MaintainHeadClearance(IntPtr player, ref Vector3 eye, Quaternion rotation)
+    internal static void MaintainHeadClearance(IntPtr player, ref Vector3 eye, Quaternion rotation,
+                                               PoseService.CameraRigSample? capturedRig = null)
     {
         if (!EyeLock.V || Mode.V != 2 || !FirstPersonWorldGuard.FirstPersonActive || player == IntPtr.Zero
             || !Finite(eye) || !Finite(rotation)) return;
-        if (!PoseService.TryCameraRig(player, out var rig) || !rig.HasHead || !Finite(rig.HeadWorld)) return;
-        if (Vector3.DistanceSquared(eye, rig.HeadWorld) > 1.75f * 1.75f) return;
-        Vector3 f = Vector3.Transform(-Vector3.UnitZ, rotation);
-        f.Z = 0f;
-        if (!Finite(f) || f.LengthSquared() < 0.01f) return;
-        f = Vector3.Normalize(f);
-        float shortfall = Forward.V - Vector3.Dot(eye - rig.HeadWorld, f);
-        if (shortfall > 0f)
+        var rig = capturedRig.GetValueOrDefault();
+        if ((!capturedRig.HasValue && !PoseService.TryCameraRig(player, out rig)) ||
+            !rig.HasHead || !Finite(rig.HeadWorld)) return;
+        if (RigEyeMath.TryAdvance(eye, rig.HeadWorld, rotation, Forward.V, out Vector3 advanced))
         {
-            eye += f * MathF.Min(shortfall, 0.35f);
+            eye = advanced;
             _postAttackGuards++;
         }
     }

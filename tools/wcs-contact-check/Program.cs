@@ -14,6 +14,7 @@ CameraRotationFixture.Check();
 CameraMotionStatisticsFixture.Check();
 MovementAcknowledgmentFixture.Check();
 MovementTransactionFixture.Check();
+RigEyeFixture.Check();
 
 // Engine-free typed doubles solely to compile the actual observer for its pure self-check.
 // They do not test engine layout, native hooks or live movement.

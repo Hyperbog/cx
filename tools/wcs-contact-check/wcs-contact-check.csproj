@@ -6,6 +6,8 @@
     <DefineConstants>$(DefineConstants);CX_CONTACT_CAPTURE;CX_CLEARANCE_PREVIEW</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../managed/Services/Camera/RigEyeMath.cs" Link="RigEyeMath.cs" />
+    <Compile Include="../../managed/Services/Camera/JumpPhysics/JumpEyeHeight.cs" Link="JumpEyeHeight.cs" />
     <Compile Include="../../managed/Services/WorldCollision/*.cs" Exclude="../../managed/Services/WorldCollision/WallFrameTrace.cs;../../managed/Services/WorldCollision/PeninsulaClearance.cs;../../managed/Services/WorldCollision/EmbeddedHostDriveTrace.cs;../../managed/Services/WorldCollision/CameraWorldGeometry.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

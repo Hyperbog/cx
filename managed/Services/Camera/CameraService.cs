@@ -444,16 +444,16 @@ public sealed unsafe class CameraService : IExtenderService
         Quaternion aim = q;
         // Keep the historical calibrated model dock as a sampling reference;
         // the direct head position replaces it, never adds world translation twice.
-        if (!HeadBoneCamera.Apply(player, dt, ref eye, q, turnCharacter: false))
+        if (!HeadBoneCamera.Apply(player, dt, ref eye, q, out var rig, turnCharacter: false))
         {
             if (_eyeTracking) ResetAnimatedEye();
             eye = fallback;
             return false;
         }
         JumpTimingTrace.Mark("eye_head", eye);
-        AnimationCameraMotion.Apply(true, player, dt, ref eye, ref q);
+        AnimationCameraMotion.Apply(true, player, dt, ref eye, ref q, rig);
         JumpTimingTrace.Mark("eye_anim", eye);
-        HeadBoneCamera.MaintainHeadClearance(player, ref eye, q);
+        HeadBoneCamera.MaintainHeadClearance(player, ref eye, q, rig);
         JumpTimingTrace.Mark("eye_clear", eye);
         // The old locomotion tether and world retreat remain bypassed in Driving.
         // Keep the native jump/drive behavior and let local model clearance run last.
