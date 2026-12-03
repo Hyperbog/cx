@@ -24,17 +24,27 @@ internal static class CameraNativeIdentityReader
         var cam=Facade.CameraId(camera);
         var obj=PoseRig.Obj(body);
         var scene=new DbId(scope.Scene);
-        if (!SceneDb.Cameras.Valid(cam) || !SceneDb.Objects.Valid(obj) ||
-            !SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index] ||
-            SceneDb.CamFacade[cam.Index]!=camera || SceneDb.ObjFacade[obj.Index]!=body ||
-            SceneDb.CamScene[cam.Index]!=scene || SceneDb.CamFollow[cam.Index]!=obj ||
-            SceneDb.ObjScene[obj.Index]!=scene) return default;
         var actor=new CNWCObject(player);
         var observation=new CameraObservation(scene.Value,obj.Value,cam.Value,
             RenderSnapshot.FrameSeq,Environment.TickCount64);
         var identity=new CameraNativeIdentity(observation,module,scope.Area,player,camera,body,
             new CNWCArea(scope.Area).Id,actor.Id,actor.Position);
-        return identity.Valid ? identity : default;
+        return MatchesDatabase(identity) ? identity : default;
+    }
+
+    // No pointer dereference here. Full generation-bearing handles, scene
+    // membership and facade equality are checked against the actual tables.
+    internal static bool MatchesDatabase(CameraNativeIdentity identity)
+    {
+        if (!identity.Valid) return false;
+        var o=identity.Observation;
+        var cam=new DbId(o.Camera); var obj=new DbId(o.Actor); var scene=new DbId(o.Scene);
+        return SceneDb.Cameras.Valid(cam) && SceneDb.Objects.Valid(obj) &&
+            SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index] &&
+            SceneDb.CamFacade[cam.Index]==identity.Camera &&
+            SceneDb.ObjFacade[obj.Index]==identity.Body &&
+            SceneDb.CamScene[cam.Index]==scene && SceneDb.CamFollow[cam.Index]==obj &&
+            SceneDb.ObjScene[obj.Index]==scene;
     }
 }
 #endif

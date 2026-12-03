@@ -5,6 +5,7 @@ using CX.Alloy.Mdl;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Camera;
+using CX.Services.WorldCollision;
 
 namespace CX.Alloy.Db;
 
@@ -75,7 +76,88 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log);
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log);
+    }
+
+    // Real table lifecycle and draw scan; native pointers below are inert
+    // identity sentinels, never dereferenced or passed to engine functions.
+    private static bool CameraIntegratedCoverage(ExtenderLog log)
+    {
+        var w=Fixture.Build();
+        DbId cam=default;
+        nint oldBodyFacade=SceneDb.ObjFacade[w.Creature.Index];
+        try
+        {
+            var door=Fixture.CameraWall(w.Scene,new(600,0,1),true,HitTest.ClassDoor,false);
+            cam=DbCamera.Create(default);
+            if (cam.IsNull) return Fail(log,"integrated camera allocation");
+            SceneDb.CamFacade[cam.Index]=4;
+            SceneDb.CamScene[cam.Index]=w.Scene;
+            SceneDb.CamFollow[cam.Index]=w.Creature;
+            SceneDb.ObjFacade[w.Creature.Index]=5;
+            var obs=new CameraObservation(w.Scene.Value,w.Creature.Value,cam.Value,4,100);
+            var id=new CameraNativeIdentity(obs,1,2,3,4,5,6,7,Vector3.Zero);
+            var centre=new Vector3(600,0,1);
+            var lo=centre-new Vector3(1); var hi=centre+new Vector3(1);
+            var lens=Matrix4x4.CreatePerspectiveFieldOfView(1,1,.1f,100);
+            var gl=Matrix4x4.Identity; gl.M33=2; gl.M43=-1; lens*=gl;
+            var a=new CameraProjectionSample(centre,Matrix4x4.CreateTranslation(-centre),lens);
+            var end=centre+new Vector3(.1f,0,0);
+            var b=new CameraProjectionSample(end,Matrix4x4.CreateTranslation(-end)*
+                Matrix4x4.CreateRotationY(.5f),lens);
+            var req=new CameraReferenceRequest(obs,a,b,0,CameraProjectionPath.LinearNearAndSlopes);
+            var pipeline=new CameraIntegratedReference(23);
+            CameraIntegratedReview Run() => pipeline.Review(req,lo,hi,()=>id);
+            bool Unknown(CameraIntegratedReview r,int count) =>
+                r.Count==count && r.Decision.Kind==CameraReferenceKind.GeometryUnknown &&
+                r.Decision.GeometryReason==GeometrySweepReason.Incomplete &&
+                (r.Gaps&(GeometryGap.SceneInventory|GeometryGap.Dynamic|GeometryGap.Material))==
+                (GeometryGap.SceneInventory|GeometryGap.Dynamic|GeometryGap.Material);
+            var first=Run();
+            int part=SceneDb.ObjPartFirst[door.Index];
+            var moved=SceneDb.PartWorld[part]; moved.Translation+=new Vector3(0,10,0);
+            SceneDb.PartWorld[part]=moved; // deliberately no dirty mark
+            var second=Run();
+            if (!Unknown(first,12) || !Unknown(second,0) ||
+                second.Decision.Revision.Revision!=first.Decision.Revision.Revision+1)
+                return Fail(log,$"integrated recapture first={first} second={second}");
+            int reads=0;
+            var refused=pipeline.Review(req,lo,hi,()=>++reads==4 ?
+                id with { Observation=obs with { Tick=101 } } : id);
+            if (refused.Decision.Kind!=CameraReferenceKind.Refused || reads!=4)
+                return Fail(log,"integrated final observation mismatch");
+            SceneDb.CamFollow[cam.Index]=default;
+            if (Run().Decision.Kind!=CameraReferenceKind.Refused)
+                return Fail(log,"integrated camera follow mismatch");
+            SceneDb.CamFollow[cam.Index]=w.Creature;
+            // Retire a real camera row then reuse its slot and facade value.
+            DbId retired=cam;
+            SceneDb.CamFacade[cam.Index]=0;
+            DbCamera.Destroy(cam); cam=DbCamera.Create(default);
+            if (cam.IsNull || cam.Index!=retired.Index || cam==retired)
+                return Fail(log,"integrated camera generation fixture");
+            SceneDb.CamFacade[cam.Index]=4;
+            SceneDb.CamScene[cam.Index]=w.Scene;
+            SceneDb.CamFollow[cam.Index]=w.Creature;
+            if (Run().Decision.Kind!=CameraReferenceKind.Refused)
+                return Fail(log,"integrated recycled camera accepted");
+            obs=obs with { Camera=cam.Value }; id=id with { Observation=obs };
+            req=req with { Observation=obs };
+            if (!Unknown(Run(),0)) return Fail(log,"integrated fresh identity recovery");
+            log.Info("EFP_INTEGRATED_REFERENCE_SELFCHECK_PASS (real scene, unmarked recapture, final tick, follow mismatch, recycled camera, no authorization)");
+            return true;
+        }
+        finally
+        {
+            if (SceneDb.Cameras.Valid(cam))
+            {
+                SceneDb.CamFacade[cam.Index]=0;
+                SceneDb.CamFollow[cam.Index]=default;
+                DbCamera.Destroy(cam);
+            }
+            SceneDb.ObjFacade[w.Creature.Index]=oldBodyFacade;
+            Fixture.Tear();
+        }
     }
 
     private static bool CameraObstacleCoverage(ExtenderLog log)
