@@ -10,6 +10,6 @@
     <Compile Include="../../managed/Services/Camera/FirstPersonEyeState.cs" Link="FirstPersonEyeState.cs" />
     <Compile Include="../../managed/Services/Camera/RigEyeMath.cs" Link="RigEyeMath.cs" />
     <Compile Include="../../managed/Services/Camera/JumpPhysics/JumpEyeHeight.cs" Link="JumpEyeHeight.cs" />
-    <Compile Include="../../managed/Services/WorldCollision/*.cs" Exclude="../../managed/Services/WorldCollision/WallFrameTrace.cs;../../managed/Services/WorldCollision/PeninsulaClearance.cs;../../managed/Services/WorldCollision/EmbeddedHostDriveTrace.cs;../../managed/Services/WorldCollision/CameraWorldGeometry.cs;../../managed/Services/WorldCollision/CameraDrawReference.cs;../../managed/Services/WorldCollision/CameraObstacleEvidence.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../../managed/Services/WorldCollision/*.cs" Exclude="../../managed/Services/WorldCollision/WallFrameTrace.cs;../../managed/Services/WorldCollision/PeninsulaClearance.cs;../../managed/Services/WorldCollision/EmbeddedHostDriveTrace.cs;../../managed/Services/WorldCollision/CameraWorldGeometry.cs;../../managed/Services/WorldCollision/CameraDrawReference.cs;../../managed/Services/WorldCollision/CameraObstacleEvidence.cs;../../managed/Services/WorldCollision/CameraNativeIdentityReader.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
