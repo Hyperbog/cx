@@ -23,6 +23,10 @@ internal static class CameraDrawReference
         internal bool GridComplete { get; }
         internal int MissingGrid { get; }
         internal int OutsideHitBounds { get; }
+        // Compare owned geometry values, not hashes, slot-only identities or
+        // picking-grid metadata. This only detects differences at the samples.
+        internal bool SameObservedGeometry(Result other) =>
+            ScanGaps==other.ScanGaps && Triangles.SequenceEqual(other.Triangles);
         // Even a clean scoped scan does not attest full world completeness.
         internal GeometryGap Gaps => ScanGaps | GeometryGap.SceneInventory |
             GeometryGap.Material | GeometryGap.Dynamic;

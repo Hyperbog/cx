@@ -22,6 +22,12 @@ internal sealed class CameraIntegratedReference
     private static CameraIntegratedReview Refuse(GeometryGap gaps=GeometryGap.SceneInventory,int count=0)
         => new(new(CameraReferenceKind.Refused,default,GeometrySweepReason.Stale),gaps,count);
 
+    // Table-wide clocks intentionally also refuse unrelated marked changes.
+    // They are supplementary: unmarked writes require value recapture.
+    private static (long Objects,long Parts,long Scenes,long Cameras) MutationStamp()
+        => (SceneDb.Objects.MarkClock,SceneDb.Parts.MarkClock,
+            SceneDb.Scenes.MarkClock,SceneDb.Cameras.MarkClock);
+
     // The caller supplies the candidate path; native renderer projection and
     // actual interpolation have not been attested by this reader.
     internal CameraIntegratedReview ReviewNative(CameraReferenceRequest request,Vector3 lo,Vector3 hi)
@@ -42,6 +48,7 @@ internal sealed class CameraIntegratedReference
             var ticket=_lifetime.Begin(start,request);
             if (ticket==default) return Refuse();
             var scan=CameraDrawReference.ScanObstacles(new DbId(start.Observation.Scene),lo,hi);
+            var stamp=MutationStamp();
             var triangles=new MotionTriangle[scan.Triangles.Length];
             for(int i=0;i<triangles.Length;i++) triangles[i]=scan.Triangles[i].Triangle;
             // Never substitute ScanGaps (local enumeration) for Gaps (world).
@@ -56,6 +63,11 @@ internal sealed class CameraIntegratedReference
             var final=read();
             if (final!=start || !CameraNativeIdentityReader.MatchesDatabase(final))
                 return Refuse(scan.Gaps,triangles.Length);
+            var recapture=CameraDrawReference.ScanObstacles(new DbId(start.Observation.Scene),lo,hi);
+            if (MutationStamp()!=stamp || !scan.SameObservedGeometry(recapture) ||
+                !CameraNativeIdentityReader.MatchesDatabase(final))
+                return Refuse(scan.Gaps|recapture.Gaps|GeometryGap.Dynamic|GeometryGap.Transform,
+                    triangles.Length);
             // Defense in depth: this collector is not a certified inventory.
             if (decision.Kind==CameraReferenceKind.ClearReference)
                 return new(new(CameraReferenceKind.GeometryUnknown,ticket,GeometrySweepReason.Incomplete),

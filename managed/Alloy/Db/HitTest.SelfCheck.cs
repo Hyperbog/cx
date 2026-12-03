@@ -122,6 +122,29 @@ public static unsafe partial class HitTestCheck
                 second.Decision.Revision.Revision!=first.Decision.Revision.Revision+1)
                 return Fail(log,$"integrated recapture first={first} second={second}");
             int reads=0;
+            // Same identity and same tick, but actual triangle values change
+            // after the first capture. No dirty flag is set.
+            var original=moved; original.Translation-=new Vector3(0,10,0);
+            var mutation=pipeline.Review(req,lo,hi,()=>
+            {
+                if (++reads==4) SceneDb.PartWorld[part]=original;
+                return id;
+            });
+            if (mutation.Decision.Kind!=CameraReferenceKind.Refused ||
+                !mutation.Gaps.HasFlag(GeometryGap.Transform))
+                return Fail(log,"integrated unmarked mid-review mutation");
+            SceneDb.PartWorld[part]=moved;
+            reads=0;
+            var marked=pipeline.Review(req,lo,hi,()=>
+            {
+                if (++reads==4) SceneDb.Parts.Mark(part,Dirty.Xform);
+                return id;
+            });
+            if (marked.Decision.Kind!=CameraReferenceKind.Refused)
+                return Fail(log,"integrated marked mutation with equal geometry");
+            if (!Unknown(Run(),0)) return Fail(log,"mutation recovery");
+            log.Info("EFP_DYNAMIC_MUTATION_SELFCHECK_PASS (unmarked geometry, marked equal geometry, fresh recovery)");
+            reads=0;
             var refused=pipeline.Review(req,lo,hi,()=>++reads==4 ?
                 id with { Observation=obs with { Tick=101 } } : id);
             if (refused.Decision.Kind!=CameraReferenceKind.Refused || reads!=4)
