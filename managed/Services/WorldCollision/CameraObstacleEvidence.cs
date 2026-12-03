@@ -6,15 +6,6 @@ using CX.Alloy.Mdl;
 
 namespace CX.Services.WorldCollision;
 
-[Flags]
-internal enum ObstacleEvidence
-{
-    None=0, Door=1, MotionUnverified=2, OwnershipUnverified=4,
-    MaterialUnverified=8, OpaqueRecipe=16, CutoutRecipe=32, BlendedRecipe=64,
-    Water=128, AdditiveRecipe=256, HiddenOrFaded=512, EffectModel=1024,
-    CustomShader=2048
-}
-
 /// <summary>Game-thread observation, not a declaration of solid or passable.
 /// Material pass and hit-test alpha are not obstacle semantics. Keep ambiguous
 /// mesh surfaces; exclude bodies/equipment by verified owner, never by alpha.</summary>
@@ -81,6 +72,9 @@ internal static class CameraObstacleEvidence
             };
             if (DrawRecipe.WaterContent(r)) result|=ObstacleEvidence.Water;
         }
+        else result|=ObstacleEvidence.RecipeUnverified;
+        if (mesh.TileFade!=0) result|=ObstacleEvidence.AuthoredFade;
+        if (mesh.TransparencyHint!=0) result|=ObstacleEvidence.TransparencyHint;
         var mtr=SceneDb.PartMtr[p];
         if (mesh.RenderHint.Equals("water",StringComparison.OrdinalIgnoreCase) ||
             mtr?.SampleFramebuffer==AlloyCensus.SampleFbWater)

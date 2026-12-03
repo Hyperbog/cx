@@ -131,13 +131,20 @@ internal static class CameraDrawReference
                         gaps |= GeometryGap.DrawBounds;
                     continue;
                 }
-                if (!mesh.Render || mesh.WalkMesh || mesh.Indices.Length==0) continue;
-                if (node.Kind!=NodeKind.TriMesh) { gaps |= GeometryGap.Dynamic; continue; }
                 ObstacleEvidence evidence=objectEvidence;
                 if (obstacles)
                 {
                     evidence|=CameraObstacleEvidence.Part(p,mesh);
-                    gaps|=GeometryGap.Material;
+                    var classification=CameraMaterialContract.Review(mesh.Render,mesh.WalkMesh,
+                        mesh.Indices.Length,node.Kind==NodeKind.TriMesh,evidence);
+                    gaps|=classification.Gaps;
+                    evidence=classification.Evidence;
+                    if (classification.Role!=ObstacleMeshRole.DrawCandidate) continue;
+                }
+                else
+                {
+                    if (!mesh.Render || mesh.WalkMesh || mesh.Indices.Length==0) continue;
+                    if (node.Kind!=NodeKind.TriMesh) { gaps |= GeometryGap.Dynamic; continue; }
                 }
                 Matrix4x4 world=SceneDb.PartWorld[p];
                 if (world.M14!=0 || world.M24!=0 || world.M34!=0 || world.M44!=1)
