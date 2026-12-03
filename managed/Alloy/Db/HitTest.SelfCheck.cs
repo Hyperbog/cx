@@ -76,7 +76,7 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log);
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log);
     }
 
     // Real table lifecycle and draw scan; native pointers below are inert
@@ -179,6 +179,73 @@ public static unsafe partial class HitTestCheck
                 DbCamera.Destroy(cam);
             }
             SceneDb.ObjFacade[w.Creature.Index]=oldBodyFacade;
+            Fixture.Tear();
+        }
+    }
+
+    private static bool CameraInventoryCoverage(ExtenderLog log)
+    {
+        var w=Fixture.Build();
+        DbId tile=default,orphan=default;
+        try
+        {
+            var wall=Fixture.CameraWall(w.Scene,new(600,0,1),true);
+            int p=SceneDb.ObjPartFirst[wall.Index];
+            var members=DbScene.Members(w.Scene);
+            CameraSceneInventory.Result Audit()=>CameraSceneInventory.Audit(w.Scene);
+            bool Has(InventoryIssue issue)=>Audit().Issues.HasFlag(issue);
+            var baseline=Audit();
+            bool floor=false,draw=false;
+            foreach(var r in baseline.Rows)
+            {
+                if (r.Kind==InventoryKind.Part && r.Owner==w.Floor &&
+                    r.Issues.HasFlag(InventoryIssue.Walkmesh) && r.FacesOrCount==2) floor=true;
+                if (r.Kind==InventoryKind.Part && r.Owner==wall && r.DrawIndices==36) draw=true;
+            }
+            if (!floor || !draw || !baseline.Gaps.HasFlag(GeometryGap.SceneInventory))
+                return Fail(log,"inventory draw/walkmesh separation");
+            members.Add(wall);
+            if (!Has(InventoryIssue.Duplicate)) return Fail(log,"inventory duplicate member");
+            members.RemoveAt(members.Count-1);
+            members.Remove(wall);
+            if (!Has(InventoryIssue.Membership)) return Fail(log,"inventory missing member");
+            members.Add(wall);
+            var restored=Audit();
+            SceneDb.PartEnabled[p]=false;
+            if (!Has(InventoryIssue.Disabled) || restored.SameObservation(Audit()))
+                return Fail(log,"inventory disabled part change");
+            SceneDb.PartEnabled[p]=true;
+            SceneDb.PartMerged[p]=true;
+            if (!Has(InventoryIssue.Merged)) return Fail(log,"inventory merged role");
+            SceneDb.PartMerged[p]=false;
+            SceneDb.PartObj[p]=w.Creature;
+            bool wrongOwner=Has(InventoryIssue.Owner);
+            SceneDb.PartObj[p]=wall;
+            if (!wrongOwner) return Fail(log,"inventory wrong part owner");
+            orphan=SceneDb.Parts.Alloc();
+            SceneDb.PartObj[orphan.Index]=wall;
+            if (!Has(InventoryIssue.Owner)) return Fail(log,"inventory reverse owner");
+            SceneDb.Parts.Free(orphan); orphan=default;
+            tile=SceneDb.Tiles.Alloc();
+            SceneDb.TileScene[tile.Index]=w.Scene;
+            SceneDb.TileObj[tile.Index]=wall;
+            SceneDb.TileModel[tile.Index]=SceneDb.ObjModel[wall.Index];
+            if (Has(InventoryIssue.Tile)) return Fail(log,"inventory valid tile link");
+            SceneDb.TileObj[tile.Index]=default;
+            if (!Has(InventoryIssue.Tile)) return Fail(log,"inventory missing tile owner");
+            log.Info("EFP_SCENE_INVENTORY_SELFCHECK_PASS (draw, walkmesh, membership, disabled, merged, owner, orphan, tile, no authorization)");
+            return true;
+        }
+        finally
+        {
+            if (SceneDb.Parts.Valid(orphan)) SceneDb.Parts.Free(orphan);
+            if (SceneDb.Tiles.Valid(tile))
+            {
+                SceneDb.TileObj[tile.Index]=default;
+                SceneDb.TileModel[tile.Index]=null;
+                SceneDb.TileScene[tile.Index]=default;
+                SceneDb.Tiles.Free(tile);
+            }
             Fixture.Tear();
         }
     }

@@ -24,9 +24,9 @@ internal sealed class CameraIntegratedReference
 
     // Table-wide clocks intentionally also refuse unrelated marked changes.
     // They are supplementary: unmarked writes require value recapture.
-    private static (long Objects,long Parts,long Scenes,long Cameras) MutationStamp()
+    private static (long Objects,long Parts,long Scenes,long Cameras,long Tiles) MutationStamp()
         => (SceneDb.Objects.MarkClock,SceneDb.Parts.MarkClock,
-            SceneDb.Scenes.MarkClock,SceneDb.Cameras.MarkClock);
+            SceneDb.Scenes.MarkClock,SceneDb.Cameras.MarkClock,SceneDb.Tiles.MarkClock);
 
     // The caller supplies the candidate path; native renderer projection and
     // actual interpolation have not been attested by this reader.
@@ -48,31 +48,35 @@ internal sealed class CameraIntegratedReference
             var ticket=_lifetime.Begin(start,request);
             if (ticket==default) return Refuse();
             var scan=CameraDrawReference.ScanObstacles(new DbId(start.Observation.Scene),lo,hi);
+            var inventory=CameraSceneInventory.Audit(new DbId(start.Observation.Scene));
+            var gaps=scan.Gaps|inventory.Gaps;
             var stamp=MutationStamp();
             var triangles=new MotionTriangle[scan.Triangles.Length];
             for(int i=0;i<triangles.Length;i++) triangles[i]=scan.Triangles[i].Triangle;
             // Never substitute ScanGaps (local enumeration) for Gaps (world).
             var current=read();
             if (!CameraNativeIdentityReader.MatchesDatabase(current) ||
-                !_lifetime.Finish(ticket,current,lo,hi,triangles,scan.Gaps))
-                return Refuse(scan.Gaps,triangles.Length);
+                !_lifetime.Finish(ticket,current,lo,hi,triangles,gaps))
+                return Refuse(gaps,triangles.Length);
             current=read();
             if (!CameraNativeIdentityReader.MatchesDatabase(current))
-                return Refuse(scan.Gaps,triangles.Length);
+                return Refuse(gaps,triangles.Length);
             var decision=_lifetime.Review(ticket,current,request);
             var final=read();
             if (final!=start || !CameraNativeIdentityReader.MatchesDatabase(final))
-                return Refuse(scan.Gaps,triangles.Length);
+                return Refuse(gaps,triangles.Length);
             var recapture=CameraDrawReference.ScanObstacles(new DbId(start.Observation.Scene),lo,hi);
-            if (MutationStamp()!=stamp || !scan.SameObservedGeometry(recapture) ||
+            var finalInventory=CameraSceneInventory.Audit(new DbId(start.Observation.Scene));
+            if (MutationStamp()!=stamp || !inventory.SameObservation(finalInventory) ||
+                !scan.SameObservedGeometry(recapture) ||
                 !CameraNativeIdentityReader.MatchesDatabase(final))
-                return Refuse(scan.Gaps|recapture.Gaps|GeometryGap.Dynamic|GeometryGap.Transform,
+                return Refuse(gaps|recapture.Gaps|finalInventory.Gaps|GeometryGap.Dynamic|GeometryGap.Transform,
                     triangles.Length);
             // Defense in depth: this collector is not a certified inventory.
             if (decision.Kind==CameraReferenceKind.ClearReference)
                 return new(new(CameraReferenceKind.GeometryUnknown,ticket,GeometrySweepReason.Incomplete),
-                    scan.Gaps|GeometryGap.SceneInventory,triangles.Length);
-            return new(decision,scan.Gaps,triangles.Length);
+                    gaps|GeometryGap.SceneInventory,triangles.Length);
+            return new(decision,gaps,triangles.Length);
         }
         finally { _lifetime.Invalidate(); _busy=false; }
     }
