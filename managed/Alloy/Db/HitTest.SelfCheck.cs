@@ -76,7 +76,7 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log);
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log);
     }
 
     // Real table lifecycle and draw scan; native pointers below are inert
@@ -149,6 +149,12 @@ public static unsafe partial class HitTestCheck
                 id with { Observation=obs with { Tick=101 } } : id);
             if (refused.Decision.Kind!=CameraReferenceKind.Refused || reads!=4)
                 return Fail(log,"integrated final observation mismatch");
+            reads=0;
+            var late=pipeline.Review(req,lo,hi,()=>++reads==5 ?
+                id with { Observation=obs with { Tick=101 } } : id);
+            if (late.Decision.Kind!=CameraReferenceKind.Refused || reads!=5)
+                return Fail(log,"integrated post-recapture observation mismatch");
+            log.Info("EFP_POST_RECAPTURE_LIFETIME_SELFCHECK_PASS");
             SceneDb.CamFollow[cam.Index]=default;
             if (Run().Decision.Kind!=CameraReferenceKind.Refused)
                 return Fail(log,"integrated camera follow mismatch");

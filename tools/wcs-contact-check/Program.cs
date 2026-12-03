@@ -26,6 +26,7 @@ CameraProjectionTransitionFixture.Check();
 CameraLifetimeFixture.Check();
 CameraMaterialFixture.Check();
 CameraDynamicFixture.Check();
+CameraRuntimeFixture.Check();
 
 // Engine-free typed doubles solely to compile the actual observer for its pure self-check.
 // They do not test engine layout, native hooks or live movement.

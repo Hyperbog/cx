@@ -72,6 +72,11 @@ internal sealed class CameraIntegratedReference
                 !CameraNativeIdentityReader.MatchesDatabase(final))
                 return Refuse(gaps|recapture.Gaps|finalInventory.Gaps|GeometryGap.Dynamic|GeometryGap.Transform,
                     triangles.Length);
+            // Recapture can itself cross a tick or frame boundary. Re-read
+            // AFTER it; the preceding identity is not a final observation.
+            if (read()!=start || MutationStamp()!=stamp ||
+                !CameraNativeIdentityReader.MatchesDatabase(start))
+                return Refuse(gaps,triangles.Length);
             // Defense in depth: this collector is not a certified inventory.
             if (decision.Kind==CameraReferenceKind.ClearReference)
                 return new(new(CameraReferenceKind.GeometryUnknown,ticket,GeometrySweepReason.Incomplete),
