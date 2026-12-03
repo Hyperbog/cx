@@ -14,7 +14,8 @@ internal readonly record struct CameraObservation(uint Scene,uint Actor,uint Cam
 
 internal readonly record struct CameraProjectionSample(Vector3 Eye,Matrix4x4 View,Matrix4x4 Projection);
 internal readonly record struct CameraReferenceRequest(CameraObservation Observation,
-    CameraProjectionSample Start,CameraProjectionSample Finish,double Skin);
+    CameraProjectionSample Start,CameraProjectionSample Finish,double Skin,
+    CameraProjectionPath Path=CameraProjectionPath.Fixed);
 
 internal enum CameraReferenceKind
 {
@@ -22,7 +23,7 @@ internal enum CameraReferenceKind
 }
 
 // A diagnostic result, not a transferable authorization or a native permit.
-// In particular ClearReference certifies only the declared linear eye path.
+// ClearReference pertains only to the explicitly declared path and reserve.
 internal readonly record struct CameraReferenceDecision(CameraReferenceKind Kind,GeometryRevision Revision,
     GeometrySweepReason GeometryReason=GeometrySweepReason.None);
 
@@ -92,14 +93,21 @@ internal sealed class CameraAuthorizationOwner
                 return new(CameraReferenceKind.InvalidProjection,ticket);
             var av=current.Start.View; var bv=current.Finish.View;
             av.Translation=Vector3.Zero; bv.Translation=Vector3.Zero;
-            // Identical linear view and lens yield constant relative corners
-            // along the declared straight eye path. Endpoint radii alone
-            // cannot certify arbitrary intermediate lens or scale changes.
-            if (av!=bv || current.Start.Projection!=current.Finish.Projection)
-                return new(CameraReferenceKind.ProjectionUnresolved,ticket);
+            double reserve=Math.Max(ar,br);
+            if (current.Path==CameraProjectionPath.Fixed)
+            {
+                if (av!=bv || current.Start.Projection!=current.Finish.Projection)
+                    return new(CameraReferenceKind.ProjectionUnresolved,ticket);
+            }
+            else if (current.Path==CameraProjectionPath.LinearNearAndSlopes &&
+                CameraProjectionTransition.TryReserve(current.Start,current.Finish,current.Skin,out double bound))
+                reserve=Math.Max(reserve,bound);
+            else return new(CameraReferenceKind.ProjectionUnresolved,ticket);
             long tick=current.Observation.Tick;
+            // Contact here means the conservative reserve touched, not that
+            // the actual rendered pyramid necessarily intersected.
             var sweep=_geometry.Review(_snapshot,tick,tick,current.Start.Eye,
-                current.Finish.Eye,Math.Max(ar,br));
+                current.Finish.Eye,reserve);
             if (sweep.Kind==GeometrySweepKind.Clear && sweep.Fraction==1 &&
                 sweep.Reason==GeometrySweepReason.None)
                 return new(CameraReferenceKind.ClearReference,ticket);
