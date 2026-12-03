@@ -76,7 +76,7 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log);
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log);
     }
 
     // Real table lifecycle and draw scan; native pointers below are inert
@@ -187,6 +187,41 @@ public static unsafe partial class HitTestCheck
             SceneDb.ObjFacade[w.Creature.Index]=oldBodyFacade;
             Fixture.Tear();
         }
+    }
+
+    private static bool CameraSpatialCoverage(ExtenderLog log)
+    {
+        var w=Fixture.Build();
+        try
+        {
+            Fixture.CameraWall(w.Scene,new(600,0,1),true);
+            Fixture.CameraWall(w.Scene,new(604,0,1),false);
+            var lo=new Vector3(598,-2,-1); var hi=new Vector3(606,2,3);
+            var scan=CameraDrawReference.ScanObstacles(w.Scene,lo,hi);
+            var entries=new SpatialTriangle[scan.Triangles.Length];
+            for(int i=0;i<entries.Length;i++)
+            {
+                var t=scan.Triangles[i];
+                entries[i]=new(t.Object.Value,t.Part.Value,t.Index,t.Triangle,t.Evidence);
+            }
+            var rev=new GeometryRevision(42,w.Scene.Value,1);
+            var index=CameraSpatialIndex.Create(rev,lo,hi,entries,scan.Gaps);
+            if(index==null||entries.Length!=24)return Fail(log,"spatial source fixture");
+            var buffer=new SpatialTriangle[entries.Length];
+            var qlo=new Vector3(599,-1,0); var qhi=new Vector3(601,1,2);
+            var q=index.Query(rev,qlo,qhi,buffer,1000);
+            var direct=CameraDrawReference.ScanObstacles(w.Scene,qlo,qhi);
+            if(q.Kind!=SpatialQueryKind.Candidates||q.Count!=12||
+                q.Count!=direct.Triangles.Length||q.Gaps!=scan.Gaps)
+                return Fail(log,"spatial regional comparison");
+            foreach(var t in direct.Triangles)
+                if(!buffer.AsSpan(0,q.Count).Contains(new SpatialTriangle(
+                    t.Object.Value,t.Part.Value,t.Index,t.Triangle,t.Evidence)))
+                    return Fail(log,"spatial lost source triangle");
+            log.Info("EFP_SPATIAL_SCENE_SELFCHECK_PASS (real composed draw provenance, regional comparison, gaps preserved)");
+            return true;
+        }
+        finally { Fixture.Tear(); }
     }
 
     private static bool CameraInventoryCoverage(ExtenderLog log)
