@@ -58,6 +58,7 @@ internal sealed class CameraSpatialIndex
                 return null;
             Vector3 min=Vector3.Min(t.A,Vector3.Min(t.B,t.C)), max=Vector3.Max(t.A,Vector3.Max(t.B,t.C));
             if (!Touches(lo,hi,min,max)) return null;
+            if(!CameraRegionalSweep.Supported(t))gaps|=GeometryGap.Malformed;
             entries[i]=new(item,min,max);
         }
         return new(revision,lo,hi,entries,gaps);

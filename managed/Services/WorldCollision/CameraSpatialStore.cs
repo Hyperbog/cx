@@ -59,6 +59,7 @@ internal sealed class CameraSpatialStore
             trees[i]=tree;
         }
         _gaps=gaps|GeometryGap.SceneInventory|GeometryGap.Dynamic;
+        foreach(var tree in trees)_gaps|=tree.Gaps;
         _trees=trees; LastRebuilt=PartitionCount;
         return true;
     }
@@ -98,6 +99,7 @@ internal sealed class CameraSpatialStore
         if(count>CameraSpatialIndex.MaxEntries)return false;
         // Old evidence cannot be cleared by a partial replacement.
         _gaps=priorGaps|gaps|GeometryGap.SceneInventory|GeometryGap.Dynamic;
+        foreach(var tree in trees)_gaps|=tree.Gaps;
         _trees=trees; LastRebuilt=changes.Length;
         return true;
     }
