@@ -76,7 +76,7 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log);
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log);
     }
 
     // Real table lifecycle and draw scan; native pointers below are inert
@@ -187,6 +187,55 @@ public static unsafe partial class HitTestCheck
             SceneDb.ObjFacade[w.Creature.Index]=oldBodyFacade;
             Fixture.Tear();
         }
+    }
+
+    private static bool CameraSpatialUpdateCoverage(ExtenderLog log)
+    {
+        var w=Fixture.Build();
+        try
+        {
+            var door=Fixture.CameraWall(w.Scene,new(600,0,1),true,HitTest.ClassDoor,false);
+            Fixture.CameraWall(w.Scene,new(604,0,1),true);
+            var lo=new Vector3(598,-2,-1); var hi=new Vector3(610,2,3);
+            SpatialTriangle[] Capture(out GeometryGap gaps)
+            {
+                var scan=CameraDrawReference.ScanObstacles(w.Scene,lo,hi);
+                gaps=scan.Gaps;
+                var items=new SpatialTriangle[scan.Triangles.Length];
+                for(int i=0;i<items.Length;i++)
+                {
+                    var t=scan.Triangles[i];
+                    items[i]=new(t.Object.Value,t.Part.Value,t.Index,t.Triangle,t.Evidence);
+                }
+                return items;
+            }
+            var r=new GeometryRevision(43,w.Scene.Value,1);
+            var store=new CameraSpatialStore(r.Session,r.Scene,lo,hi);
+            var initial=Capture(out var gaps);
+            if(initial.Length!=24||!store.Reset(r,initial,gaps))return Fail(log,"spatial update initial");
+            int p=SceneDb.ObjPartFirst[door.Index];
+            var m=SceneDb.PartWorld[p]; m.Translation+=new Vector3(8,0,0);
+            SceneDb.PartWorld[p]=m; // deliberately unmarked; recapture supplies the delta
+            var fresh=Capture(out gaps);
+            int shard=CameraSpatialStore.PartitionFor(door.Value);
+            var replacement=Array.FindAll(fresh,t=>CameraSpatialStore.PartitionFor(t.Object)==shard);
+            var n=r with { Revision=2 };
+            if(!store.Apply(r,n,new[]{new SpatialPartitionUpdate(shard,replacement)},gaps)||
+                store.LastRebuilt!=1)return Fail(log,"spatial update door");
+            var output=new SpatialTriangle[24];
+            var q=store.Query(n,lo,hi,output,1000);
+            if(q.Kind!=SpatialQueryKind.Candidates||q.Count!=fresh.Length)
+                return Fail(log,"spatial update fresh count");
+            foreach(var t in fresh)
+                if(!output.AsSpan(0,q.Count).Contains(t))return Fail(log,"spatial update fresh identity");
+            q=store.Query(n,new(599,-1,0),new(601,1,2),output,1000);
+            if(q.Kind!=SpatialQueryKind.Candidates||q.Count!=0)return Fail(log,"spatial update old door");
+            q=store.Query(n,new(607,-1,0),new(609,1,2),output,1000);
+            if(q.Kind!=SpatialQueryKind.Candidates||q.Count!=12)return Fail(log,"spatial update moved door");
+            log.Info("EFP_SPATIAL_UPDATE_SCENE_SELFCHECK_PASS (unmarked door recapture, replaced shard, retained geometry)");
+            return true;
+        }
+        finally { Fixture.Tear(); }
     }
 
     private static bool CameraSpatialCoverage(ExtenderLog log)

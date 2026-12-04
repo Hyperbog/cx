@@ -19,8 +19,9 @@ internal static class CameraSpatialFixture
         for(int i=0;i<items.Length;i++)items[i]=Make(i,V());
         // Coincident geometry is valid if its provenance is distinct.
         items[1]=items[0] with { Index=1 };
-        var index=CameraSpatialIndex.Create(rev,lo,hi,items,GeometryGap.Dynamic)!;
-        Expect(index!=null && index.Count==items.Length,"build");
+        var index=CameraSpatialIndex.Create(rev,lo,hi,items,GeometryGap.Dynamic)
+            ?? throw new InvalidOperationException("Spatial index build");
+        Expect(index.Count==items.Length,"build");
         var output=new SpatialTriangle[items.Length];
         var seen=new bool[items.Length];
         bool Touch(SpatialTriangle s,Vector3 a,Vector3 b)
