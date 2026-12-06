@@ -76,7 +76,7 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log);
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log) && ActorPoseCoverage(log);
     }
 
     // Real table lifecycle and draw scan; native pointers below are inert
@@ -187,6 +187,43 @@ public static unsafe partial class HitTestCheck
             SceneDb.ObjFacade[w.Creature.Index]=oldBodyFacade;
             Fixture.Tear();
         }
+    }
+
+    private static bool ActorPoseCoverage(ExtenderLog log)
+    {
+        var w=Fixture.Build();
+        try
+        {
+            var actor=Fixture.CameraWall(w.Scene,new(600,0,1),true,HitTest.ClassCharacter,false);
+            var item=Fixture.CameraWall(w.Scene,new(602,0,1),true,0,false);
+            SceneDb.ObjAttachTo[item.Index]=actor;
+            var wall=Fixture.CameraWall(w.Scene,new(605,0,1),true);
+            var lo=new Vector3(597,-4,-3);var hi=new Vector3(610,4,5);
+            var start=ActorPoseReference.Capture(w.Scene,actor,out var gaps);
+            if(start.Length!=2)return Fail(log,"actor pose body/attachment inventory");
+            int p=SceneDb.ObjPartFirst[item.Index];
+            var m=SceneDb.PartWorld[p];m.Translation+=new Vector3(4,0,0);SceneDb.PartWorld[p]=m;
+            var end=ActorPoseReference.Capture(w.Scene,actor,out var finalGaps);
+            var scan=CameraDrawReference.ScanObstacles(w.Scene,lo,hi);
+            var entries=new SpatialTriangle[scan.Triangles.Length];
+            for(int i=0;i<entries.Length;i++)
+            {
+                var t=scan.Triangles[i];
+                if(t.Object!=wall)return Fail(log,"actor entered world obstacles");
+                entries[i]=new(t.Object.Value,t.Part.Value,t.Index,t.Triangle,t.Evidence);
+            }
+            var rev=new GeometryRevision(72,w.Scene.Value,1);
+            var store=new CameraSpatialStore(rev.Session,rev.Scene,lo,hi);
+            if(entries.Length!=12||!store.Reset(rev,entries,scan.Gaps))return Fail(log,"actor world");
+            var key=new ActorPoseKey(rev.Session,rev.Scene,actor.Value,1,1);
+            var review=ActorClearanceReference.Review(store,rev,key,key with { Pose=2 },start,end,
+                gaps|finalGaps,true,new SpatialTriangle[32],10000);
+            if(review.Contact!=ActorContact.AttachmentImpact||review.Gaps==GeometryGap.None)
+                return Fail(log,"actor posed attachment sweep");
+            log.Info("EFP_ACTOR_POSE_SELFCHECK_PASS (composed rigid body, attached mesh, moved attachment, no native authorization)");
+            return true;
+        }
+        finally { Fixture.Tear(); }
     }
 
     private static bool CameraSpatialUpdateCoverage(ExtenderLog log)
