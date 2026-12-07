@@ -66,7 +66,7 @@ internal static class ActorClearanceReference
     internal static ActorClearanceReview Review(CameraSpatialStore store,GeometryRevision world,
         ActorPoseKey aKey,ActorPoseKey bKey,ReadOnlySpan<ActorPartEnvelope> start,
         ReadOnlySpan<ActorPartEnvelope> end,GeometryGap captureGaps,bool declaredLinearVertices,
-        Span<SpatialTriangle> scratch,int budget)
+        Span<SpatialTriangle> scratch,int budget,bool allowEscape=true)
     {
         var gaps=captureGaps|GeometryGap.SceneInventory|GeometryGap.Dynamic|GeometryGap.Material;
         ActorClearanceReview Unknown(int work=0)=>new(ActorContact.Unknown,gaps,work);
@@ -125,7 +125,7 @@ internal static class ActorClearanceReference
                 if(hit==EnvelopeContact.Impact)contact|=body?ActorContact.BodyImpact:ActorContact.AttachmentImpact;
                 if(hit==EnvelopeContact.InitialContact)
                 {
-                    if(a.Radius==b.Radius&&EscapeFace(a.Center,b.Center,r,item.Triangle))escaped=true;
+                    if(allowEscape&&a.Radius==b.Radius&&EscapeFace(a.Center,b.Center,r,item.Triangle))escaped=true;
                     else contact|=body?ActorContact.BodyInitial:ActorContact.AttachmentInitial;
                 }
             }
