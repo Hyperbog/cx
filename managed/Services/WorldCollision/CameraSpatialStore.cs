@@ -80,7 +80,8 @@ internal sealed class CameraSpatialStore
         if(!valid||old==null)return false;
         _high=next.Revision;
         if(changes.Length==0||changes.Length>PartitionCount)return false;
-        var trees=(CameraSpatialIndex[])old.Clone();
+        int total=0;
+        foreach(var tree in old)total+=tree.Count;
         int mask=0;
         foreach(var change in changes)
         {
@@ -90,13 +91,18 @@ internal sealed class CameraSpatialStore
             mask|=1<<p;
             foreach(var item in change.Entries)
                 if(PartitionFor(item.Object)!=p)return false;
+            total+=change.Entries.Length-old[p].Count;
+        }
+        // Validate aggregate size before allocating any replacement tree.
+        if(total>CameraSpatialIndex.MaxEntries)return false;
+        var trees=(CameraSpatialIndex[])old.Clone();
+        foreach(var change in changes)
+        {
+            int p=change.Partition;
             var tree=CameraSpatialIndex.Create(next,_lo,_hi,change.Entries,gaps);
             if(tree==null)return false;
             trees[p]=tree;
         }
-        int count=0;
-        foreach(var tree in trees)count+=tree.Count;
-        if(count>CameraSpatialIndex.MaxEntries)return false;
         // Old evidence cannot be cleared by a partial replacement.
         _gaps=priorGaps|gaps|GeometryGap.SceneInventory|GeometryGap.Dynamic;
         foreach(var tree in trees)_gaps|=tree.Gaps;

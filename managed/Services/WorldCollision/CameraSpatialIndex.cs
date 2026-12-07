@@ -32,7 +32,10 @@ internal sealed class CameraSpatialIndex
     {
         Revision=revision; _lo=lo; _hi=hi; _entries=entries;
         Gaps=gaps|GeometryGap.SceneInventory;
-        _nodes=new Node[2*entries.Length];
+        // Median splits halve the count until <= LeafSize. A complete
+        // binary tree at that maximum depth bounds all occupied nodes.
+        int leaves=(int)BitOperations.RoundUpToPowerOf2((uint)((entries.Length+LeafSize-1)/LeafSize));
+        _nodes=entries.Length==0?Array.Empty<Node>():new Node[2*leaves-1];
         if (entries.Length!=0) Build(0,entries.Length);
     }
     private static bool Ordered(Vector3 lo,Vector3 hi) =>
@@ -48,12 +51,10 @@ internal sealed class CameraSpatialIndex
         if (revision.Session==0||revision.Scene==0||revision.Revision==0||!Ordered(lo,hi)||
             input.Length>MaxEntries) return null;
         var entries=new Entry[input.Length];
-        var keys=new HashSet<(uint,uint,int)>();
         for(int i=0;i<input.Length;i++)
         {
             var item=input[i]; var t=item.Triangle;
             if (item.Object==0||item.Part==0||item.Index<0||
-                !keys.Add((item.Object,item.Part,item.Index))||
                 !FiniteWallFace.Finite(t.A)||!FiniteWallFace.Finite(t.B)||!FiniteWallFace.Finite(t.C))
                 return null;
             Vector3 min=Vector3.Min(t.A,Vector3.Min(t.B,t.C)), max=Vector3.Max(t.A,Vector3.Max(t.B,t.C));
@@ -61,8 +62,19 @@ internal sealed class CameraSpatialIndex
             if(!CameraRegionalSweep.Supported(t))gaps|=GeometryGap.Malformed;
             entries[i]=new(item,min,max);
         }
+        // Sort the owned array before building the spatial tree; duplicate
+        // keys are adjacent. No auxiliary per-entry hash allocation.
+        Array.Sort(entries,IdentityOrder);
+        for(int i=1;i<entries.Length;i++)
+            if(CompareIdentity(entries[i-1],entries[i])==0)return null;
         return new(revision,lo,hi,entries,gaps);
     }
+    private static int CompareIdentity(Entry a,Entry b)
+    {
+        int c=a.Item.Object.CompareTo(b.Item.Object);if(c!=0)return c;
+        c=a.Item.Part.CompareTo(b.Item.Part);return c!=0?c:a.Item.Index.CompareTo(b.Item.Index);
+    }
+    private static readonly IComparer<Entry> IdentityOrder=Comparer<Entry>.Create(CompareIdentity);
     private static double Axis(Vector3 p,int axis)=>axis==0?p.X:axis==1?p.Y:p.Z;
     private static IComparer<Entry> ComparerFor(int axis)=>Comparer<Entry>.Create((a,b)=>
     {

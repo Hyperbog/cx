@@ -119,7 +119,7 @@ internal static class ActorClearanceReference
                 int own=ActorIdentityTable.Probe(owners,item.Object,false,ref work,budget);
                 if(own<0){gaps|=GeometryGap.Budget;return Unknown(work);}
                 if(own!=0)return Unknown(work);
-                var hit=CameraSphere.Sweep(a.Center,b.Center,r,item.Triangle,out _);
+                var hit=CameraSphere.Classify(a.Center,b.Center,r,item.Triangle);
                 if(hit==EnvelopeContact.Invalid){gaps|=GeometryGap.Malformed;return Unknown(work);}
                 bool body=a.Role==ActorPartRole.Body;
                 if(hit==EnvelopeContact.Impact)contact|=body?ActorContact.BodyImpact:ActorContact.AttachmentImpact;

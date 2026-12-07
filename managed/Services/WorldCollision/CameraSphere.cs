@@ -74,6 +74,16 @@ internal static class CameraSphere
 
     internal static EnvelopeContact Sweep(Vector3 start, Vector3 end, double radius,
         in MotionTriangle triangle, out double fraction)
+        => SweepCore(start,end,radius,triangle,false,out fraction);
+
+    // Actor review needs classification, not earliest impact time. Preserve
+    // the same input/initial/endpoint guards and predicates as full Sweep.
+    internal static EnvelopeContact Classify(Vector3 start,Vector3 end,double radius,
+        in MotionTriangle triangle)
+        => SweepCore(start,end,radius,triangle,true,out _);
+
+    private static EnvelopeContact SweepCore(Vector3 start,Vector3 end,double radius,
+        in MotionTriangle triangle,bool classificationOnly,out double fraction)
     {
         fraction=double.NaN;
         if (!FiniteWallFace.Finite(start) || !FiniteWallFace.Finite(end) ||
@@ -105,6 +115,8 @@ internal static class CameraSphere
                 if (t>=0 && t<=1 && Inside(d*t-n*(side*r),a,b,c,n)) Hit(t);
             }
         }
+        if(classificationOnly&&double.IsFinite(first))
+        { fraction=first; return EnvelopeContact.Impact; }
         void Edge(D x,D y)
         {
             D e=y-x;
@@ -119,7 +131,13 @@ internal static class CameraSphere
             }
             Hit(Entry(w,d,r));
         }
-        Edge(a,b); Edge(b,c); Edge(c,a);
+        Edge(a,b);
+        if(classificationOnly&&double.IsFinite(first))
+        { fraction=first; return EnvelopeContact.Impact; }
+        Edge(b,c);
+        if(classificationOnly&&double.IsFinite(first))
+        { fraction=first; return EnvelopeContact.Impact; }
+        Edge(c,a);
         if (double.IsFinite(first)) { fraction=first; return EnvelopeContact.Impact; }
         // Numerical guard: do not certify a clear segment with an overlapping endpoint.
         if (Distance2(d,a,b,c,n)<=r*r) return EnvelopeContact.Invalid;
