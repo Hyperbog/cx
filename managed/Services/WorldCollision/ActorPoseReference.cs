@@ -26,18 +26,21 @@ internal static class ActorPoseReference
     {
         var stamp=Stamp();
         var firstIds=new List<SkinIdentity>();
-        var first=Capture(scene,actor,out gaps,firstIds);
+        var firstAttachments=new List<ActorAttachmentEvidence>();
+        var first=Capture(scene,actor,out gaps,firstIds,firstAttachments);
         between?.Invoke(); // fixture seam; production caller leaves null
         var secondIds=new List<SkinIdentity>();
-        var second=Capture(scene,actor,out var other,secondIds);
+        var secondAttachments=new List<ActorAttachmentEvidence>();
+        var second=Capture(scene,actor,out var other,secondIds,secondAttachments);
         if(stamp!=Stamp()||gaps!=other||!first.AsSpan().SequenceEqual(second)||
-            !System.Linq.Enumerable.SequenceEqual(firstIds,secondIds))
+            !System.Linq.Enumerable.SequenceEqual(firstIds,secondIds)||
+            !System.Linq.Enumerable.SequenceEqual(firstAttachments,secondAttachments))
         {gaps|=other|GeometryGap.Dynamic|GeometryGap.Transform;return Array.Empty<ActorPartEnvelope>();}
         return first;
     }
 
     internal static ActorPartEnvelope[] Capture(DbId scene,DbId actor,out GeometryGap gaps,
-        List<SkinIdentity>? identities=null)
+        List<SkinIdentity>? identities=null,List<ActorAttachmentEvidence>? attachments=null)
     {
         gaps=GeometryGap.SceneInventory|GeometryGap.Dynamic|GeometryGap.Material;
         var result=new List<ActorPartEnvelope>();
@@ -70,6 +73,7 @@ internal static class ActorPoseReference
                     continue;
                 }
             }
+            if(attachments!=null)attachments.Add(ActorAttachmentPolicy.Observe(scene,actor,owner));
             int first=SceneDb.ObjPartFirst[o],count=SceneDb.ObjPartCount[o];
             if(first<0||count<0||(long)first+count>SceneDb.Parts.High)
             {gaps|=GeometryGap.Malformed;continue;}

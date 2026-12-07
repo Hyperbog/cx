@@ -76,7 +76,7 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log) && ActorPoseCoverage(log) && PosedSkinCoverage(log);
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log) && ActorPoseCoverage(log) && PosedSkinCoverage(log) && SceneMutationCoverage(log);
     }
 
     // Real table lifecycle and draw scan; native pointers below are inert
@@ -187,6 +187,58 @@ public static unsafe partial class HitTestCheck
             SceneDb.ObjFacade[w.Creature.Index]=oldBodyFacade;
             Fixture.Tear();
         }
+    }
+
+    private static bool SceneMutationCoverage(ExtenderLog log)
+    {
+        var w=Fixture.Build();
+        try
+        {
+            var actor=Fixture.CameraWall(w.Scene,new(595,0,1),true,HitTest.ClassCharacter,false);
+            var item=Fixture.CameraWall(w.Scene,new(596,0,1),true,0,false);
+            var door=Fixture.CameraWall(w.Scene,new(600,0,1),true,HitTest.ClassDoor,false);
+            Fixture.CameraWall(w.Scene,new(604,0,1),true);
+            int anchor=SceneDb.ObjPartFirst[actor.Index],o=item.Index;
+            SceneDb.SetAttachTo(o,actor);SceneDb.SetAttachPart(o,anchor);
+            ActorAttachmentEvidence Read()=>ActorAttachmentPolicy.Observe(w.Scene,actor,item);
+            if(Read().Kind!=ActorAttachmentKind.IndependentAttachment||Read().Anchor!=SceneDb.Parts.IdAt(anchor))
+                return Fail(log,"attachment anchor");
+            SceneDb.ObjSeamFlags[o]|=(uint)SeamFlag.Composed;
+            if(Read().Kind!=ActorAttachmentKind.ComposedPiece)return Fail(log,"composed piece");
+            SceneDb.ObjSeamFlags[o]&=~(uint)SeamFlag.Composed;
+            SceneDb.HitObjClass[o]|=HitTest.ClassEffect;
+            if(Read().Kind!=ActorAttachmentKind.EffectAttachment)return Fail(log,"effect attachment");
+            SceneDb.HitObjClass[o]&=unchecked((byte)~HitTest.ClassEffect);
+            var lo=new Vector3(598,-2,-1);var hi=new Vector3(610,2,3);
+            var owner=new SceneSpatialReference(92,w.Scene,lo,hi);
+            var rev=owner.Refresh();
+            var output=new SpatialTriangle[32];
+            var q=owner.Query(rev,lo,hi,output,10000);
+            if(rev==default||q.Kind!=SpatialQueryKind.Candidates||q.Count!=24)
+                return Fail(log,"mutation initial");
+            int p=SceneDb.ObjPartFirst[door.Index];
+            var m=SceneDb.PartWorld[p];m.Translation+=new Vector3(8,0,0);SceneDb.PartWorld[p]=m;
+            var next=owner.Refresh();
+            if(next==default||next==rev||owner.LastRebuilt!=1)
+                return Fail(log,"observed unmarked shard delta");
+            if(owner.Query(rev,lo,hi,output,10000).Kind!=SpatialQueryKind.Stale)
+                return Fail(log,"old revision");
+            q=owner.Query(next,new(607,-1,0),new(609,1,2),output,10000);
+            if(q.Kind!=SpatialQueryKind.Candidates||q.Count!=12)return Fail(log,"moved geometry");
+            SceneDb.TouchPart(p,Dirty.Anim);
+            if(owner.Query(next,lo,hi,output,10000).Kind!=SpatialQueryKind.Stale)
+                return Fail(log,"automatic marked retirement");
+            next=owner.Refresh();
+            if(next==default||owner.LastRebuilt!=CameraSpatialStore.PartitionCount)
+                return Fail(log,"recovery baseline");
+            if(owner.Refresh(()=>SceneDb.TouchPart(p,Dirty.Anim))!=default)
+                return Fail(log,"mutation during refresh");
+            SceneDb.SetAttachPart(o,SceneDb.ObjPartFirst[door.Index]);
+            if(Read().Kind!=ActorAttachmentKind.Unknown)return Fail(log,"wrong anchor owner");
+            log.Info("EFP_SCENE_MUTATION_POLICY_SELFCHECK_PASS (observed shard delta, marked retirement, recovery, attachment provenance, no authorization)");
+            return true;
+        }
+        finally { Fixture.Tear(); }
     }
 
     private static bool PosedSkinCoverage(ExtenderLog log)

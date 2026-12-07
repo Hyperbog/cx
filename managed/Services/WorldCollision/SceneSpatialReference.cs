@@ -1,0 +1,90 @@
+#if CX_CONTACT_CAPTURE
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using CX.Alloy.Db;
+
+namespace CX.Services.WorldCollision;
+
+internal readonly record struct SceneMutationStamp(long Objects,long Parts,long Scenes,long Tiles,
+    int Recipes,long Frame)
+{
+    internal static SceneMutationStamp Read()=>new(SceneDb.Objects.MarkClock,SceneDb.Parts.MarkClock,
+        SceneDb.Scenes.MarkClock,SceneDb.Tiles.MarkClock,DrawRecipe.ContentSerial,RenderSnapshot.FrameSeq);
+}
+
+// Cold owner-thread adapter. Automatically retires marked stale geometry at
+// query time, even if the renderer drained its dirty lists. Refresh discovers
+// complete observed shard replacements by value, not a guessed dirty set.
+// Native writes outside the DB and unmarked changes between refresh/query
+// remain unverified. No store escapes this owner and no result is a permit.
+internal sealed class SceneSpatialReference
+{
+    private readonly int _thread=Environment.CurrentManagedThreadId;
+    private readonly DbId _scene;
+    private readonly ulong _session;
+    private readonly Vector3 _lo,_hi;
+    private readonly CameraSpatialStore _store;
+    private SceneMutationStamp _stamp;
+    private SpatialTriangle[][]? _observed;
+    private ulong _revision;
+    internal int LastRebuilt=>OnThread?_store.LastRebuilt:0;
+    private bool OnThread=>Environment.CurrentManagedThreadId==_thread;
+    private bool Live=>SceneDb.Scenes.Valid(_scene)&&SceneDb.SceneIsWorld[_scene.Index];
+    internal SceneSpatialReference(ulong session,DbId scene,Vector3 lo,Vector3 hi)
+    { _session=session;_scene=scene;_lo=lo;_hi=hi;_store=new(session,scene.Value,lo,hi); }
+    private GeometryRevision Refuse()
+    { _store.Invalidate();_observed=null;return default; }
+
+    internal GeometryRevision Refresh(Action? between=null)
+    {
+        if(!OnThread)return default;
+        if(!Live||_session==0||_revision==ulong.MaxValue)return Refuse();
+        // HitFeed.Sync may compose on the first scan. The second must
+        // reproduce the first without subsequent marked mutation.
+        var first=CameraDrawReference.ScanObstacles(_scene,_lo,_hi);
+        var inventory=CameraSceneInventory.Audit(_scene);
+        var stamp=SceneMutationStamp.Read();
+        between?.Invoke();
+        var second=CameraDrawReference.ScanObstacles(_scene,_lo,_hi);
+        var after=CameraSceneInventory.Audit(_scene);
+        var gaps=first.Gaps|inventory.Gaps;
+        if(!Live||stamp!=SceneMutationStamp.Read()||!first.SameObservedGeometry(second)||
+            !inventory.SameObservation(after)||(gaps&GeometryGap.Budget)!=0)return Refuse();
+        var buckets=new List<SpatialTriangle>[CameraSpatialStore.PartitionCount];
+        for(int i=0;i<buckets.Length;i++)buckets[i]=new();
+        var all=new SpatialTriangle[first.Triangles.Length];int n=0;
+        foreach(var t in first.Triangles)
+        {
+            var entry=new SpatialTriangle(t.Object.Value,t.Part.Value,t.Index,t.Triangle,t.Evidence);
+            all[n++]=entry;buckets[CameraSpatialStore.PartitionFor(entry.Object)].Add(entry);
+        }
+        var next=new SpatialTriangle[buckets.Length][];
+        var updates=new List<SpatialPartitionUpdate>();
+        for(int i=0;i<next.Length;i++)
+        {
+            next[i]=buckets[i].ToArray();
+            if(_observed==null||!next[i].AsSpan().SequenceEqual(_observed[i]))
+                updates.Add(new(i,next[i]));
+        }
+        var current=_store.Revision;
+        var revision=new GeometryRevision(_session,_scene.Value,++_revision);
+        bool ok=current!=default&&_observed!=null&&updates.Count>0
+            ?_store.Apply(current,revision,updates.ToArray(),gaps)
+            :_store.Reset(revision,all,gaps);
+        if(!ok||!Live||stamp!=SceneMutationStamp.Read())return Refuse();
+        _observed=next;_stamp=stamp;return revision;
+    }
+
+    internal SpatialQuery Query(GeometryRevision revision,Vector3 lo,Vector3 hi,
+        Span<SpatialTriangle> output,int budget)
+    {
+        SpatialQuery Stale()=>new(SpatialQueryKind.Stale,0,0,GeometryGap.SceneInventory|GeometryGap.Dynamic);
+        if(!OnThread)return Stale();
+        if(!Live||_stamp!=SceneMutationStamp.Read()){Refuse();return Stale();}
+        var q=_store.Query(revision,lo,hi,output,budget);
+        if(!Live||_stamp!=SceneMutationStamp.Read()){Refuse();return Stale();}
+        return q;
+    }
+}
+#endif
