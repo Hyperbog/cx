@@ -49,7 +49,13 @@ internal static class ActorClearanceReference
             double plane=Axis(t.A,axis);
             if(Axis(t.B,axis)!=plane||Axis(t.C,axis)!=plane)continue;
             int j=(axis+1)%3,k=(axis+2)%3;
-            if(Axis(a,j)!=Axis(b,j)||Axis(a,k)!=Axis(b,k))continue;
+            // Pure normal motion remains valid for any initial projection.
+            // For diagonal escape, require the initial projection strictly
+            // inside the face. Then initial distance equals plane distance;
+            // convexity of distance to a convex triangle and the increasing
+            // same-side plane distance imply nondecreasing distance.
+            if((Axis(a,j)!=Axis(b,j)||Axis(a,k)!=Axis(b,k))&&
+                !ActorEscapeProjection.Interior(a,t,j,k))continue;
             double s=Axis(a,axis)-plane,e=Axis(b,axis)-plane;
             if(s!=0&&Math.Sign(s)==Math.Sign(e)&&Math.Abs(e)>Math.Abs(s)&&
                 Math.Abs(e)>Math.BitIncrement(r+.001))return true;
@@ -70,21 +76,26 @@ internal static class ActorClearanceReference
             start.Length>MaxParts||budget<=0||(gaps&Unusable)!=0)
             return Unknown();
         ActorContact contact=ActorContact.None;bool escaped=false;int work=0;
-        // Check all roles and unique part IDs before any narrowphase review.
-        // Charge this bounded scan to the same budget as traversal.
+        // Per-call identity tables contain the complete generation-bearing
+        // handles. No cache survives a pose or rig change, and all probes
+        // are charged to the shared budget. Load <= 1/2.
+        Span<uint> parts=stackalloc uint[512];
+        Span<uint> owners=stackalloc uint[512];
+        parts.Clear(); owners.Clear();
         for(int i=0;i<start.Length;i++)
         {
             if(work>=budget){gaps|=GeometryGap.Budget;return Unknown(work);}
             work++;
             var p=start[i];
-            if((p.Role==ActorPartRole.Body&&p.Object!=aKey.Actor)||
+            if(p.Object==0||p.Part==0||
+                (p.Role!=ActorPartRole.Body&&p.Role!=ActorPartRole.Attachment)||
+                (p.Role==ActorPartRole.Body&&p.Object!=aKey.Actor)||
                 (p.Role==ActorPartRole.Attachment&&p.Object==aKey.Actor))return Unknown(work);
-            for(int j=0;j<i;j++)
-            {
-                if(work>=budget){gaps|=GeometryGap.Budget;return Unknown(work);}
-                work++;
-                if(start[j].Part==p.Part)return Unknown(work);
-            }
+            int seen=ActorIdentityTable.Probe(parts,p.Part,true,ref work,budget);
+            if(seen<0){gaps|=GeometryGap.Budget;return Unknown(work);}
+            if(seen!=0)return Unknown(work);
+            if(ActorIdentityTable.Probe(owners,p.Object,true,ref work,budget)<0)
+            {gaps|=GeometryGap.Budget;return Unknown(work);}
         }
         for(int i=0;i<start.Length;i++)
         {
@@ -105,14 +116,9 @@ internal static class ActorClearanceReference
                 if(work>=budget){gaps|=GeometryGap.Budget;return Unknown(work);}
                 work++;
                 if(item.Object==aKey.Actor)return Unknown(work);
-                // A misplaced attachment in the world inventory must not
-                // become another body part's obstacle. No guessed exclusion.
-                foreach(ref readonly var own in start)
-                {
-                    if(work>=budget){gaps|=GeometryGap.Budget;return Unknown(work);}
-                    work++;
-                    if(item.Object==own.Object)return Unknown(work);
-                }
+                int own=ActorIdentityTable.Probe(owners,item.Object,false,ref work,budget);
+                if(own<0){gaps|=GeometryGap.Budget;return Unknown(work);}
+                if(own!=0)return Unknown(work);
                 var hit=CameraSphere.Sweep(a.Center,b.Center,r,item.Triangle,out _);
                 if(hit==EnvelopeContact.Invalid){gaps|=GeometryGap.Malformed;return Unknown(work);}
                 bool body=a.Role==ActorPartRole.Body;

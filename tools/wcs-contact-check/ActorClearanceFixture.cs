@@ -24,7 +24,8 @@ internal static class ActorClearanceFixture
         var inside=Part(10,ActorPartRole.Body,-.1f);
         Expect(Run(new[]{inside},new[]{body}).Contact==ActorContact.EscapeReference,"normal escape");
         Expect(Run(new[]{inside},new[]{inside with { Center=new(.1f,0,0) }}).Contact==ActorContact.BodyInitial,"crossing not escape");
-        Expect(Run(new[]{inside},new[]{inside with { Center=new(-2,1,0) }}).Contact==ActorContact.BodyInitial,"tangent unknown");
+        Expect(Run(new[]{inside},new[]{inside with { Center=new(-2,1,0) }}).Contact==ActorContact.EscapeReference,"diagonal outward escape");
+        Expect(Run(new[]{inside},new[]{inside with { Center=new(-.1f,1,0) }}).Contact==ActorContact.BodyInitial,"pure tangent unresolved");
         Expect(Run(new[]{inside},new[]{inside}).Contact==ActorContact.BodyInitial,"stuck contact");
         Expect(Run(new[]{body},new[]{body}).Contact==ActorContact.None,"no observed contact");
         Expect(Run(new[]{body},new[]{body},false).Contact==ActorContact.Unknown,"nonlinear unverified");
