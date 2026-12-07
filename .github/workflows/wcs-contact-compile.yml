@@ -45,6 +45,14 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
+      - name: Execute off-game NativeAOT qualification
+        shell: pwsh
+        run: |
+          dotnet publish tools/wcs-contact-check/wcs-contact-check.csproj -c Release -r win-x64 -p:PublishAot=true -o "${{ runner.temp }}/wcs-aot"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "${{ runner.temp }}/wcs-aot/wcs-contact-check.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Compile camera motion observer
         env:
           CXClearancePreview: 'true'

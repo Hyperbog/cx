@@ -19,6 +19,7 @@ internal readonly record struct ActorClearanceReview(ActorContact Contact,Geomet
 internal static class ActorClearanceReference
 {
     internal const int MaxParts=256;
+    private const GeometryGap Unusable=GeometryGap.DrawBounds|GeometryGap.Malformed|GeometryGap.Budget|GeometryGap.Transform;
     internal static bool Envelope(uint obj,uint part,ActorPartRole role,Vector3 lo,Vector3 hi,
         out ActorPartEnvelope envelope)
     {
@@ -66,9 +67,25 @@ internal static class ActorClearanceReference
         if(!declaredLinearVertices||aKey.Session!=world.Session||aKey.Scene!=world.Scene||
             aKey.Actor==0||aKey.Rig==0||aKey.Pose==0||bKey.Pose<=aKey.Pose||
             (aKey with { Pose=bKey.Pose })!=bKey||start.Length==0||start.Length!=end.Length||
-            start.Length>MaxParts||budget<=0||(gaps&(GeometryGap.Malformed|GeometryGap.Budget|GeometryGap.Transform))!=0)
+            start.Length>MaxParts||budget<=0||(gaps&Unusable)!=0)
             return Unknown();
         ActorContact contact=ActorContact.None;bool escaped=false;int work=0;
+        // Check all roles and unique part IDs before any narrowphase review.
+        // Charge this bounded scan to the same budget as traversal.
+        for(int i=0;i<start.Length;i++)
+        {
+            if(work>=budget){gaps|=GeometryGap.Budget;return Unknown(work);}
+            work++;
+            var p=start[i];
+            if((p.Role==ActorPartRole.Body&&p.Object!=aKey.Actor)||
+                (p.Role==ActorPartRole.Attachment&&p.Object==aKey.Actor))return Unknown(work);
+            for(int j=0;j<i;j++)
+            {
+                if(work>=budget){gaps|=GeometryGap.Budget;return Unknown(work);}
+                work++;
+                if(start[j].Part==p.Part)return Unknown(work);
+            }
+        }
         for(int i=0;i<start.Length;i++)
         {
             var a=start[i];var b=end[i];
@@ -76,18 +93,26 @@ internal static class ActorClearanceReference
                 (a.Role!=ActorPartRole.Body&&a.Role!=ActorPartRole.Attachment)||
                 !double.IsFinite(a.Radius)||!double.IsFinite(b.Radius)||a.Radius<=0||b.Radius<=0)
                 return Unknown(work);
-            for(int j=0;j<i;j++)if(start[j].Part==a.Part)return Unknown(work);
+
             double r=Math.Max(a.Radius,b.Radius);
             if(!CameraRegionalSweep.Bounds(a.Center,b.Center,r,out var lo,out var hi))return Unknown(work);
             if(work>=budget){gaps|=GeometryGap.Budget;return Unknown(work);}
             var q=store.Query(world,lo,hi,scratch,budget-work);
             work+=q.Work;gaps|=q.Gaps;
-            if(q.Kind!=SpatialQueryKind.Candidates||(gaps&GeometryGap.Malformed)!=0)return Unknown(work);
+            if(q.Kind!=SpatialQueryKind.Candidates||(gaps&Unusable)!=0)return Unknown(work);
             foreach(ref readonly var item in scratch[..q.Count])
             {
                 if(work>=budget){gaps|=GeometryGap.Budget;return Unknown(work);}
                 work++;
-                if(item.Object==aKey.Actor||item.Object==a.Object)return Unknown(work);
+                if(item.Object==aKey.Actor)return Unknown(work);
+                // A misplaced attachment in the world inventory must not
+                // become another body part's obstacle. No guessed exclusion.
+                foreach(ref readonly var own in start)
+                {
+                    if(work>=budget){gaps|=GeometryGap.Budget;return Unknown(work);}
+                    work++;
+                    if(item.Object==own.Object)return Unknown(work);
+                }
                 var hit=CameraSphere.Sweep(a.Center,b.Center,r,item.Triangle,out _);
                 if(hit==EnvelopeContact.Invalid){gaps|=GeometryGap.Malformed;return Unknown(work);}
                 bool body=a.Role==ActorPartRole.Body;
