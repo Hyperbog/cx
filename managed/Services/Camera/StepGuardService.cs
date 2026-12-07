@@ -254,7 +254,14 @@ public sealed unsafe class StepGuardService : IExtenderService
         using var capture = NativeContactTrace.Begin(creature, area, "walk_prepare", false, default);
         NativeContactTrace.Note(localGround ? "local_ground" : "other_path");
 #endif
+#if CX_CONTACT_CAPTURE
+        long ownership=localGround&&_ownershipRows<256?++_ownershipSerial:0;
+        WalkBoundary ownBefore=ownership!=0?ReadBoundary(creature):default;
+#endif
         LocalRedirect redirect = M11PrepareLocalStep(creature, area, pathfind, before);
+#if CX_CONTACT_CAPTURE
+        WalkBoundary ownPrepared=ownership!=0?ReadBoundary(creature):default;
+#endif
 #if CX_CONTACT_CAPTURE
         NativeContactTrace.State("prepared", creature);
 #endif
@@ -277,6 +284,14 @@ public sealed unsafe class StepGuardService : IExtenderService
 #if CX_CONTACT_CAPTURE
         NativeContactTrace.State("native_return", creature, r);
 #endif
+#if CX_CONTACT_CAPTURE
+        WalkBoundary ownNative=ownership!=0?ReadBoundary(creature):default;
+        void Ownership(string outcome)
+        {
+            if(ownership!=0)TraceBoundary(ownership,playerId,area.Id,r,outcome,
+                ownBefore,ownPrepared,ownNative,ReadBoundary(creature));
+        }
+#endif
         RestoreLocalRedirect(creature, redirect);
 #if CX_CONTACT_CAPTURE
         NativeContactTrace.State("after_restore", creature);
@@ -293,6 +308,7 @@ public sealed unsafe class StepGuardService : IExtenderService
         {
 #if CX_CONTACT_CAPTURE
             NativeContactTrace.Note("server_takeover_no_query");
+            Ownership("server_takeover");
 #endif
             return r;
         }
@@ -303,6 +319,7 @@ public sealed unsafe class StepGuardService : IExtenderService
         {
 #if CX_CONTACT_CAPTURE
             NativeContactTrace.Note("no_post_step_query");
+            Ownership("no_step");
 #endif
             if (redirect.Path != IntPtr.Zero)
                 TraceGround(creature, redirect, before, after, actualBefore, actualAfter, "no_step");
@@ -328,6 +345,7 @@ public sealed unsafe class StepGuardService : IExtenderService
         {
 #if CX_CONTACT_CAPTURE
             NativeContactTrace.State("accepted", creature);
+            Ownership("accepted");
 #endif
             _steps++;
             if (redirect.Path != IntPtr.Zero)
@@ -341,6 +359,7 @@ public sealed unsafe class StepGuardService : IExtenderService
         creature.SetPosition(VectorArg.Of(&restore));
 #if CX_CONTACT_CAPTURE
         NativeContactTrace.State("rollback", creature);
+        Ownership("rollback");
 #endif
         if (localGround)
             TraceGround(creature, redirect, before, after, actualBefore, actualAfter, "refused");
@@ -352,6 +371,31 @@ public sealed unsafe class StepGuardService : IExtenderService
         if (creature.Driving != 0) _driveRefusals++; else _walkRefusals++;
         return r;
     }
+
+
+#if CX_CONTACT_CAPTURE
+    private static int _ownershipRows;
+    private static long _ownershipSerial;
+    private static WalkBoundary ReadBoundary(CNWCCreature c) => new(
+        new CNWCObject(c.Ptr).Position,c.DesiredPos,(long)c.WaypointCount,c.Waypoints,
+        c.WaypointCursor,(int)c.Driving,(int)c.PathFromServer,(long)c.CorrectionMs);
+    private static void TraceBoundary(long serial,uint player,uint area,int result,string outcome,
+        WalkBoundary before,WalkBoundary prepared,WalkBoundary native,WalkBoundary final)
+    {
+        if(serial==0||_ownershipRows>=256)return;
+        try
+        {
+            var evidence=NativeWalkBoundary.Compare(before,prepared,native,final);
+            if(evidence==WalkBoundaryEvidence.NativeProgress&&outcome=="accepted")return;
+            _ownershipRows++;
+            string Describe(WalkBoundary s)=>FormattableString.Invariant(
+                $"actual={s.Actual} desired={s.Desired} count={s.Count} path={s.Path:x} cursor={s.Cursor:x} drive={s.Driving} server={s.Server} correction={s.Correction}");
+            _log?.Info(FormattableString.Invariant(
+                $"[wcs-ownership] seq={serial} tick_ms={Environment.TickCount64} player={player:x8} area={area:x8} result={result} outcome={outcome} evidence={evidence} before=[{Describe(before)}] prepared=[{Describe(prepared)}] native=[{Describe(native)}] final=[{Describe(final)}]"));
+        }
+        catch(Exception) { /* Optional observation only. */ }
+    }
+#endif
 
     private static float SweepRadius(float personalSpace, int checkCreatures) =>
         checkCreatures == NoCreatures ? LineRadius : personalSpace;

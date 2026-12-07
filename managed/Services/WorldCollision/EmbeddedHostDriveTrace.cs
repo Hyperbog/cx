@@ -206,11 +206,36 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
             Observe(scope.Motion,"host_active_leg_xy_root_z",scope.Sequence,start,start,new(goal,start.Z),-1);
         }
 #endif
+#if CX_CONTACT_CAPTURE && CX_CAMERA_MOTION_REVIEW
+        // Read-only association, not proof of a matching client command.
+        int beforeSequence=path.IsNull?0:path.Sequence;
+        nint beforePath=path.IsNull?0:path.Ptr;
+        int beforeComponents=path.IsNull?0:path.WaypointComponents;
+#endif
         uint result;
         _drive = default;
         try { result = _update(actor, gait); }
         finally { _drive = scope; }
         Vector3 end = obj.Position;
+#if CX_CONTACT_CAPTURE && CX_CAMERA_MOTION_REVIEW
+        // Include zero-displacement returns. Do not dereference the old path
+        // after the call; reacquire it only while controller/area still match.
+        try
+        {
+            nint server=EmbeddedDriveWindows.Server;
+            if(CanLog&&server!=0&&EmbeddedDriveWindows.IsMultiplayer(server)==0)
+            {
+                nint controller=EmbeddedDriveWindows.FindController(server,obj.Id);
+                if(controller!=0&&EmbeddedDriveWindows.GetPlayerObject(controller)==actor&&
+                    EmbeddedDriveWindows.GetObjectArea(actor)==scope.Area)
+                {
+                    var afterPath=new CNWSCreature(actor).DrivePath;
+                    Write(FormattableString.Invariant($"event=host_boundary n={scope.Sequence} actor={obj.Id:x8} result={result} from={start} to={end} path_before={beforePath:x} path_after={(afterPath.IsNull?0:afterPath.Ptr):x} sequence_before={beforeSequence} sequence_after={(afterPath.IsNull?0:afterPath.Sequence)} components_before={beforeComponents} components_after={(afterPath.IsNull?0:afterPath.WaypointComponents)}"));
+                }
+            }
+        }
+        catch(Exception) { /* Optional observation only. */ }
+#endif
 #if CX_CAMERA_MOTION_REVIEW
         if (start!=end) Observe(scope.Motion,"host_step",scope.Sequence,start,start,end,(long)result);
 #else
