@@ -72,6 +72,21 @@ public sealed unsafe partial class AlloyRenderer
         return all.Slice(off, Math.Min(count, BoneCount - off));
     }
 
+#if CX_CONTACT_CAPTURE
+    // Caller must be the DB pose owner thread. Do not allocate a slot or
+    // grow the stage merely to read it. Copy, never lend a mutable stage span.
+    internal static bool CopyDbSkinPalette(int at, Span<Matrix4x4> output)
+    {
+        if(at<0||at%BoneCount!=0||output.Length!=BoneCount)return false;
+        int slot=at/BoneCount;
+        if(slot>=_boneTop||slot>=_dbStage.Length||_boneOwner[slot]!=DbBoneOwner||
+            !_dbLive.Contains(slot))return false;
+        ReadOnlySpan<Matrix4x4> source=Cell(_dbStage.Span,at,BoneCount);
+        if(source.Length!=output.Length)return false;
+        source.CopyTo(output);return true;
+    }
+#endif
+
     private static NativeBuffer<BonePalette> _dbStage, _dbPrev;
     private static readonly System.Collections.Generic.HashSet<int> _dbLive = new();
     /// <summary>Slots claimed but not yet published, whose motion-vector history is their own first pose.</summary>

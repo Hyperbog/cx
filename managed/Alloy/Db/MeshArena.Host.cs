@@ -13,6 +13,42 @@ public static unsafe partial class MeshArena
     /// MESH space -- the instance matrix is the caller's business) and its triangles to <paramref name="tris"/>,
     /// each index biased by where this range's vertices landed. False = gone or no triangles, nothing appended.
     /// Cold, off the render thread, so it takes the live table under the lock rather than the draw snapshot.</summary>
+#if CX_CONTACT_CAPTURE
+    // Read the effective interleave, not ModelDef.Skin weights (stitching
+    // may have replaced them). All vertices enclose every LOD subset.
+    internal static bool HostPosedSkinBounds(int range,ReadOnlySpan<Matrix4x4> palette,
+        Matrix4x4 world,ref int work,int budget,out Vector3 lo,out Vector3 hi,out int generation)
+    {
+        lo=new(float.MaxValue);hi=new(float.MinValue);generation=0;
+        lock(_gate)
+        {
+            if(!Alive(range))return false;
+            ref Range r=ref _ranges[range];
+            if(!IsSkinned(r.Format)||r.NV<=0||r.Cnt0<3||r.Cnt0%3!=0)return false;
+            int stride=StrideOf[(int)r.Format];var mirror=_sect[(int)r.Format].Mirror;
+            long at=(long)r.Off0/2;
+            if(r.Base<0||((long)r.Base+r.NV)*stride>mirror.Length||
+                at<0||at+r.Cnt0>_idx.High||at+r.Cnt0>_idx.Mirror.Length)return false;
+            if((long)work+r.NV+r.Cnt0>budget){work=budget;return false;}
+            for(long k=0;k<r.Cnt0;k++)
+            {
+                work++;
+                if(_idx.Mirror[at+k]>=r.NV)return false;
+            }
+            for(int v=0;v<r.NV;v++)
+            {
+                work++;int o=(r.Base+v)*stride;
+                Vector3 p=new(mirror[o],mirror[o+1],mirror[o+2]);
+                Vector4 w=new(mirror[o+11],mirror[o+12],mirror[o+13],mirror[o+14]);
+                if(!CX.Services.WorldCollision.PosedSkinMath.Transform(p,
+                    BitConverter.SingleToUInt32Bits(mirror[o+10]),w,palette,world,out var posed))return false;
+                lo=Vector3.Min(lo,posed);hi=Vector3.Max(hi,posed);
+            }
+            generation=r.Gen;return true;
+        }
+    }
+#endif
+
     internal static bool HostTriangles(int range, List<float> verts, List<int> tris)
     {
         lock (_gate)

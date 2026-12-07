@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 
@@ -12,7 +13,31 @@ namespace CX.Services.WorldCollision;
 // attachment role does not imply a weapon, shield or physical obstacle.
 internal static class ActorPoseReference
 {
-    internal static ActorPartEnvelope[] Capture(DbId scene,DbId actor,out GeometryGap gaps)
+    internal readonly record struct SkinIdentity(uint Part,int Recipe,uint RecipeGeneration,int Range,int RangeGeneration,int BoneBase);
+    private static (long,long,long,long,long,int,long) Stamp()=>(
+        SceneDb.Objects.MarkClock,SceneDb.Parts.MarkClock,SceneDb.Scenes.MarkClock,
+        SceneDb.Cameras.MarkClock,SceneDb.Tiles.MarkClock,DrawRecipe.ContentSerial,RenderSnapshot.FrameSeq);
+
+    // Synchronous sampled observation, not a reusable lease. Caller must
+    // run on the owning game thread. Marked and observed value changes
+    // refuse; unobserved mutations/ABA and identical bounds remain gaps.
+    internal static ActorPartEnvelope[] CaptureStable(DbId scene,DbId actor,out GeometryGap gaps,
+        Action? between=null)
+    {
+        var stamp=Stamp();
+        var firstIds=new List<SkinIdentity>();
+        var first=Capture(scene,actor,out gaps,firstIds);
+        between?.Invoke(); // fixture seam; production caller leaves null
+        var secondIds=new List<SkinIdentity>();
+        var second=Capture(scene,actor,out var other,secondIds);
+        if(stamp!=Stamp()||gaps!=other||!first.AsSpan().SequenceEqual(second)||
+            !System.Linq.Enumerable.SequenceEqual(firstIds,secondIds))
+        {gaps|=other|GeometryGap.Dynamic|GeometryGap.Transform;return Array.Empty<ActorPartEnvelope>();}
+        return first;
+    }
+
+    internal static ActorPartEnvelope[] Capture(DbId scene,DbId actor,out GeometryGap gaps,
+        List<SkinIdentity>? identities=null)
     {
         gaps=GeometryGap.SceneInventory|GeometryGap.Dynamic|GeometryGap.Material;
         var result=new List<ActorPartEnvelope>();
@@ -21,6 +46,7 @@ internal static class ActorPoseReference
             !CameraObstacleEvidence.CharacterOwned(scene,actor.Index,out _))
         {gaps|=GeometryGap.Malformed;return result.ToArray();}
         int work=0;
+        Span<Matrix4x4> palette=stackalloc Matrix4x4[64];
         for(int o=1;o<SceneDb.Objects.High;o++)
         {
             if(!SceneDb.Objects.LiveAt(o)||SceneDb.ObjScene[o]!=scene||SceneDb.ObjKindOf[o]!=ObjKind.Model)continue;
@@ -66,6 +92,30 @@ internal static class ActorPoseReference
                 {gaps|=GeometryGap.Malformed;continue;}
                 if(model.Refusals!=0)gaps|=GeometryGap.Malformed;
                 var node=model.Nodes[n];var mesh=SceneDb.PartMeshDef[p];
+                if(node.Kind==NodeKind.Skin)
+                {
+                    if(result.Count>=ActorClearanceReference.MaxParts)
+                    {gaps|=GeometryGap.Budget;return result.ToArray();}
+                    int recipe=SceneDb.PartRecipe[p],at=SceneDb.PartBoneBase[p];
+                    uint gen=DrawRecipe.Gen(recipe);
+                    var mtr=SceneDb.PartMtr[p];
+                    if(!DrawRecipe.Held(recipe)||(DrawRecipe.Flags(recipe)&RecipeFlag.Skinned)==0||
+                        (mtr!=null&&(mtr.ShaderVs.Length!=0||mtr.ShaderFs.Length!=0||mtr.ShaderGs.Length!=0))||
+                        !AlloyRenderer.CopyDbSkinPalette(at,palette))
+                    {gaps|=GeometryGap.DrawBounds;continue;}
+                    int range=DrawRecipe.Range(recipe);
+                    if(!MeshArena.HostPosedSkinBounds(range,palette,SceneDb.PartWorld[p],ref work,262144,
+                        out var skinLo,out var skinHi,out int rangeGen))
+                    {gaps|=work>=262144?GeometryGap.Budget:GeometryGap.DrawBounds;continue;}
+                    if(!ActorClearanceReference.Envelope(owner.Value,SceneDb.Parts.IdAt(p).Value,
+                        owner==actor?ActorPartRole.Body:ActorPartRole.Attachment,skinLo,skinHi,out var skinEnvelope))
+                    {gaps|=GeometryGap.Malformed;continue;}
+                    if(!DrawRecipe.Held(recipe)||DrawRecipe.Gen(recipe)!=gen||
+                        SceneDb.PartRecipe[p]!=recipe||SceneDb.PartBoneBase[p]!=at||DrawRecipe.Range(recipe)!=range)
+                    {gaps|=GeometryGap.Transform;continue;}
+                    identities?.Add(new(SceneDb.Parts.IdAt(p).Value,recipe,gen,range,rangeGen,at));
+                    result.Add(skinEnvelope);continue;
+                }
                 if(mesh==null)
                 {
                     if(node.Mesh is { Render:true,WalkMesh:false,Indices.Length:>0 })gaps|=GeometryGap.DrawBounds;

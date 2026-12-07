@@ -76,7 +76,7 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log) && ActorPoseCoverage(log);
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log) && ActorPoseCoverage(log) && PosedSkinCoverage(log);
     }
 
     // Real table lifecycle and draw scan; native pointers below are inert
@@ -185,6 +185,54 @@ public static unsafe partial class HitTestCheck
                 DbCamera.Destroy(cam);
             }
             SceneDb.ObjFacade[w.Creature.Index]=oldBodyFacade;
+            Fixture.Tear();
+        }
+    }
+
+    private static bool PosedSkinCoverage(ExtenderLog log)
+    {
+        var w=Fixture.Build();
+        int range=-1,slot=-1,recipe=-1,part=-1;
+        try
+        {
+            var actor=Fixture.CameraWall(w.Scene,new(600,0,1),true,HitTest.ClassCharacter,false);
+            part=SceneDb.ObjPartFirst[actor.Index];
+            var model=SceneDb.PartModel[part]!;
+            var mesh=SceneDb.PartMeshDef[part]!;
+            var skin=new SkinDef { Bones=new uint[mesh.Positions.Length],Weights=new Vector4[mesh.Positions.Length] };
+            Array.Fill(skin.Bones,1u);Array.Fill(skin.Weights,new Vector4(1,0,0,0));
+            range=MeshArena.Acquire(mesh,skin);
+            slot=AlloyRenderer.DbAllocBone();
+            recipe=DrawRecipe.FlagsForCheck(RecipeFlag.Skinned);
+            if(range<0||slot<0||recipe<0)return Fail(log,"skin fixture resources");
+            DrawRecipe.RangeForCheck(recipe,range);
+            SceneDb.PartRecipe[part]=recipe;SceneDb.PartBoneBase[part]=slot*AlloyRenderer.BoneCount;
+            model.Nodes[0].Kind=NodeKind.Skin;model.Nodes[0].Skin=skin;
+            ref var palette=ref AlloyRenderer.DbBoneStage(slot);
+            for(int i=0;i<AlloyRenderer.BoneCount;i++)palette[i]=Matrix4x4.Identity;
+            palette[1]=Matrix4x4.CreateTranslation(2,0,0);
+            var observed=ActorPoseReference.CaptureStable(w.Scene,actor,out var gaps);
+            if(observed.Length!=1||MathF.Abs(observed[0].Center.X-602)>.001f||
+                (gaps&GeometryGap.DrawBounds)!=0||gaps==GeometryGap.None)
+                return Fail(log,"skin mirror sampled bounds");
+            var stale=ActorPoseReference.CaptureStable(w.Scene,actor,out var staleGaps,()=>
+            {
+                ref var changed=ref AlloyRenderer.DbBoneStage(slot);
+                changed[1]=Matrix4x4.CreateTranslation(3,0,0);
+            });
+            if(stale.Length!=0||(staleGaps&GeometryGap.Transform)==0)return Fail(log,"unmarked palette recapture");
+            stale=ActorPoseReference.CaptureStable(w.Scene,actor,out staleGaps,
+                ()=>SceneDb.TouchPart(part,Dirty.Anim));
+            if(stale.Length!=0||(staleGaps&GeometryGap.Transform)==0)return Fail(log,"marked equal pose");
+            log.Info("EFP_POSED_SKIN_SCENE_SELFCHECK_PASS (arena weights, DB palette, unmarked and marked mutation, no authorization)");
+            return true;
+        }
+        finally
+        {
+            if(part>=0){SceneDb.PartRecipe[part]=-1;SceneDb.PartBoneBase[part]=-1;}
+            if(recipe>=0){DrawRecipe.RangeForCheck(recipe,-1);DrawRecipe.ReleaseForCheck(recipe);}
+            if(slot>=0)AlloyRenderer.DbFreeBone(slot);
+            if(range>=0)MeshArena.Release(range);
             Fixture.Tear();
         }
     }
