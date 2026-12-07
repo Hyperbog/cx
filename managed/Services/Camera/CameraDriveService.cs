@@ -365,9 +365,20 @@ public sealed unsafe class CameraDriveService : IExtenderService
         DriveReleaseTraceSample trace = DriveReleaseTraceBefore(a);
         D3StepSample d3 = D3Before(a); // observation only; do not alter native arguments
 #if CX_EMBEDDED_HOST_TRACE
-        nint player = M11KeyboardPath(_m11Player, _m11Area, out _) && !JumpPositionService.AirborneFor(_m11Player)
+        nint player = M11KeyboardPath(_m11Player, _m11Area, out bool releaseGrace) && !JumpPositionService.AirborneFor(_m11Player)
             ? _m11Player : 0;
-        using (EmbeddedHostDriveTrace.BeginClient(player, _m11Area)) _orig(app);
+        using (EmbeddedHostDriveTrace.BeginClient(player, _m11Area,Held,releaseGrace))
+        {
+#if CX_CAMERA_MOTION_REVIEW
+            long beforeSend=a.DriveLastSend;
+#endif
+            _orig(app);
+#if CX_CAMERA_MOTION_REVIEW
+            // Do not dereference the old app after a native identity change.
+            if(CameraService.App()==app)
+                EmbeddedHostDriveTrace.NoteClientReturn(beforeSend,a.DriveLastSend);
+#endif
+        }
 #else
         _orig(app);
 #endif

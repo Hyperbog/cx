@@ -32,9 +32,31 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
 #endif
 
 #if CX_CAMERA_MOTION_REVIEW
-    private sealed record ClientArea(uint Id, long Tick, uint ActorId, CameraMotionReview.Sample? Motion);
-    internal readonly record struct ClientDrive(nint Actor,nint Area,CameraMotionReview.Sample? Motion);
-    private readonly record struct HostDrive(nint Actor,nint Area,long Sequence,CameraMotionReview.Sample? Motion);
+    private sealed record ClientArea(uint Id, long Tick, uint ActorId, CameraMotionReview.Sample? Motion,DriveInputAssociation Input);
+    internal readonly record struct ClientDrive(nint Actor,nint Area,CameraMotionReview.Sample? Motion,DriveInputAssociation Input);
+    private readonly record struct HostDrive(nint Actor,nint Area,long Sequence,CameraMotionReview.Sample? Motion,DriveInputAssociation Input);
+    private static long _inputSerial;
+    private static int _auditRows;
+    private const int AuditLimit=1024;
+    [ThreadStatic] private static NativeDriveCallScope _nested;
+
+    // Separate budget from old host trace, with no effect on decisions.
+    private static bool AuditAvailable=>Volatile.Read(ref _auditRows)<AuditLimit;
+    private static void Audit(string detail)
+    {
+        try
+        {
+            if(Interlocked.Increment(ref _auditRows)<=AuditLimit)
+                _log?.Info(FormattableString.Invariant($"[wcs-native-order] tick={System.Diagnostics.Stopwatch.GetTimestamp()} thread={Environment.CurrentManagedThreadId} {detail}"));
+        }
+        catch(Exception) { /* Observer only. */ }
+    }
+
+    internal static void NoteClientReturn(long before,long after)
+    {
+        if(_client.Input.Serial>0&&AuditAvailable)
+            Audit($"event=client_return input={_client.Input.Serial} send_before={before} send_after={after}");
+    }
     internal static bool ReviewReady => _ready && SinglePlayer();
 #else
     private sealed record ClientArea(uint Id, long Tick);
@@ -78,7 +100,7 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
 #endif
     }
 
-    internal static ClientLease BeginClient(nint player, nint areaPtr)
+    internal static ClientLease BeginClient(nint player, nint areaPtr,bool held=false,bool releaseGrace=false)
     {
         ClientDrive previous = _client;
         _client = default;
@@ -94,8 +116,10 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         }
         uint actorId = new CNWCObject(player).Id, areaId = new CNWCArea(areaPtr).Id;
         var motion = CameraMotionReview.Current(player,areaPtr,actorId,areaId);
-        Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion));
-        _client = new(player,areaPtr,motion);
+        var input=new DriveInputAssociation(Interlocked.Increment(ref _inputSerial),held,releaseGrace);
+        Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion,input));
+        _client = new(player,areaPtr,motion,input);
+        if(AuditAvailable)Audit($"event=client_begin input={input.Serial} actor={actorId:x8} area={areaId:x8} held={held} grace={releaseGrace} active={input.Active}");
 #else
         if (player == 0 || areaPtr == 0 || !SinglePlayer() || !PeninsulaClearance.TryAttest(player, _log, requireNearbyDesired: false,
                 out CNWCArea attestedArea, out _, out _) || attestedArea.Ptr != areaPtr)
@@ -163,7 +187,8 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
                 return _ai(actor, action);
             }
 #if CX_CAMERA_MOTION_REVIEW
-            _drive = new(actor,area,seq,local.Motion);
+            _drive = new(actor,area,seq,local.Motion,local.Input);
+            if(AuditAvailable)Audit($"event=host_action host={seq} input_candidate={local.Input.Serial} active={local.Input.Active} actor={obj.Id:x8} area={hostArea:x8}");
 #else
             _drive = new(actor, area, seq);
 #endif
@@ -213,9 +238,26 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         int beforeComponents=path.IsNull?0:path.WaypointComponents;
 #endif
         uint result;
+#if CX_CAMERA_MOTION_REVIEW
+        var previousNested=_nested;
+        _nested=AuditAvailable?new NativeDriveCallScope { HostSerial=scope.Sequence,ClientSerial=scope.Input.Serial,
+            Area=scope.Area,Path=beforePath }:default;
+        if(_nested.HostSerial>0)Audit($"event=host_update_enter host={scope.Sequence} input_candidate={scope.Input.Serial} path={beforePath:x} sequence={beforeSequence} gait={gait}");
+#endif
+        // Preserve the existing enforcement scope suppression. Only the
+        // separate observation scope survives inside the original call.
         _drive = default;
         try { result = _update(actor, gait); }
-        finally { _drive = scope; }
+        finally
+        {
+            _drive = scope;
+#if CX_CAMERA_MOTION_REVIEW
+            var completed=_nested;
+            _nested=previousNested;
+            if(completed.HostSerial>0&&AuditAvailable)
+                Audit($"event=host_update_leave host={completed.HostSerial} input_candidate={completed.ClientSerial} nested_calls={completed.Calls} truncated={completed.Calls>NativeDriveCallScope.DetailLimit}");
+#endif
+        }
         Vector3 end = obj.Position;
 #if CX_CONTACT_CAPTURE && CX_CAMERA_MOTION_REVIEW
         // Include zero-displacement returns. Do not dereference the old path
@@ -250,8 +292,17 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         var scope = _drive;
         int result;
         _drive = default;
+#if CX_CAMERA_MOTION_REVIEW
+        int order=_nested.Begin(area);
+        long nestedHost=_nested.HostSerial;
+        long entered=order==0?0:System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
         try { result = _line(area, x, y, endX, endY, space, height, flags); }
         finally { _drive = scope; }
+#if CX_CAMERA_MOTION_REVIEW
+        if(order!=0&&AuditAvailable)
+            Audit(FormattableString.Invariant($"event=nested_line host={nestedHost} order={order} entered={entered} from=({x:R},{y:R}) to=({endX:R},{endY:R}) space={space:R} height={height:R} flags={flags} native={result}"));
+#endif
         if (area == 0 || area != scope.Area) return result;
         int accepted = result;
 #if CX_EMBEDDED_HOST_CLEARANCE
@@ -273,7 +324,21 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
     {
         var scope = _drive;
         if (area == 0 || area != scope.Area || requested == null || recovered == null)
+        {
+#if CX_CAMERA_MOTION_REVIEW
+            int order=_nested.Begin(area);
+            long host=_nested.HostSerial;
+            nint observedPath=_nested.Path;
+            long entered=order==0?0:System.Diagnostics.Stopwatch.GetTimestamp();
+            int native=_recover(area,requested,radius,path,straight,recovered);
+            // No extra native dereferences on the unscoped path.
+            if(order!=0&&AuditAvailable)
+                Audit(FormattableString.Invariant($"event=nested_recover host={host} order={order} entered={entered} path={path:x} sampled_path={observedPath:x} path_match={path!=0&&path==observedPath} radius={radius:R} straight={straight} native={native}"));
+            return native;
+#else
             return _recover(area, requested, radius, path, straight, recovered);
+#endif
+        }
         Vector3 root = new CNWSObject(scope.Actor).Position;
         Vector3 input = *requested;
         int result;
@@ -331,6 +396,7 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         Vector3 chosen = result == 1 ? *endpoint : request;
 #if CX_CAMERA_MOTION_REVIEW
         Observe(_client.Motion,"client_chosen",0,root,desired,chosen,result);
+        if(AuditAvailable)Audit(FormattableString.Invariant($"event=client_prediction input={_client.Input.Serial} active={_client.Input.Active} request={request} chosen={chosen} native={result}"));
 #else
         if (CanLog) Write(FormattableString.Invariant($"event=client_walk actor={new CNWCObject(actor).Id:x8} root={root} desired={desired} request={request} submitted={submitted} chosen={chosen} flags={flags} drive={drive} result={result} overlap={BlocksCandidate(root, desired, chosen)}"));
 #endif
