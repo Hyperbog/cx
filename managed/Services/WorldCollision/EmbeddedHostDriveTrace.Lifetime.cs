@@ -107,7 +107,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         {
             // AIActionDrive's verified action+50 read. The native action is
             // live at entry; never retain/dereference it after the call.
-            int sequence=*(int*)(action+0x50);
+            int sequence=new CNWSDriveAction(action).Sequence;
             var wire=Volatile.Read(ref _wire);
             bool candidate=wire!=null&&wire.Attempt.Candidate(clientActor,clientArea,sequence,Environment.TickCount64,LeaseMs);
             Audit($"event=host_wire host={host} action={action:x} sequence={sequence} candidate={(candidate?wire!.Attempt.Serial:0)}");

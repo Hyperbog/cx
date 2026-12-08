@@ -34,3 +34,11 @@ Next gate: trace AddAction serialization and receive/controller lifetime,
 ordinary host refusal and separate recovery; establish complete native
 mutation/command evidence before replacing legacy M11 gates. No gameplay
 test required at this checkpoint. No authority or production change.
+
+## CI correction
+Run 47987586986 passed 21 lifetime assertions in JIT and NativeAOT, but
+native DLL compilation rejected direct action+0x50 arithmetic (CX0001,
+ADR 0031). Register the measured Windows-only offset in EngineLayout and
+8193.37-17.tsv, update generated view, and require its layout before
+optional hooks prepare. CNWSDriveAction is a descriptive view name for
+the scoped argument. No analyzer suppression or new native behavior.

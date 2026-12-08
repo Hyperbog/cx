@@ -85,6 +85,7 @@ internal static unsafe class EmbeddedDriveWindows
     internal static bool BindLifetime(ExtenderLog log)
     {
         if(!OperatingSystem.IsWindows()||ClientBuilds.Current?.Name!="8193.37-17")return false;
+        if(!EngineLayout.Require(log,"EmbeddedDrive.Lifetime","CNWSDriveAction","CNWCCreature","CNWCObject","CNWCArea"))return false;
         InstallPath=Verified(log,"ClientInstallPath",0x80b0d0,0x12d,
             "1ab46a8d755a0e109f658497d0faa4de3637e7f813a0f10ca410475fc3879e91");
         AdvancePath=Verified(log,"ClientAdvancePath",0x804bf0,0x42,

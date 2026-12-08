@@ -22,6 +22,10 @@ public static unsafe partial class EngineLayout
     /// <summary>The host path currently supplying the area's drive query.</summary>
     public static readonly int HostAreaDrivePath = Field<nint>("CNWSArea", "drivePath");
 
+    /// <summary>Drive action parameter at +0x50, read by verified Windows AIActionDrive at RVA 0x3b92ae.
+    /// CNWSDriveAction is a scoped layout view of that action argument, not a claim of a distinct C++ class.</summary>
+    public static readonly int HostDriveActionSequence = Field<int>("CNWSDriveAction", "sequence");
+
     /// <summary>The drive packet sequence copied by AIActionDrive.</summary>
     public static readonly int HostPathSequence = Field<int>("CNWSDrivePath", "sequence");
 

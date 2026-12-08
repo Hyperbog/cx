@@ -2519,6 +2519,17 @@ public readonly unsafe partial struct CNWSCreature(IntPtr ptr)
     public ref CNWSDrivePath DrivePath => ref *(CNWSDrivePath*)(Ptr + EngineLayout.HostCreatureDrivePath);
 }
 
+/// <summary>Typed view of an engine <c>CNWSDriveAction*</c>.</summary>
+public readonly unsafe partial struct CNWSDriveAction(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.HostDriveActionSequence"/>
+    public ref int Sequence => ref *(int*)(Ptr + EngineLayout.HostDriveActionSequence);
+}
+
 /// <summary>Typed view of an engine <c>CNWSDrivePath*</c>.</summary>
 public readonly unsafe partial struct CNWSDrivePath(IntPtr ptr)
 {
