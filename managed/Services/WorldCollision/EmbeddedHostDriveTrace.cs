@@ -9,7 +9,7 @@ using static CX.Services.WorldCollision.PeninsulaClearancePolicy;
 namespace CX.Services.WorldCollision;
 
 /// <summary>Scopes the Peninsula review to one attested keyboard approach and its embedded host drive.</summary>
-public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
+public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 {
     private static ExtenderLog? _log;
     private static bool _ready;
@@ -95,6 +95,7 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         _clientLine = hooks.InstallTestDirectLine(&OnClientLine);
         _ready &= _clientLine != null;
         log.Info(_ready ? "[wcs-motion] enabled observe-only; native decisions unchanged" : "[wcs-motion] disabled hook preparation failed");
+        if(_ready)InstallLifetime(log,hooks);
 #else
         log.Info(_ready ? "[wcs-host] enabled observe-only" : "[wcs-host] disabled a hook failed preparation");
 #endif
@@ -109,6 +110,7 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         if (player == 0 || areaPtr == 0 || !SinglePlayer() || new CNWCObject(player).AreaPtr != areaPtr)
         {
             Volatile.Write(ref _area,null);
+            WatchLifetime(0,0,false);
             // An idle keyboard step revokes movement ownership, not the
             // verified camera pose. The publisher invalidates missing views.
             if (player != 0) CameraMotionReview.Invalidate();
@@ -119,6 +121,7 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
         var input=new DriveInputAssociation(Interlocked.Increment(ref _inputSerial),held,releaseGrace);
         Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion,input));
         _client = new(player,areaPtr,motion,input);
+        WatchLifetime(player,areaPtr,input.Active);
         if(AuditAvailable)Audit($"event=client_begin input={input.Serial} actor={actorId:x8} area={areaId:x8} held={held} grace={releaseGrace} active={input.Active}");
 #else
         if (player == 0 || areaPtr == 0 || !SinglePlayer() || !PeninsulaClearance.TryAttest(player, _log, requireNearbyDesired: false,
@@ -188,6 +191,7 @@ public sealed unsafe class EmbeddedHostDriveTrace : IExtenderService
             }
 #if CX_CAMERA_MOTION_REVIEW
             _drive = new(actor,area,seq,local.Motion,local.Input);
+            ObserveHostSequence(action,seq,local.ActorId,local.Id);
             if(AuditAvailable)Audit($"event=host_action host={seq} input_candidate={local.Input.Serial} active={local.Input.Active} actor={obj.Id:x8} area={hostArea:x8}");
 #else
             _drive = new(actor, area, seq);

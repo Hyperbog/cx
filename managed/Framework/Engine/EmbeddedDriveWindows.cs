@@ -78,6 +78,23 @@ internal static unsafe class EmbeddedDriveWindows
             GetObjectArea != null && FindController != null && lookup != 0 && GetPlayerObject != null && IsMultiplayer != null;
     }
 
+#if CX_CAMERA_MOTION_REVIEW
+    internal static nint InstallPath { get; private set; }
+    internal static nint AdvancePath { get; private set; }
+    internal static nint DriveControl { get; private set; }
+    internal static bool BindLifetime(ExtenderLog log)
+    {
+        if(!OperatingSystem.IsWindows()||ClientBuilds.Current?.Name!="8193.37-17")return false;
+        InstallPath=Verified(log,"ClientInstallPath",0x80b0d0,0x12d,
+            "1ab46a8d755a0e109f658497d0faa4de3637e7f813a0f10ca410475fc3879e91");
+        AdvancePath=Verified(log,"ClientAdvancePath",0x804bf0,0x42,
+            "695ea9c56f6a56ac694f2cffae3c036e6689cea70be834824f19b18754d0ca97");
+        DriveControl=Verified(log,"ClientDriveControl",0x7bf980,0x100,
+            "387bd403863fe5bf19b5a700267db780ddc097c90e870e377961374997dccc44");
+        return InstallPath!=0&&AdvancePath!=0&&DriveControl!=0;
+    }
+#endif
+
     private static nint Verified(ExtenderLog log, string name, int rva, int length, string expected)
     {
         nint code = EngineLayout.ImageBase + rva;
