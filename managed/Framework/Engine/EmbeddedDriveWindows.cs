@@ -79,6 +79,21 @@ internal static unsafe class EmbeddedDriveWindows
     }
 
 #if CX_CAMERA_MOTION_REVIEW
+    internal static nint ReceiveDriveControl { get; private set; }
+    internal static nint AddDriveAction { get; private set; }
+    internal static nint SetPlayerGameObject { get; private set; }
+    internal static bool BindDelivery(ExtenderLog log)
+    {
+        if(!OperatingSystem.IsWindows()||ClientBuilds.Current?.Name!="8193.37-17")return false;
+        ReceiveDriveControl=Verified(log,"ReceiveDriveControl",0x452ec0,0x2e6,
+            "9a16b2dacd9f11978d4cb87c05194e616eed6ce5b76ff3a21961a93f667789d4");
+        AddDriveAction=Verified(log,"AddDriveAction",0x37e880,0x149,
+            "6009ac88fcea2e2a0e5e9384b3f52a9667ab44c0b46749aa6521f0931268cfee");
+        SetPlayerGameObject=Verified(log,"SetPlayerGameObject",0x4be5d0,0x2cc,
+            "cd5d15967ad5e2489d249b98dd3dd712b771268b0afeb59aaad86b3f68e8f85f");
+        return ReceiveDriveControl!=0&&AddDriveAction!=0&&SetPlayerGameObject!=0;
+    }
+
     internal static nint InstallPath { get; private set; }
     internal static nint AdvancePath { get; private set; }
     internal static nint DriveControl { get; private set; }

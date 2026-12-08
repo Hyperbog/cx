@@ -18,7 +18,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static long _lifetimeSerial;
     [ThreadStatic] private static nint _watchedActor,_watchedArea;
     [ThreadStatic] private static NativePathLifetime _pathLifetime;
-    private sealed record WirePublication(NativeWireAttempt Attempt);
+    private sealed record WirePublication(NativeWireAttempt Attempt,long ControllerEpoch);
     private static WirePublication? _wire;
 
     private static void InstallLifetime(ExtenderLog log,HookService hooks)
@@ -32,6 +32,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             EmbeddedDriveWindows.DriveControl,(nint)(delegate* unmanaged<nint,Vector3*,uint,ushort,byte,byte,void>)&OnDriveControl,"WCS client DriveControl");
         _lifetimeReady=_installPath!=null&&_advancePath!=null&&_driveControl!=null;
         log.Info(_lifetimeReady?"[wcs-lifetime] enabled observation only":"[wcs-lifetime] incomplete hooks; observation disabled");
+        if(_lifetimeReady)InstallDelivery(log,hooks);
     }
 
     private static void WatchLifetime(nint actor,nint area,bool active)
@@ -91,7 +92,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             {
                 var wire=new NativeWireAttempt(Interlocked.Increment(ref _lifetimeSerial),scope.Input.Serial,
                     new CNWCObject(scope.Actor).Id,area,sequence,flags,Environment.TickCount64);
-                Volatile.Write(ref _wire,new WirePublication(wire));
+                Volatile.Write(ref _wire,new WirePublication(wire,StableControllerEpoch()));
                 if(AuditAvailable)Audit($"event=drive_control_attempt serial={wire.Serial} input={wire.Input} actor={wire.Actor:x8} area={area:x8} sequence={sequence} flags={flags} heading={heading}");
             }
             else if(_lifetimeReady)Volatile.Write(ref _wire,null);
@@ -109,7 +110,9 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             // live at entry; never retain/dereference it after the call.
             int sequence=new CNWSDriveAction(action).Sequence;
             var wire=Volatile.Read(ref _wire);
-            bool candidate=wire!=null&&wire.Attempt.Candidate(clientActor,clientArea,sequence,Environment.TickCount64,LeaseMs);
+            bool candidate=wire!=null&&(!_deliveryReady||
+                (wire.ControllerEpoch>0&&wire.ControllerEpoch==StableControllerEpoch()))&&
+                wire.Attempt.Candidate(clientActor,clientArea,sequence,Environment.TickCount64,LeaseMs);
             Audit($"event=host_wire host={host} action={action:x} sequence={sequence} candidate={(candidate?wire!.Attempt.Serial:0)}");
         }
         catch(Exception){/* Observation only. */}
