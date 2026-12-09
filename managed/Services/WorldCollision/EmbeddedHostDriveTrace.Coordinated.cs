@@ -52,6 +52,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             // not attest the external anchor or the skin palette chain.
             var owners=new System.Collections.Generic.HashSet<uint>();
             int runWork=0,runTrees=0,runMissing=0,runRefused=0;
+            var localRanges=new System.Collections.Generic.Dictionary<uint,PoseRangeLink>();
             double runTranslation=0,runGain=0;
             foreach(var part in parts)
             {
@@ -60,13 +61,15 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                     ref runWork,65536,out var tree))
                 {
                     runTrees++;runMissing+=tree.MissingChannels;
+                    foreach(var link in tree.Links)localRanges.Add(link.Part,link);
                     runTranslation=Math.Max(runTranslation,tree.MaxTranslation);
                     runGain=Math.Max(runGain,tree.MaxGain);
                 }
                 else runRefused++;
             }
             int skinWork=0,skinTrees=0,skinRefused=0,skinSlots=0,skinStitched=0,skinPublished=0;
-            double skinRadius=0;
+            double skinRadius=0,declaredSkinRadius=0;
+            int declaredSkin=0,declaredSkinRefused=0,declaredWork=0;
             int anchorWork=0,anchorTrees=0,anchorRefused=0,boneAnchors=0,boneAnchorRefused=0;
             foreach(var part in parts)
             {
@@ -81,13 +84,28 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 skinTrees++;skinSlots+=observed.Chains.Length;
                 if(observed.Stitched)skinStitched++;
                 if(observed.Published)skinPublished++;
+                bool complete=true;
+                var influenceRadii=new double[observed.Chains.Length];
+                int influenceIndex=0;
                 foreach(var chain in observed.Chains)
                 {
                     skinRadius=Math.Max(skinRadius,chain.BindRadius);
                     if(chain.Parts.Length!=0&&CX.Alloy.Db.DbAnim.TryCommonAnchor(scene,body,
-                        new CX.Alloy.Db.DbId(chain.Parts[0]),ref anchorWork,65536,out _))boneAnchors++;
-                    else boneAnchorRefused++;
+                        new CX.Alloy.Db.DbId(chain.Parts[0]),ref anchorWork,65536,out var anchor))
+                    {
+                        boneAnchors++;
+                        // Only a chain entirely inside the actor's active
+                        // run has declared local ranges. A sampled attachment
+                        // factor is NOT a continuous edge bound.
+                        if(!CX.Alloy.Db.DbAnim.TryDeclaredLocalInfluence(body,chain,anchor,localRanges,
+                            ref declaredWork,65536,out influenceRadii[influenceIndex]))complete=false;
+                    }
+                    else {boneAnchorRefused++;complete=false;}
+                    influenceIndex++;
                 }
+                if(complete&&PosedIntervalReference.WeightedRadius(influenceRadii,observed.WeightUpper,0,out double radius))
+                {declaredSkin++;declaredSkinRadius=Math.Max(declaredSkinRadius,radius);}
+                else declaredSkinRefused++;
             }
             System.Numerics.Vector3 lo=new(float.MaxValue),hi=new(float.MinValue);
             foreach(var part in parts)
@@ -111,7 +129,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             long bytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
             var result=new CoordinatedGeometrySample(frame,revision,parts.Length,sample,interval,ms,bytes);
             if(_coordinated.AttachGeometry(key,input,result)&&_coordRows<CoordLimit)
-                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
+                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} declared_skin={declaredSkin} declared_skin_refused={declaredSkinRefused} declared_skin_radius={declaredSkinRadius:F4} declared_work={declaredWork} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
         }
         catch(Exception){/* Observation only. */}
         finally{_geometryBusy=false;}

@@ -321,8 +321,20 @@ public static unsafe partial class HitTestCheck
             if(!DbAnim.TrySkinInfluenceChains(partId,ref skinWork,65536,out var chain)||
                 chain.Chains.Length!=1||chain.Chains[0].Slot!=1||
                 chain.Chains[0].Owner!=actor.Value||chain.Chains[0].Parts.Length!=1||
-                chain.Chains[0].Parts[0]!=partId.Value||chain.Published)
+                chain.Chains[0].Parts[0]!=partId.Value||chain.Published||chain.WeightUpper<1)
                 return Fail(log,"actual skin influence chain and fresh stage");
+            int declaredWork=0;
+            if(!DbAnim.TryCommonAnchor(w.Scene,actor,partId,ref declaredWork,1000,out var common))
+                return Fail(log,"skin common actor root");
+            var links=new System.Collections.Generic.Dictionary<uint,PoseRangeLink>
+            { [partId.Value]=new(actor.Value,partId.Value,0,0,new(0,1)) };
+            if(!DbAnim.TryDeclaredLocalInfluence(actor,chain.Chains[0],common,links,ref declaredWork,1000,out double radius)||
+                radius<chain.Chains[0].BindRadius)
+                return Fail(log,"declared skin influence range assembly");
+            links[partId.Value]=links[partId.Value] with { Missing=1 };
+            if(DbAnim.TryDeclaredLocalInfluence(actor,chain.Chains[0],common,links,ref declaredWork,1000,out _))
+                return Fail(log,"missing animation channel refusal");
+            log.Info("EFP_POSED_INTERVAL_SCENE_SELFCHECK_PASS (effective arena, sampled common anchor, declared local range, missing channel refusal)");
             skinWork=0;
             if(DbAnim.TrySkinInfluenceChains(partId,ref skinWork,1,out _))
                 return Fail(log,"skin chain work cap");

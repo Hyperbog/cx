@@ -17,9 +17,9 @@ public static unsafe partial class MeshArena
     // Read positive influences from the effective arena, including stitched weights.
     // L1 radius in each bone's bind space; mathematical/sample reference only.
     internal static bool HostSkinInfluenceRadii(int range,ReadOnlySpan<Matrix4x4> binds,
-        ulong resolved,Span<double> radii,ref int work,int budget,out ulong used,out int generation)
+        ulong resolved,Span<double> radii,ref int work,int budget,out ulong used,out int generation,out double weightUpper)
     {
-        used=0;generation=0;radii.Clear();
+        used=0;generation=0;weightUpper=0;radii.Clear();
         if(binds.Length!=64||radii.Length!=64)return false;
         lock(_gate)
         {
@@ -37,19 +37,19 @@ public static unsafe partial class MeshArena
                 int o=(r.Base+v)*stride;uint packed=BitConverter.SingleToUInt32Bits(mirror[o+10]);
                 var p=new Vector3(mirror[o],mirror[o+1],mirror[o+2]);
                 if(!float.IsFinite(p.X)||!float.IsFinite(p.Y)||!float.IsFinite(p.Z))return false;
-                double total=0;
+                double total=0,upper=0;
                 for(int j=0;j<4;j++)
                 {
                     work++;float w=mirror[o+11+j];if(!float.IsFinite(w)||w<0)return false;
                     total+=w;if(w==0)continue;
+                    upper=Math.BitIncrement(upper+w);
                     int b=(int)((packed>>(8*j))&255);
                     if(b>=64||(resolved&(1UL<<b))==0)return false;
-                    var m=binds[b];var q=Vector3.Transform(p,m);
-                    double radius=Math.Abs((double)q.X)+Math.Abs((double)q.Y)+Math.Abs((double)q.Z);
-                    if(!double.IsFinite(radius))return false;
+                    if(!CX.Services.WorldCollision.PosedIntervalReference.BindRadius(p,binds[b],out double radius))return false;
                     radii[b]=Math.Max(radii[b],radius);used|=1UL<<b;
                 }
                 if(Math.Abs(total-1)>1e-5)return false;
+                weightUpper=Math.Max(weightUpper,upper);
             }
             generation=r.Gen;return used!=0;
         }

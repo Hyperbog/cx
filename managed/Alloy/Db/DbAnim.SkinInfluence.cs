@@ -6,7 +6,7 @@ using CX.Alloy.Mdl;
 namespace CX.Alloy.Db;
 
 internal readonly record struct SkinInfluenceChain(int Slot,uint Owner,uint[] Parts,Matrix4x4 Bind,double BindRadius);
-internal readonly record struct SkinChainObservation(SkinInfluenceChain[] Chains,bool Stitched,bool Published,int RangeGeneration);
+internal readonly record struct SkinChainObservation(SkinInfluenceChain[] Chains,bool Stitched,bool Published,int RangeGeneration,double WeightUpper);
 
 // Cold sampled provenance, not a lease or continuous collision certificate.
 // Never rebuild a bind, compose an object, allocate a palette or publish one.
@@ -82,7 +82,7 @@ public static unsafe partial class DbAnim
         }
         Span<double> radii=stackalloc double[BoneCount];
         if(!MeshArena.HostSkinInfluenceRadii(range,binds,resolved,radii,ref work,budget,
-            out ulong used,out int rangeGen))return false;
+            out ulong used,out int rangeGen,out double weightUpper))return false;
         var chains=new System.Collections.Generic.List<SkinInfluenceChain>();
         for(int b=0;b<slots;b++)
         {
@@ -105,7 +105,7 @@ public static unsafe partial class DbAnim
             !DrawRecipe.Held(recipe)||DrawRecipe.Gen(recipe)!=gen||DrawRecipe.Range(recipe)!=range||
             SceneDb.PartBoneBase[p]!=at)return false;
         bool published=AlloyRenderer.DbPublishedSkinMatches(at,stage);
-        result=new(chains.ToArray(),stitched!=null,published,rangeGen);return true;
+        result=new(chains.ToArray(),stitched!=null,published,rangeGen,weightUpper);return true;
     }
 
     private static bool SkinAffine(Matrix4x4 m)=>m.M14==0&&m.M24==0&&m.M34==0&&m.M44==1&&

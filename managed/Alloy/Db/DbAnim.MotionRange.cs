@@ -7,7 +7,7 @@ using CX.Services.WorldCollision;
 namespace CX.Alloy.Db;
 
 internal readonly record struct AnimationHierarchyObservation(string Clip,float From,float To,int Parts,
-    int MissingChannels,double MaxTranslation,double MaxGain,int Work);
+    int MissingChannels,double MaxTranslation,double MaxGain,int Work,PoseRangeLink[] Links);
 
 // Cold, game-thread observation of actual DB animation binding and run state.
 // Bounds are local to this object's root, not an actor/world interval.
@@ -33,6 +33,7 @@ public static unsafe partial class DbAnim
         if(bind.Bound==0)return false;
         int[] inv=Inverse(bind);
         Span<AnimationLinkRange> chains=stackalloc AnimationLinkRange[count];
+        var links=new PoseRangeLink[count];
         int missing=0;double maxT=0,maxG=0;int initial=work;
         for(int k=0;k<count;k++)
         {
@@ -75,13 +76,16 @@ public static unsafe partial class DbAnim
             }
             // A missing channel is a sampled value only; other writers may
             // change it. Record this gap rather than infer a constant track.
-            missing+=3-System.Numerics.BitOperations.PopCount((uint)seen);
+            int absent=3-System.Numerics.BitOperations.PopCount((uint)seen);
+            missing+=absent;
             var local=new AnimationLinkRange(translation,Math.BitIncrement(gain*magnitude));
+            links[k]=new(obj.Value,SceneDb.Parts.IdAt(p).Value,
+                parent==-1?0u:SceneDb.Parts.IdAt(parent).Value,absent,local);
             var up=parent==-1?new AnimationLinkRange(0,1):chains[parent-first];
             if(!AnimationTrackRange.Compose(up,local,out chains[k]))return false;
             maxT=Math.Max(maxT,chains[k].Translation);maxG=Math.Max(maxG,chains[k].Gain);
         }
-        result=new(anim.Name,from,to,count,missing,maxT,maxG,work-initial);
+        result=new(anim.Name,from,to,count,missing,maxT,maxG,work-initial,links);
         return true;
     }
 }
