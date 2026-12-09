@@ -85,6 +85,17 @@ public sealed unsafe partial class AlloyRenderer
         if(source.Length!=output.Length)return false;
         source.CopyTo(output);return true;
     }
+    // Compare with the CPU upload stage; not a GPU execution/readback claim.
+    internal static bool DbPublishedSkinMatches(int at,ReadOnlySpan<Matrix4x4> expected)
+    {
+        if(at<0||at%BoneCount!=0||expected.Length!=BoneCount)return false;
+        int slot=at/BoneCount;
+        if(slot>=_boneTop||slot>=_boneStage.Length||_boneOwner[slot]!=DbBoneOwner||
+            !_dbLive.Contains(slot)||_dbFresh.Contains(slot))return false;
+        ref BonePalette p=ref _boneStage.Span[slot];
+        for(int b=0;b<BoneCount;b++)if(p[b]!=expected[b])return false;
+        return true;
+    }
 #endif
 
     private static NativeBuffer<BonePalette> _dbStage, _dbPrev;

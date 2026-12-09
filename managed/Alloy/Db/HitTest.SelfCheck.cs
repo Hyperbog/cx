@@ -251,7 +251,9 @@ public static unsafe partial class HitTestCheck
             part=SceneDb.ObjPartFirst[actor.Index];
             var model=SceneDb.PartModel[part]!;
             var mesh=SceneDb.PartMeshDef[part]!;
-            var skin=new SkinDef { Bones=new uint[mesh.Positions.Length],Weights=new Vector4[mesh.Positions.Length] };
+            var skin=new SkinDef { Bones=new uint[mesh.Positions.Length],Weights=new Vector4[mesh.Positions.Length],
+                BoneNodesAreMap=true,BoneNodes=new[]{1},BindRotation=new[]{Quaternion.Identity},
+                BindTranslation=new[]{new Vector3(2,0,0)} };
             Array.Fill(skin.Bones,1u);Array.Fill(skin.Weights,new Vector4(1,0,0,0));
             range=MeshArena.Acquire(mesh,skin);
             slot=AlloyRenderer.DbAllocBone();
@@ -263,6 +265,15 @@ public static unsafe partial class HitTestCheck
             ref var palette=ref AlloyRenderer.DbBoneStage(slot);
             for(int i=0;i<AlloyRenderer.BoneCount;i++)palette[i]=Matrix4x4.Identity;
             palette[1]=Matrix4x4.CreateTranslation(2,0,0);
+            int skinWork=0;var partId=SceneDb.Parts.IdAt(part);
+            if(!DbAnim.TrySkinInfluenceChains(partId,ref skinWork,65536,out var chain)||
+                chain.Chains.Length!=1||chain.Chains[0].Slot!=1||
+                chain.Chains[0].Owner!=actor.Value||chain.Chains[0].Parts.Length!=1||
+                chain.Chains[0].Parts[0]!=partId.Value||chain.Published)
+                return Fail(log,"actual skin influence chain and fresh stage");
+            skinWork=0;
+            if(DbAnim.TrySkinInfluenceChains(partId,ref skinWork,1,out _))
+                return Fail(log,"skin chain work cap");
             var observed=ActorPoseReference.CaptureStable(w.Scene,actor,out var gaps);
             if(observed.Length!=1||MathF.Abs(observed[0].Center.X-602)>.001f||
                 (gaps&GeometryGap.DrawBounds)!=0||gaps==GeometryGap.None)
@@ -273,6 +284,10 @@ public static unsafe partial class HitTestCheck
                 changed[1]=Matrix4x4.CreateTranslation(3,0,0);
             });
             if(stale.Length!=0||(staleGaps&GeometryGap.Transform)==0)return Fail(log,"unmarked palette recapture");
+            skinWork=0;
+            if(DbAnim.TrySkinInfluenceChains(partId,ref skinWork,65536,out _))
+                return Fail(log,"skin chain stale palette refusal");
+            log.Info("EFP_SKIN_INFLUENCE_CHAIN_SELFCHECK_PASS (actual arena slot, bind, full part handle, fresh stage, budget and stale refusal)");
             stale=ActorPoseReference.CaptureStable(w.Scene,actor,out staleGaps,
                 ()=>SceneDb.TouchPart(part,Dirty.Anim));
             if(stale.Length!=0||(staleGaps&GeometryGap.Transform)==0)return Fail(log,"marked equal pose");

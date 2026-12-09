@@ -65,6 +65,21 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 }
                 else runRefused++;
             }
+            int skinWork=0,skinTrees=0,skinRefused=0,skinSlots=0,skinStitched=0,skinPublished=0;
+            double skinRadius=0;
+            foreach(var part in parts)
+            {
+                var id=new CX.Alloy.Db.DbId(part.Part);
+                if(!CX.Alloy.Db.SceneDb.Parts.Valid(id))continue;
+                int p=id.Index;
+                if(CX.Alloy.Db.SceneDb.PartBoneBase[p]<0)continue;
+                if(!CX.Alloy.Db.DbAnim.TrySkinInfluenceChains(id,ref skinWork,262144,out var observed))
+                {skinRefused++;continue;}
+                skinTrees++;skinSlots+=observed.Chains.Length;
+                if(observed.Stitched)skinStitched++;
+                if(observed.Published)skinPublished++;
+                foreach(var chain in observed.Chains)skinRadius=Math.Max(skinRadius,chain.BindRadius);
+            }
             System.Numerics.Vector3 lo=new(float.MaxValue),hi=new(float.MinValue);
             foreach(var part in parts)
             {
@@ -87,7 +102,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             long bytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
             var result=new CoordinatedGeometrySample(frame,revision,parts.Length,sample,interval,ms,bytes);
             if(_coordinated.AttachGeometry(key,input,result)&&_coordRows<CoordLimit)
-                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
+                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
         }
         catch(Exception){/* Observation only. */}
         finally{_geometryBusy=false;}

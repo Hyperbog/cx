@@ -14,6 +14,47 @@ public static unsafe partial class MeshArena
     /// each index biased by where this range's vertices landed. False = gone or no triangles, nothing appended.
     /// Cold, off the render thread, so it takes the live table under the lock rather than the draw snapshot.</summary>
 #if CX_CONTACT_CAPTURE
+    // Read positive influences from the effective arena, including stitched weights.
+    // L1 radius in each bone's bind space; mathematical/sample reference only.
+    internal static bool HostSkinInfluenceRadii(int range,ReadOnlySpan<Matrix4x4> binds,
+        ulong resolved,Span<double> radii,ref int work,int budget,out ulong used,out int generation)
+    {
+        used=0;generation=0;radii.Clear();
+        if(binds.Length!=64||radii.Length!=64)return false;
+        lock(_gate)
+        {
+            if(!Alive(range))return false;
+            ref Range r=ref _ranges[range];
+            if(!IsSkinned(r.Format)||r.NV<=0||r.Cnt0<3||r.Cnt0%3!=0)return false;
+            int stride=StrideOf[(int)r.Format];var mirror=_sect[(int)r.Format].Mirror;
+            long at=(long)r.Off0/2;
+            if(r.Base<0||((long)r.Base+r.NV)*stride>mirror.Length||at<0||
+                at+r.Cnt0>_idx.High||at+r.Cnt0>_idx.Mirror.Length)return false;
+            if((long)work+4L*r.NV+r.Cnt0>budget){work=budget;return false;}
+            for(long k=0;k<r.Cnt0;k++){work++;if(_idx.Mirror[at+k]>=r.NV)return false;}
+            for(int v=0;v<r.NV;v++)
+            {
+                int o=(r.Base+v)*stride;uint packed=BitConverter.SingleToUInt32Bits(mirror[o+10]);
+                var p=new Vector3(mirror[o],mirror[o+1],mirror[o+2]);
+                if(!float.IsFinite(p.X)||!float.IsFinite(p.Y)||!float.IsFinite(p.Z))return false;
+                double total=0;
+                for(int j=0;j<4;j++)
+                {
+                    work++;float w=mirror[o+11+j];if(!float.IsFinite(w)||w<0)return false;
+                    total+=w;if(w==0)continue;
+                    int b=(int)((packed>>(8*j))&255);
+                    if(b>=64||(resolved&(1UL<<b))==0)return false;
+                    var m=binds[b];var q=Vector3.Transform(p,m);
+                    double radius=Math.Abs((double)q.X)+Math.Abs((double)q.Y)+Math.Abs((double)q.Z);
+                    if(!double.IsFinite(radius))return false;
+                    radii[b]=Math.Max(radii[b],radius);used|=1UL<<b;
+                }
+                if(Math.Abs(total-1)>1e-5)return false;
+            }
+            generation=r.Gen;return used!=0;
+        }
+    }
+
     // Read the effective interleave, not ModelDef.Skin weights (stitching
     // may have replaced them). All vertices enclose every LOD subset.
     internal static bool HostPosedSkinBounds(int range,ReadOnlySpan<Matrix4x4> palette,
