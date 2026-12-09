@@ -22,6 +22,58 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         catch(Exception){/* Observation only. */}
     }
     private static void RevokeCoordinated(){_coordinated.Revoke();_coordKey=default;}
+
+    // Cold, bounded readback of the real composed actor and observed world.
+    // Executed only from the existing validated render publication boundary.
+    // No host access to SceneDb, no inferred native curve, no enforcement.
+    [ThreadStatic] private static bool _geometryBusy;
+    private static int _geometryAttempts;
+    private static long _nextGeometry;
+    private const int GeometryAttemptLimit=8;
+    internal static void NoteCoordinatedGeometry(nint actor,nint area,CX.Alloy.Db.DbId scene,
+        CX.Alloy.Db.DbId body,System.Numerics.Vector3 root,long frame)
+    {
+        if(_geometryBusy||_geometryAttempts>=GeometryAttemptLimit)return;
+        long now=Environment.TickCount64;
+        if(now<_nextGeometry)return;
+        try
+        {
+            if(!CurrentCoordinated(actor,area)||_coordinated.State.Input<=0)return;
+            var key=_coordKey;long input=_coordinated.State.Input;
+            _geometryBusy=true;_geometryAttempts++;_nextGeometry=now+500;
+            var before=CX.Alloy.Db.SceneDb.Objects.MarkClock;
+            long started=System.Diagnostics.Stopwatch.GetTimestamp();
+            long allocated=GC.GetAllocatedBytesForCurrentThread();
+            var stamp=SceneMutationStamp.Read();
+            var parts=ActorPoseReference.CaptureStable(scene,body,out var gaps);
+            if(parts.Length==0||stamp!=SceneMutationStamp.Read())return;
+            System.Numerics.Vector3 lo=new(float.MaxValue),hi=new(float.MinValue);
+            foreach(var part in parts)
+            {
+                if(!CameraRegionalSweep.Bounds(part.Center,part.Center,part.Radius,out var a,out var b))return;
+                lo=System.Numerics.Vector3.Min(lo,a);hi=System.Numerics.Vector3.Max(hi,b);
+            }
+            var world=new SceneSpatialReference((ulong)key.ControllerEpoch,scene,lo,hi);
+            var revision=world.Refresh();
+            if(revision==default||stamp!=SceneMutationStamp.Read())return;
+            var scratch=new SpatialTriangle[1024];
+            var sample=world.ReviewActorSample(revision,body.Value,parts,gaps,scratch,65536);
+            var recapture=ActorPoseReference.CaptureStable(scene,body,out var afterGaps);
+            if(stamp!=SceneMutationStamp.Read()||before!=CX.Alloy.Db.SceneDb.Objects.MarkClock||
+                gaps!=afterGaps||!parts.AsSpan().SequenceEqual(recapture)||
+                !CurrentCoordinated(actor,area)||_coordKey!=key||
+                _coordinated.State.Input!=input||new CNWCObject(actor).Position!=root)return;
+            var interval=new ActorMotionReview(ActorMotionContact.Unknown,
+                sample.Gaps|GeometryGap.Dynamic|GeometryGap.SceneInventory,0);
+            double ms=System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            long bytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
+            var result=new CoordinatedGeometrySample(frame,revision,parts.Length,sample,interval,ms,bytes);
+            if(_coordinated.AttachGeometry(key,input,result)&&_coordRows<CoordLimit)
+                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
+        }
+        catch(Exception){/* Observation only. */}
+        finally{_geometryBusy=false;}
+    }
     private static void BeginCoordinated(nint actor,nint area,uint actorId,uint areaId,
         DriveInputAssociation input,bool filteredStop)
     {

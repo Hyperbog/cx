@@ -107,6 +107,7 @@ internal static class CameraMotionReview
                 contacts=resolved.OutstandingContacts; evidenceLost=resolved.LocalEvidenceLost;
                 Volatile.Write(ref _sample,new Sample(s.Player,s.Area,owner,frame.Index,resolved.Window));
                 status="published";
+                EmbeddedHostDriveTrace.NoteCoordinatedGeometry(s.Player,s.Area,s.Scene,s.Body,s.Root,frame.Index);
                 return;
             }
         }

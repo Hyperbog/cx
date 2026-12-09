@@ -31,6 +31,17 @@ internal static class CoordinatedDriveFixture
         Expect(!r.Sample(k with { ControllerEpoch=6 },quiet,0)&&r.State.Phase==CoordinatedPhase.Unobserved,"epoch change");
         Expect(r.Input(k,5,CoordinatedIntent.Active)&&!r.Input(k,5,CoordinatedIntent.Active),"duplicate input");
         Expect(r.Input(k,6,CoordinatedIntent.Released),"new input after revocation");
+        var world=new GeometryRevision((ulong)k.ControllerEpoch,2,1);
+        var geometry=new CoordinatedGeometrySample(10,world,2,
+            new(ActorContact.AttachmentInitial,GeometryGap.SceneInventory,10),
+            new(ActorMotionContact.Unknown,GeometryGap.Dynamic,0),2,1024);
+        Expect(!r.AttachGeometry(k,5,geometry),"old input");
+        Expect(!r.AttachGeometry(k,6,geometry with { World=world with { Session=9 } }),"old controller");
+        Expect(!r.AttachGeometry(k,6,geometry with { Interval=new(ActorMotionContact.None,GeometryGap.None,0) }),"no invented interval");
+        Expect(r.AttachGeometry(k,6,geometry)&&r.State.Geometry==geometry,"associated sample");
+        Expect(!r.AttachGeometry(k,6,geometry),"duplicate frame");
+        Expect(r.State.Legacy==LegacyCorrectionGroup.All&&r.State.Blockers!=0,"geometry not authority");
+        Expect(r.Input(k,7,CoordinatedIntent.Active)&&r.State.Geometry==null,"fresh input retires sample");
         r.Revoke();Expect(!r.Sample(k,quiet,0),"scope lost");
         foreach(CoordinatedIntent intent in Enum.GetValues<CoordinatedIntent>())
         {

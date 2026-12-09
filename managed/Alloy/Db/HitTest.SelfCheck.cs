@@ -320,6 +320,35 @@ public static unsafe partial class HitTestCheck
                 gaps|finalGaps,true,new SpatialTriangle[32],10000);
             if(review.Contact!=ActorContact.AttachmentImpact||review.Gaps==GeometryGap.None)
                 return Fail(log,"actor posed attachment sweep");
+            // Actual scene adapter, declared linear fixture trajectories.
+            // No live interval is inferred from the captured endpoints.
+            var spatial=new SceneSpatialReference(73,w.Scene,lo,hi);
+            var revision=spatial.Refresh();
+            if(revision==default)return Fail(log,"coordinated geometry world");
+            var actualSample=ActorPoseReference.CaptureStable(w.Scene,actor,out var sampledGaps);
+            if(actualSample.Length!=2)return Fail(log,"coordinated geometry pose");
+            var scratch=new SpatialTriangle[32];
+            var point=spatial.ReviewActorSample(revision,actor.Value,actualSample,sampledGaps,scratch,10000);
+            if((point.Contact&ActorContact.Unknown)!=0||point.Gaps==GeometryGap.None)
+                return Fail(log,"coordinated geometry point");
+            var bounds=new ActorMotionBound[start.Length];
+            for(int i=0;i<bounds.Length;i++)
+            {
+                var a=start[i].Center;var b=end[i].Center;
+                bounds[i]=new(start[i].Object,start[i].Part,new(a,Vector3.Lerp(a,b,1f/3f),
+                    Vector3.Lerp(a,b,2f/3f),b),Math.Max(start[i].Radius,end[i].Radius));
+            }
+            var intervalKey=key with { Session=revision.Session };
+            var continuous=spatial.ReviewActorInterval(revision,intervalKey,intervalKey with { Pose=2 },
+                start,end,bounds,gaps|finalGaps,scratch,10000);
+            if((continuous.Contact&ActorMotionContact.PotentialAttachment)==0||
+                (continuous.Contact&ActorMotionContact.Unknown)!=0||continuous.Gaps==GeometryGap.None)
+                return Fail(log,"coordinated declared attachment interval");
+            SceneDb.TouchPart(p,Dirty.Anim);
+            var stale=spatial.ReviewActorInterval(revision,intervalKey,intervalKey with { Pose=2 },
+                start,end,bounds,gaps|finalGaps,scratch,10000);
+            if(stale.Contact!=ActorMotionContact.Unknown)return Fail(log,"coordinated stale interval");
+            log.Info("EFP_COORDINATED_GEOMETRY_SCENE_SELFCHECK_PASS (real sampled actor, declared attachment interval, stale revision, no authorization)");
             log.Info("EFP_ACTOR_POSE_SELFCHECK_PASS (composed rigid body, attached mesh, moved attachment, no native authorization)");
             return true;
         }

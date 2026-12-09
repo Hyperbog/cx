@@ -76,6 +76,38 @@ internal sealed class SceneSpatialReference
         _observed=next;_stamp=stamp;return revision;
     }
 
+    // Owner-thread, revision-scoped reviews. A single pose uses a zero
+    // length segment of the same envelopes; synthetic pose labels distinguish
+    // the two arguments, not two native frames or a certified trajectory.
+    internal ActorClearanceReview ReviewActorSample(GeometryRevision revision,uint actor,
+        ReadOnlySpan<ActorPartEnvelope> sample,GeometryGap gaps,Span<SpatialTriangle> scratch,int budget)
+    {
+        ActorClearanceReview Unknown()=>new(ActorContact.Unknown,gaps|GeometryGap.SceneInventory|GeometryGap.Dynamic,0);
+        if(!OnThread)return Unknown();
+        if(!Live||revision==default||revision!=_store.Revision||_stamp!=SceneMutationStamp.Read())
+        {Refuse();return Unknown();}
+        var key=new ActorPoseKey(_session,_scene.Value,actor,1,1);
+        var result=ActorClearanceReference.Review(_store,revision,key,key with { Pose=2 },
+            sample,sample,gaps,true,scratch,budget,false);
+        if(!Live||_stamp!=SceneMutationStamp.Read()){Refuse();return Unknown();}
+        return result;
+    }
+
+    // Declared bounds are mathematical inputs. Never construct them from
+    // sampled poses alone. The world is still a sampled triangle inventory.
+    internal ActorMotionReview ReviewActorInterval(GeometryRevision revision,ActorPoseKey startKey,
+        ActorPoseKey endKey,ReadOnlySpan<ActorPartEnvelope> start,ReadOnlySpan<ActorPartEnvelope> end,
+        ReadOnlySpan<ActorMotionBound> bounds,GeometryGap gaps,Span<SpatialTriangle> scratch,int budget)
+    {
+        ActorMotionReview Unknown()=>new(ActorMotionContact.Unknown,gaps|GeometryGap.SceneInventory|GeometryGap.Dynamic,0);
+        if(!OnThread)return Unknown();
+        if(!Live||revision==default||revision!=_store.Revision||_stamp!=SceneMutationStamp.Read())
+        {Refuse();return Unknown();}
+        var result=ActorMotionReference.Review(_store,revision,startKey,endKey,start,end,bounds,gaps,scratch,budget);
+        if(!Live||_stamp!=SceneMutationStamp.Read()){Refuse();return Unknown();}
+        return result;
+    }
+
     internal SpatialQuery Query(GeometryRevision revision,Vector3 lo,Vector3 hi,
         Span<SpatialTriangle> output,int budget)
     {

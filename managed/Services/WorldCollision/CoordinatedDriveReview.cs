@@ -11,11 +11,14 @@ internal readonly record struct CoordinatedKey(uint Actor,uint Area,nint ActorAd
 {
     internal bool Valid=>Actor!=0&&Area!=0&&ActorAddress!=0&&AreaAddress!=0&&ControllerEpoch>0;
 }
+internal readonly record struct CoordinatedGeometrySample(long Frame,GeometryRevision World,int Parts,
+    ActorClearanceReview Sample,ActorMotionReview Interval,double Milliseconds,long Bytes);
 internal readonly record struct CoordinatedState(CoordinatedPhase Phase,CoordinatedIntent Intent,
     long Input,WalkBoundaryEvidence Evidence,bool DesiredEdited)
 {
     // One indivisible future handoff, not four independent enable switches.
     // Current native/geometry producers cannot attest the replacement.
+    internal CoordinatedGeometrySample? Geometry { get; init; }
     internal LegacyCorrectionGroup Legacy=>LegacyCorrectionGroup.All;
     internal ActorRuntimeBlocker Blockers=>ActorRuntimeEligibility.HardBlockers;
 }
@@ -35,6 +38,20 @@ internal struct CoordinatedDriveReview
         return true;
     }
     internal bool Matches(CoordinatedKey key)=>key.Valid&&key==_key&&_state.Input>0;
+    internal bool AttachGeometry(CoordinatedKey key,long input,in CoordinatedGeometrySample sample)
+    {
+        if(!Matches(key)||input!=_state.Input||sample.Frame<0||sample.World==default||
+            sample.World.Session!=(ulong)key.ControllerEpoch||sample.Parts<=0||
+            sample.Parts>ActorClearanceReference.MaxParts||!double.IsFinite(sample.Milliseconds)||
+            sample.Milliseconds<0||sample.Bytes<0||
+            (_state.Geometry is { } prior&&sample.Frame<=prior.Frame))return false;
+        // Live producer has no declared interval. Refuse accidental promotion
+        // from endpoints to a continuous-motion result even in review mode.
+        if(sample.Interval.Contact!=ActorMotionContact.Unknown||
+            sample.Interval.Gaps==GeometryGap.None)return false;
+        _state=_state with { Geometry=sample };
+        return true;
+    }
     internal static bool Locomotion(int anim)=>anim is 2 or 3 or 4 or 0x4e or 0x4f or (>=0x54 and <=0x57);
     internal bool Sample(CoordinatedKey key,in WalkBoundary s,int animation,
         WalkBoundaryEvidence evidence=WalkBoundaryEvidence.None,bool desiredEdited=false)
