@@ -54,7 +54,7 @@ nearby positions with TestLineWalkable 372220 and NoNonWalkPolysInDoors
 36afaa returns 0. It is NOT a pure function or full swept route
 certificate from current root to recovered point. Preserve native
 recovery separately; never reject all initial overlap indiscriminately.
-27 direct call sites found by objdump census (not proof of all indirect
+29 direct call sites found by objdump census (not proof of all indirect
 calls). Recovery guard must be scoped to the exact AI drive invocation.
 
 ## Client prediction refusal is insufficient
