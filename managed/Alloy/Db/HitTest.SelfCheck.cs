@@ -291,20 +291,22 @@ public static unsafe partial class HitTestCheck
 
     private static bool ActorPoseCoverage(ExtenderLog log)
     {
-        var w=Fixture.Build();
+        // The picking fixture deliberately omits draw meshes. A positive
+        // whole-scene geometry review needs its own composed scene.
+        var scene=Fixture.NewScene();
         try
         {
-            var actor=Fixture.CameraWall(w.Scene,new(600,0,1),true,HitTest.ClassCharacter,false);
-            var item=Fixture.CameraWall(w.Scene,new(602,0,1),true,0,false);
+            var actor=Fixture.CameraWall(scene,new(600,0,1),true,HitTest.ClassCharacter,false);
+            var item=Fixture.CameraWall(scene,new(602,0,1),true,0,false);
             SceneDb.ObjAttachTo[item.Index]=actor;
-            var wall=Fixture.CameraWall(w.Scene,new(605,0,1),true);
+            var wall=Fixture.CameraWall(scene,new(605,0,1),true);
             var lo=new Vector3(597,-4,-3);var hi=new Vector3(610,4,5);
-            var start=ActorPoseReference.Capture(w.Scene,actor,out var gaps);
+            var start=ActorPoseReference.Capture(scene,actor,out var gaps);
             if(start.Length!=2)return Fail(log,"actor pose body/attachment inventory");
             int p=SceneDb.ObjPartFirst[item.Index];
             var m=SceneDb.PartWorld[p];m.Translation+=new Vector3(4,0,0);SceneDb.PartWorld[p]=m;
-            var end=ActorPoseReference.Capture(w.Scene,actor,out var finalGaps);
-            var scan=CameraDrawReference.ScanObstacles(w.Scene,lo,hi);
+            var end=ActorPoseReference.Capture(scene,actor,out var finalGaps);
+            var scan=CameraDrawReference.ScanObstacles(scene,lo,hi);
             var entries=new SpatialTriangle[scan.Triangles.Length];
             for(int i=0;i<entries.Length;i++)
             {
@@ -312,7 +314,7 @@ public static unsafe partial class HitTestCheck
                 if(t.Object!=wall)return Fail(log,"actor entered world obstacles");
                 entries[i]=new(t.Object.Value,t.Part.Value,t.Index,t.Triangle,t.Evidence);
             }
-            var rev=new GeometryRevision(72,w.Scene.Value,1);
+            var rev=new GeometryRevision(72,scene.Value,1);
             var store=new CameraSpatialStore(rev.Session,rev.Scene,lo,hi);
             if(entries.Length!=12||!store.Reset(rev,entries,scan.Gaps))return Fail(log,"actor world");
             var key=new ActorPoseKey(rev.Session,rev.Scene,actor.Value,1,1);
@@ -322,15 +324,15 @@ public static unsafe partial class HitTestCheck
                 return Fail(log,"actor posed attachment sweep");
             // Actual scene adapter, declared linear fixture trajectories.
             // No live interval is inferred from the captured endpoints.
-            var spatial=new SceneSpatialReference(73,w.Scene,lo,hi);
+            var spatial=new SceneSpatialReference(73,scene,lo,hi);
             var revision=spatial.Refresh();
             if(revision==default)return Fail(log,"coordinated geometry world");
-            var actualSample=ActorPoseReference.CaptureStable(w.Scene,actor,out var sampledGaps);
+            var actualSample=ActorPoseReference.CaptureStable(scene,actor,out var sampledGaps);
             if(actualSample.Length!=2)return Fail(log,"coordinated geometry pose");
             var scratch=new SpatialTriangle[32];
             var point=spatial.ReviewActorSample(revision,actor.Value,actualSample,sampledGaps,scratch,10000);
             if((point.Contact&ActorContact.Unknown)!=0||point.Gaps==GeometryGap.None)
-                return Fail(log,"coordinated geometry point");
+                return Fail(log,$"coordinated geometry point contact={point.Contact} gaps={point.Gaps} work={point.Work}");
             var bounds=new ActorMotionBound[start.Length];
             for(int i=0;i<bounds.Length;i++)
             {
@@ -343,12 +345,20 @@ public static unsafe partial class HitTestCheck
                 start,end,bounds,gaps|finalGaps,scratch,10000);
             if((continuous.Contact&ActorMotionContact.PotentialAttachment)==0||
                 (continuous.Contact&ActorMotionContact.Unknown)!=0||continuous.Gaps==GeometryGap.None)
-                return Fail(log,"coordinated declared attachment interval");
+                return Fail(log,$"coordinated declared attachment interval contact={continuous.Contact} gaps={continuous.Gaps} work={continuous.Work}");
             SceneDb.TouchPart(p,Dirty.Anim);
             var stale=spatial.ReviewActorInterval(revision,intervalKey,intervalKey with { Pose=2 },
                 start,end,bounds,gaps|finalGaps,scratch,10000);
             if(stale.Contact!=ActorMotionContact.Unknown)return Fail(log,"coordinated stale interval");
-            log.Info("EFP_COORDINATED_GEOMETRY_SCENE_SELFCHECK_PASS (real sampled actor, declared attachment interval, stale revision, no authorization)");
+            // A missing draw mesh OUTSIDE the regional query must not be
+            // silently discarded by the whole-scene inventory gate.
+            Fixture.CameraWall(scene,new(620,0,1),true,includeDraw:false);
+            var incomplete=spatial.Refresh();
+            if(incomplete==default)return Fail(log,"coordinated incomplete world refresh");
+            var missing=spatial.ReviewActorSample(incomplete,actor.Value,actualSample,sampledGaps,scratch,10000);
+            if(missing.Contact!=ActorContact.Unknown||(missing.Gaps&GeometryGap.DrawBounds)==0)
+                return Fail(log,$"coordinated missing draw contact={missing.Contact} gaps={missing.Gaps}");
+            log.Info("EFP_COORDINATED_GEOMETRY_SCENE_SELFCHECK_PASS (real sampled actor, declared attachment interval, stale revision, missing draw refused, no authorization)");
             log.Info("EFP_ACTOR_POSE_SELFCHECK_PASS (composed rigid body, attached mesh, moved attachment, no native authorization)");
             return true;
         }

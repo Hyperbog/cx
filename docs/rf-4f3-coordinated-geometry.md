@@ -46,3 +46,16 @@ in some schedules. Unmarked writes, ABA, world changes between scans,
 missing meshes, unsupported materials and cross-thread ordering remain
 unattested. No production release or legacy retirement; no gameplay
 test requested at this checkpoint.
+
+## CI correction
+Run 48208083859 passed the 33 off-game coordinator assertions but
+failed at coordinated geometry point in the real DB fixture. Source
+inspection identifies the shared picking fixture's intentionally omitted
+draw meshes: CameraSceneInventory.Audit covers the entire scene, and
+MissingDraw contributes DrawBounds, which is unusable in actor review.
+The old direct spatial test used regional scan gaps only. Use a separate
+fully composed actor/equipment/wall fixture scene for the positive
+review, then add an object with missing composed draw geometry outside
+the region and require Unknown plus DrawBounds. Preserve the production
+inventory and review gates; no gap masking. Include contact/gaps/work
+in failure output. Diagnosis and correction require CI confirmation.
