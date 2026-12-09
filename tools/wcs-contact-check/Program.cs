@@ -41,6 +41,7 @@ CollisionCostFixture.Check();
 NativeDriveOrderFixture.Check();
 NativePathLifetimeFixture.Check();
 HostReceiveFixture.Check();
+CoordinatedDriveFixture.Check();
 
 // Engine-free typed doubles solely to compile the actual observer for its pure self-check.
 // They do not test engine layout, native hooks or live movement.

@@ -156,7 +156,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
         keys.CopyTo(saved);
         int walk = a.DriveWalk;
         a.DriveWalk = 0; keys.Clear();
-        try { Step(app, a); }
+        try { Step(app, a, filteredStop:true); }
         finally { a.DriveWalk = walk; saved.CopyTo(keys); }
     }
 
@@ -357,7 +357,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
     }
 
     /// <summary>The engine's drive step, <see cref="Held"/> read off the keys exactly as it is handed them.</summary>
-    private static void Step(IntPtr app, CClientExoAppInternal a)
+    private static void Step(IntPtr app, CClientExoAppInternal a,bool filteredStop=false)
     {
         Span<int> keys = a.DriveKeys;
         Held = (a.DriveWalk | keys[Fwd] | keys[Back] | keys[StrafeL] | keys[StrafeR]) != 0;
@@ -367,7 +367,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
 #if CX_EMBEDDED_HOST_TRACE
         nint player = M11KeyboardPath(_m11Player, _m11Area, out bool releaseGrace) && !JumpPositionService.AirborneFor(_m11Player)
             ? _m11Player : 0;
-        using (EmbeddedHostDriveTrace.BeginClient(player, _m11Area,Held,releaseGrace))
+        using (EmbeddedHostDriveTrace.BeginClient(player, _m11Area,Held,releaseGrace,filteredStop))
         {
 #if CX_CAMERA_MOTION_REVIEW
             long beforeSend=a.DriveLastSend;

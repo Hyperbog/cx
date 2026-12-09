@@ -54,6 +54,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 
     internal static void NoteClientReturn(long before,long after)
     {
+        SampleCoordinatedClient();
         if(_client.Input.Serial>0&&AuditAvailable)
             Audit($"event=client_return input={_client.Input.Serial} send_before={before} send_after={after}");
     }
@@ -101,7 +102,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #endif
     }
 
-    internal static ClientLease BeginClient(nint player, nint areaPtr,bool held=false,bool releaseGrace=false)
+    internal static ClientLease BeginClient(nint player, nint areaPtr,bool held=false,bool releaseGrace=false,bool filteredStop=false)
     {
         ClientDrive previous = _client;
         _client = default;
@@ -111,6 +112,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         {
             Volatile.Write(ref _area,null);
             WatchLifetime(0,0,false);
+            RevokeCoordinated();
             // An idle keyboard step revokes movement ownership, not the
             // verified camera pose. The publisher invalidates missing views.
             if (player != 0) CameraMotionReview.Invalidate();
@@ -122,6 +124,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion,input));
         _client = new(player,areaPtr,motion,input);
         WatchLifetime(player,areaPtr,input.Active);
+        BeginCoordinated(player,areaPtr,actorId,areaId,input,filteredStop);
         if(AuditAvailable)Audit($"event=client_begin input={input.Serial} actor={actorId:x8} area={areaId:x8} held={held} grace={releaseGrace} active={input.Active}");
 #else
         if (player == 0 || areaPtr == 0 || !SinglePlayer() || !PeninsulaClearance.TryAttest(player, _log, requireNearbyDesired: false,

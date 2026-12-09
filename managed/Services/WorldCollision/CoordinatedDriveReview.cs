@@ -1,0 +1,56 @@
+#if CX_CONTACT_CAPTURE
+using System;
+
+namespace CX.Services.WorldCollision;
+
+internal enum CoordinatedIntent { Active, FilteredStop, Released }
+internal enum CoordinatedPhase { Unobserved, ActiveInput, Draining, QuietClientSample, NativeTakeover, Invalid }
+[Flags]
+internal enum LegacyCorrectionGroup { None=0, Input=1, Redirect=2, Restore=4, Rewind=8, All=15 }
+internal readonly record struct CoordinatedKey(uint Actor,uint Area,nint ActorAddress,nint AreaAddress,long ControllerEpoch)
+{
+    internal bool Valid=>Actor!=0&&Area!=0&&ActorAddress!=0&&AreaAddress!=0&&ControllerEpoch>0;
+}
+internal readonly record struct CoordinatedState(CoordinatedPhase Phase,CoordinatedIntent Intent,
+    long Input,WalkBoundaryEvidence Evidence,bool DesiredEdited)
+{
+    // One indivisible future handoff, not four independent enable switches.
+    // Current native/geometry producers cannot attest the replacement.
+    internal LegacyCorrectionGroup Legacy=>LegacyCorrectionGroup.All;
+    internal ActorRuntimeBlocker Blockers=>ActorRuntimeEligibility.HardBlockers;
+}
+internal struct CoordinatedDriveReview
+{
+    private CoordinatedKey _key;
+    private CoordinatedState _state;
+    internal CoordinatedState State=>_state;
+    internal void Revoke(){_key=default;_state=default;}
+    internal bool Input(CoordinatedKey key,long serial,CoordinatedIntent intent)
+    {
+        if(!key.Valid||serial<=0||!Enum.IsDefined(intent)||
+            (_key==key&&serial<=_state.Input)){Revoke();return false;}
+        _key=key;
+        _state=new(intent==CoordinatedIntent.Active?CoordinatedPhase.ActiveInput:CoordinatedPhase.Draining,
+            intent,serial,WalkBoundaryEvidence.None,false);
+        return true;
+    }
+    internal bool Matches(CoordinatedKey key)=>key.Valid&&key==_key&&_state.Input>0;
+    internal static bool Locomotion(int anim)=>anim is 2 or 3 or 4 or 0x4e or 0x4f or (>=0x54 and <=0x57);
+    internal bool Sample(CoordinatedKey key,in WalkBoundary s,int animation,
+        WalkBoundaryEvidence evidence=WalkBoundaryEvidence.None,bool desiredEdited=false)
+    {
+        if(!Matches(key)){Revoke();return false;}
+        var phase=CoordinatedPhase.Draining;
+        if(!FiniteWallFace.Finite(s.Actual)||!FiniteWallFace.Finite(s.Desired)||s.Count<0||s.Correction<0||
+            animation<0||(evidence&WalkBoundaryEvidence.Invalid)!=0)phase=CoordinatedPhase.Invalid;
+        else if(s.Server!=0||s.Correction!=0)phase=CoordinatedPhase.NativeTakeover;
+        else if(_state.Intent==CoordinatedIntent.Active)phase=CoordinatedPhase.ActiveInput;
+        else if(s.Count==0&&s.Driving==0&&s.Actual==s.Desired&&!Locomotion(animation))
+            phase=CoordinatedPhase.QuietClientSample;
+        // Quiet is a single local readback, never host retirement or an
+        // authorization to restart. Recovery/host work can still be pending.
+        _state=_state with { Phase=phase,Evidence=evidence,DesiredEdited=desiredEdited };
+        return true;
+    }
+}
+#endif

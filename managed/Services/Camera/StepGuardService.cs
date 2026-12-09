@@ -288,8 +288,14 @@ public sealed unsafe class StepGuardService : IExtenderService
         WalkBoundary ownNative=ownership!=0?ReadBoundary(creature):default;
         void Ownership(string outcome)
         {
-            if(ownership!=0)TraceBoundary(ownership,playerId,area.Id,r,outcome,
-                ownBefore,ownPrepared,ownNative,ReadBoundary(creature));
+            if(ownership!=0)
+            {
+                var final=ReadBoundary(creature);
+#if CX_CAMERA_MOTION_REVIEW
+                EmbeddedHostDriveTrace.NoteCoordinatedWalk(cre,area.Ptr,ownBefore,ownPrepared,ownNative,final);
+#endif
+                TraceBoundary(ownership,playerId,area.Id,r,outcome,ownBefore,ownPrepared,ownNative,final);
+            }
         }
 #endif
         RestoreLocalRedirect(creature, redirect);
