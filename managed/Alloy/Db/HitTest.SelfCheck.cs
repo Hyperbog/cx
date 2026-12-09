@@ -76,7 +76,7 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log) && ActorPoseCoverage(log) && PosedSkinCoverage(log) && SceneMutationCoverage(log);
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log) && ActorPoseCoverage(log) && PosedSkinCoverage(log) && CommonAnchorCoverage(log) && SceneMutationCoverage(log);
     }
 
     // Real table lifecycle and draw scan; native pointers below are inert
@@ -187,6 +187,58 @@ public static unsafe partial class HitTestCheck
             SceneDb.ObjFacade[w.Creature.Index]=oldBodyFacade;
             Fixture.Tear();
         }
+    }
+
+    private static bool CommonAnchorCoverage(ExtenderLog log)
+    {
+        var scene=Fixture.NewScene();
+        try
+        {
+            var pos=new Vector3(32,16,2);
+            var actor=Fixture.CameraWall(scene,pos,true,HitTest.ClassCharacter,false);
+            var piece=Fixture.CameraWall(scene,pos,true,0,false);
+            var item=Fixture.CameraWall(scene,pos,true,0,false);
+            int ap=SceneDb.ObjPartFirst[actor.Index],gp=SceneDb.ObjPartFirst[piece.Index],
+                ip=SceneDb.ObjPartFirst[item.Index],g=piece.Index,o=item.Index;
+            SceneDb.SetAttachTo(g,actor);SceneDb.SetAttachPart(g,ap);
+            SceneDb.ObjSeamFlags[g]|=(uint)SeamFlag.Composed;
+            SceneDb.ObjAttachMode[g]=0;
+            SceneDb.SetAttachTo(o,actor);SceneDb.SetAttachPart(o,gp);
+            SceneDb.ObjAttachMode[o]=0;
+            SceneDb.ObjScale[g]=2;
+            SceneDb.ObjWorld[g]=SceneDb.PartWorld[gp]=DbAnim.Build(2,Quaternion.Identity,pos);
+            SceneDb.PartPos[gp]=new Vector3(1,0,0);
+            SceneDb.PartWorld[gp]=DbAnim.Build(1,Quaternion.Identity,SceneDb.PartPos[gp])*SceneDb.ObjWorld[g];
+            SceneDb.ObjPos[o]=SceneDb.PartWorld[gp].Translation;
+            SceneDb.ObjWorld[o]=SceneDb.PartWorld[ip]=DbAnim.Build(1,Quaternion.Identity,SceneDb.ObjPos[o]);
+            SceneDb.PartPos[ip]=new Vector3(0,3,0);
+            SceneDb.PartWorld[ip]=DbAnim.Build(1,Quaternion.Identity,SceneDb.PartPos[ip])*SceneDb.ObjWorld[o];
+            var id=SceneDb.Parts.IdAt(ip);
+            int work=0;
+            if(!DbAnim.TryCommonAnchor(scene,actor,id,ref work,1000,out var sample)||
+                sample.Links.Length!=5||sample.Links[1].Kind!=CommonAnchorLinkKind.IndependentRider||
+                sample.Links[1].Parent!=actor.Value||sample.Links[1].Anchor!=SceneDb.Parts.IdAt(gp).Value||
+                sample.Links[3].Kind!=CommonAnchorLinkKind.GraftedPiece||
+                sample.Relative.Translation!=new Vector3(2,3,0)||sample.Relative.M11!=1)
+                return Fail(log,"common anchor graft and independent scale");
+            work=0;SceneDb.ObjAttachMode[o]=SceneDb.AttachNoOrientation;
+            if(DbAnim.TryCommonAnchor(scene,actor,id,ref work,1000,out _))return Fail(log,"unsupported orientation");
+            SceneDb.ObjAttachMode[o]=0;work=0;
+            if(DbAnim.TryCommonAnchor(scene,actor,id,ref work,1,out _))return Fail(log,"common anchor budget");
+            work=0;
+            if(DbAnim.TryCommonAnchor(scene,actor,id,ref work,1000,out _,
+                ()=>SceneDb.SetAttachPart(o,ap)))return Fail(log,"unmarked anchor replacement");
+            SceneDb.SetAttachPart(o,gp);
+            work=0;
+            if(DbAnim.TryCommonAnchor(scene,actor,id,ref work,1000,out _,
+                ()=>SceneDb.TouchPart(ip,Dirty.Anim)))return Fail(log,"marked anchor observation");
+            SceneDb.SetAttachTo(g,item);work=0;
+            if(DbAnim.TryCommonAnchor(scene,actor,id,ref work,1000,out _))return Fail(log,"attachment cycle");
+            SceneDb.SetAttachTo(g,actor);
+            log.Info("EFP_COMMON_ANCHOR_SELFCHECK_PASS (graft-owned anchor, independent scale, replacement, marked change, mode and cycle refusal, no authorization)");
+            return true;
+        }
+        finally { Fixture.Tear(); }
     }
 
     private static bool SceneMutationCoverage(ExtenderLog log)
