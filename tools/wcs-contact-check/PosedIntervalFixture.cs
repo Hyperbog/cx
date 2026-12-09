@@ -32,6 +32,28 @@ internal static class PosedIntervalFixture
             p=Vector3.Transform(p*2,Quaternion.CreateFromAxisAngle(Vector3.UnitY,t*3.14f))+new Vector3(0,4*t,0);
             Expect(p.Length()<=b,"interior pose enclosure");
         }
+        // A graft inherits the upper anchor scale; a rider's absolute
+        // gain is independent of it, even for a zero-scale anchor.
+        var anchor=new AnimationLinkRange(5,4);
+        Expect(PosedIntervalReference.AttachmentRange(anchor,true,2,out var graft)&&
+            graft.Translation>=5&&graft.Gain>=8&&graft.Gain<8.00001,"graft scale");
+        Expect(PosedIntervalReference.AttachmentRange(anchor,false,2,out var rider)&&
+            rider.Translation==5&&rider.Gain==2,"rider scale reset");
+        Expect(PosedIntervalReference.AttachmentRange(new(5,0),false,2,out rider)&&
+            rider.Gain==2,"no anchor scale division");
+        Expect(!PosedIntervalReference.AttachmentRange(anchor,true,double.NaN,out _),"nonfinite attachment gain");
+        Expect(!PosedIntervalReference.AttachmentRange(new(0,32768),true,2,out _),"attachment overflow");
+        Expect(AnimationTrackRange.Radius(graft,3,out var gr)&&gr>=29,"graft final radius");
+        Expect(AnimationTrackRange.Radius(rider,3,out var rr)&&rr>=11,"rider final radius");
+        for(int i=0;i<=256;i++)
+        {
+            float t=i/256f;
+            Vector3 origin=new(5*t,0,0),v=new(3,0,0);
+            var rot=Quaternion.CreateFromAxisAngle(Vector3.UnitZ,t*6.28f);
+            Expect((origin+Vector3.Transform(v*(8*t),rot)).Length()<=gr&&
+                (origin+Vector3.Transform(v*2,rot)).Length()<=rr,"continuous declared attachment poses");
+        }
+        Console.WriteLine($"EFP_ATTACHMENT_INTERVAL_SELFCHECK_PASS (declared graft and rider bounds, no native authorization)");
         Console.WriteLine($"EFP_POSED_INTERVAL_SELFCHECK_PASS ({n} assertions, declared bounds only, no native authorization)");
     }
 }

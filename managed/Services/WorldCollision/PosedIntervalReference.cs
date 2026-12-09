@@ -57,6 +57,20 @@ internal static class PosedIntervalReference
         radius=r;return true;
     }
 
+    // Anchor origin is preserved by plain attachments. For a graft
+    // gain bounds the child's own scale times rotation norm; multiply
+    // by the anchor gain (which bounds its first-row scale). For an
+    // independent rider gain is its DECLARED absolute world linear gain.
+    // No division by an animated, possibly vanishing anchor scale.
+    internal static bool AttachmentRange(AnimationLinkRange anchor,bool graft,double gain,
+        out AnimationLinkRange result)
+    {
+        result=default;
+        if(!Valid(anchor.Translation)||!Valid(anchor.Gain)||!Valid(gain))return false;
+        if(graft)return AnimationTrackRange.Compose(anchor,new(0,gain),out result);
+        result=new(anchor.Translation,gain);return true;
+    }
+
     // Each influence must already be bounded about ONE actor root.
     // Do not normalize approximate arena weights. For world-space use,
     // the actor translation term must also account for the weight sum.

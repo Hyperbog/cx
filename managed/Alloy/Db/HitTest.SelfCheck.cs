@@ -221,6 +221,49 @@ public static unsafe partial class HitTestCheck
                 sample.Links[3].Kind!=CommonAnchorLinkKind.GraftedPiece||
                 sample.Relative.Translation!=new Vector3(2,3,0)||sample.Relative.M11!=1)
                 return Fail(log,"common anchor graft and independent scale");
+            // Actual rigid arena, rather than the fixture's authored box.
+            int recipe=DrawRecipe.FlagsForCheck(RecipeFlag.None),range=-1;
+            try
+            {
+                range=MeshArena.Acquire(SceneDb.PartMeshDef[ip]!);
+                if(recipe<0||range<0)return Fail(log,"rigid interval resources");
+                DrawRecipe.RangeForCheck(recipe,range);SceneDb.PartRecipe[ip]=recipe;
+                work=0;
+                if(!DbAnim.TryRigidLocalRadius(id,ref work,1000,out var rigid)||
+                    rigid.Radius<1)return Fail(log,"effective rigid radius");
+                var locals=new System.Collections.Generic.Dictionary<uint,PoseRangeLink>
+                {
+                    [SceneDb.Parts.IdAt(ap).Value]=new(actor.Value,SceneDb.Parts.IdAt(ap).Value,0,0,new(0,1)),
+                    [SceneDb.Parts.IdAt(gp).Value]=new(piece.Value,SceneDb.Parts.IdAt(gp).Value,0,0,new(1,1)),
+                    [id.Value]=new(item.Value,id.Value,0,0,new(3,1))
+                };
+                var scales=new System.Collections.Generic.Dictionary<uint,DeclaredAttachmentRange>
+                {
+                    [piece.Value]=new(piece.Value,actor.Value,SceneDb.Parts.IdAt(ap).Value,0,true,2),
+                    [item.Value]=new(item.Value,actor.Value,SceneDb.Parts.IdAt(gp).Value,0,false,1)
+                };
+                if(!DbAnim.TryDeclaredAnchorRadius(actor,sample,rigid.Radius,1,locals,scales,
+                    ref work,1000,out double bound)||bound<5+rigid.Radius||bound>5+rigid.Radius+.00001)
+                    return Fail(log,"declared independent scale reset");
+                var bone=new SkinInfluenceChain(0,item.Value,new[]{id.Value},Matrix4x4.Identity,rigid.Radius);
+                if(!DbAnim.TryDeclaredCrossInfluence(actor,bone,sample,1,locals,scales,ref work,1000,out double b)||
+                    b!=bound)return Fail(log,"declared cross owner influence");
+                scales[item.Value]=scales[item.Value] with { Anchor=SceneDb.Parts.IdAt(ap).Value };
+                if(DbAnim.TryDeclaredAnchorRadius(actor,sample,rigid.Radius,1,locals,scales,
+                    ref work,1000,out _))return Fail(log,"stale declared anchor");
+                scales.Clear();
+                if(DbAnim.TryDeclaredAnchorRadius(actor,sample,rigid.Radius,1,locals,scales,
+                    ref work,1000,out _))return Fail(log,"missing continuous attachment range");
+                work=0;
+                if(DbAnim.TryRigidLocalRadius(id,ref work,1,out _))return Fail(log,"rigid range budget");
+                log.Info("EFP_ATTACHMENT_INTERVAL_SCENE_SELFCHECK_PASS (rigid arena, declared graft and rider gains, cross-owner influence, stale and missing refusal)");
+            }
+            finally
+            {
+                SceneDb.PartRecipe[ip]=-1;
+                if(recipe>=0){DrawRecipe.RangeForCheck(recipe,-1);DrawRecipe.ReleaseForCheck(recipe);}
+                if(range>=0)MeshArena.Release(range);
+            }
             work=0;SceneDb.ObjAttachMode[o]=SceneDb.AttachNoOrientation;
             if(DbAnim.TryCommonAnchor(scene,actor,id,ref work,1000,out _))return Fail(log,"unsupported orientation");
             SceneDb.ObjAttachMode[o]=0;work=0;

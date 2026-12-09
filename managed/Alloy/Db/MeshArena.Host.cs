@@ -55,6 +55,34 @@ public static unsafe partial class MeshArena
         }
     }
 
+    // Effective rigid range, all vertices (including lower LOD subsets).
+    // Do not infer rigid geometry from the model's authored bounding box.
+    internal static bool HostRigidRadius(int range,ref int work,int budget,out double radius,out int generation)
+    {
+        radius=0;generation=0;
+        lock(_gate)
+        {
+            if(!Alive(range))return false;
+            ref Range r=ref _ranges[range];
+            if(IsSkinned(r.Format)||r.NV<=0||r.Cnt0<3||r.Cnt0%3!=0)return false;
+            int stride=StrideOf[(int)r.Format];var mirror=_sect[(int)r.Format].Mirror;
+            long at=(long)r.Off0/2;
+            if(r.Base<0||((long)r.Base+r.NV)*stride>mirror.Length||at<0||
+                at+r.Cnt0>_idx.High||at+r.Cnt0>_idx.Mirror.Length)return false;
+            if((long)work+r.NV+r.Cnt0>budget){work=budget;return false;}
+            for(long k=0;k<r.Cnt0;k++){work++;if(_idx.Mirror[at+k]>=r.NV)return false;}
+            double max=0;
+            for(int v=0;v<r.NV;v++)
+            {
+                work++;int o=(r.Base+v)*stride;
+                if(!CX.Services.WorldCollision.PosedIntervalReference.BindRadius(
+                    new Vector3(mirror[o],mirror[o+1],mirror[o+2]),Matrix4x4.Identity,out double d))return false;
+                max=Math.Max(max,d);
+            }
+            radius=max;generation=r.Gen;return true;
+        }
+    }
+
     // Read the effective interleave, not ModelDef.Skin weights (stitching
     // may have replaced them). All vertices enclose every LOD subset.
     internal static bool HostPosedSkinBounds(int range,ReadOnlySpan<Matrix4x4> palette,
