@@ -39,7 +39,22 @@ public static unsafe partial class DbAnim
         var state=named?_named.Bind[p]:null;
         if(named&&(state==null||!ReferenceEquals(state.Def,skin)||state.Bone.Length!=slots||
             state.Bind.Length!=slots||state.Anchor!=SceneDb.ObjAttachPart[own.Index]||
-            state.Root!=root.Index||state.RootGen!=_named.TreeGen[root.Index]))return false;
+            state.Root!=root.Index||state.RootGen!=_named.TreeGen[root.Index]||
+            state.MeshHandle!=id.Value||state.OwnerHandle!=own.Value||state.RootHandle!=root.Value||
+            state.OwnerTreeGen!=_named.TreeGen[own.Index]||
+            state.OwnerRevision!=_attachmentOwnerRevision[own.Index]||
+            state.RootRevision!=_attachmentOwnerRevision[root.Index]||
+            state.BoneHandles.Length!=slots||state.BoneOwners.Length!=slots||state.BoneTreeGens.Length!=slots))return false;
+        if(named)
+        {
+            int anchor=state!.Anchor;
+            uint current=anchor>=0&&SceneDb.Parts.LiveAt(anchor)?SceneDb.Parts.IdAt(anchor).Value:0;
+            if(state.AnchorHandle!=current||(anchor>=0&&current==0))return false;
+        }
+        // A stitched table must correspond to the actual private draw recipe,
+        // not an authored or recycled recipe that happens to use the same slots.
+        if(stitched!=null&&(!_stitch.Held.TryGetValue(p,out var held)||
+            held.Recipe!=recipe||held.Gen!=gen))return false;
         Matrix4x4[]? derived=null;
         if(!named&&skin.BindRotation.Length==0&&
             (!_derivedBind.TryGetValue(skin,out derived)||derived.Length!=slots))return false;
@@ -61,7 +76,13 @@ public static unsafe partial class DbAnim
             int bp=named?state!.Bone[b]:n<0?-1:FindPart(first,count,boneModel,n);
             if(bp<0||!SceneDb.Parts.LiveAt(bp))continue;
             Matrix4x4 bind;
-            if(named)bind=state!.Bind[b];
+            if(named)
+            {
+                var bo=SceneDb.PartObj[bp];
+                if(!SceneDb.Objects.Valid(bo)||state!.BoneHandles[b]!=SceneDb.Parts.IdAt(bp).Value||
+                    state.BoneOwners[b]!=bo.Value||state.BoneTreeGens[b]!=_named.TreeGen[bo.Index])continue;
+                bind=state.Bind[b];
+            }
             else if(derived!=null)
             {
                 // The renderer uses identity on an unresolved derived bind.
@@ -103,7 +124,7 @@ public static unsafe partial class DbAnim
         }
         if(chains.Count==0||!SceneDb.Parts.Valid(id)||SceneDb.PartRecipe[p]!=recipe||
             !DrawRecipe.Held(recipe)||DrawRecipe.Gen(recipe)!=gen||DrawRecipe.Range(recipe)!=range||
-            SceneDb.PartBoneBase[p]!=at)return false;
+            SceneDb.PartBoneBase[p]!=at||!ReferenceEquals(stitched,StitchSkin(p)))return false;
         bool published=AlloyRenderer.DbPublishedSkinMatches(at,stage);
         result=new(chains.ToArray(),stitched!=null,published,rangeGen,weightUpper);return true;
     }

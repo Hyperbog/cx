@@ -21,6 +21,15 @@ public static unsafe partial class DbAnim
         public int Anchor = -2, Root = -1, RootGen = -1;
         public int[] Bone = Array.Empty<int>();
         public Matrix4x4[] Bind = Array.Empty<Matrix4x4>();
+#if CX_CONTACT_CAPTURE
+        // Readback provenance only. The renderer's cache policy is unchanged.
+        public uint MeshHandle, OwnerHandle, RootHandle, AnchorHandle;
+        public int OwnerTreeGen;
+        public long OwnerRevision, RootRevision;
+        public uint[] BoneHandles = Array.Empty<uint>();
+        public uint[] BoneOwners = Array.Empty<uint>();
+        public int[] BoneTreeGens = Array.Empty<int>();
+#endif
     }
 
     /// <summary>The named-bone layer's state: per part the resolved bone table (released by
@@ -85,6 +94,19 @@ public static unsafe partial class DbAnim
         st.Anchor = anchor;
         st.Root = root.Index;
         st.RootGen = gen;
+#if CX_CONTACT_CAPTURE
+        st.MeshHandle=SceneDb.Parts.IdAt(part).Value;
+        st.OwnerHandle=obj.Value;
+        st.RootHandle=root.Value;
+        st.AnchorHandle=anchor>=0&&SceneDb.Parts.LiveAt(anchor)?SceneDb.Parts.IdAt(anchor).Value:0;
+        st.OwnerTreeGen=_named.TreeGen[obj.Index];
+        st.OwnerRevision=_attachmentOwnerRevision[obj.Index];
+        st.RootRevision=_attachmentOwnerRevision[root.Index];
+        if(st.BoneHandles.Length!=slots)
+        {
+            st.BoneHandles=new uint[slots];st.BoneOwners=new uint[slots];st.BoneTreeGens=new int[slots];
+        }
+#endif
         for (int b = 0; b < slots; b++)
         {
             string name = b < skin.BoneNames.Length ? skin.BoneNames[b] : string.Empty;
@@ -101,6 +123,19 @@ public static unsafe partial class DbAnim
             }
             st.Bone[b] = bp;
             st.Bind[b] = bind;
+#if CX_CONTACT_CAPTURE
+            st.BoneHandles[b]=0;st.BoneOwners[b]=0;st.BoneTreeGens[b]=-1;
+            if(bp>=0&&SceneDb.Parts.LiveAt(bp))
+            {
+                var owner=SceneDb.PartObj[bp];
+                if(SceneDb.Objects.Valid(owner))
+                {
+                    st.BoneHandles[b]=SceneDb.Parts.IdAt(bp).Value;
+                    st.BoneOwners[b]=owner.Value;
+                    st.BoneTreeGens[b]=_named.TreeGen[owner.Index];
+                }
+            }
+#endif
             if (bp < 0 && name.Length != 0) NamedLost(part, name);
         }
         _named.Bind[part] = st;
