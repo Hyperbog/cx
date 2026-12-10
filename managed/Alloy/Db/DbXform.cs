@@ -148,6 +148,9 @@ public static unsafe partial class DbAnim
         if (_vt[i]) ObjectBridge.ObjectVisualAdjust?.Invoke(SceneDb.Objects.IdAt(i), ref pos, ref rot, ref scale, out lerping);
         _vtLerp[i] = lerping;
         SceneDb.ObjWorld[i] = Build(scale * attach, rot, pos);
+#if CX_CONTACT_CAPTURE
+        NoteAttachmentCompose(i,attach,scale,lerping);
+#endif
         if (!(attach > 1e-3f) && Grafted(i)) VanishedGraft(i, attach);
         Sphere(i);
         int first = SceneDb.ObjPartFirst[i], n = SceneDb.ObjPartCount[i];

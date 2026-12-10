@@ -245,6 +245,9 @@ public sealed unsafe partial class ObjectSlots
         ch[type] = scale;
         float final = ch[0] * ch[1];
         new Gob(shell).ScaleBase = final;
+#if CX_CONTACT_CAPTURE
+        DbAnim.BumpAttachmentRevision(id.Index);
+#endif
         SceneDb.ObjScale[id.Index] = final;
         SceneDb.ObjSeamScaleMode[id.Index] = (byte)type;
         SceneDb.Touch(id, Dirty.Xform);

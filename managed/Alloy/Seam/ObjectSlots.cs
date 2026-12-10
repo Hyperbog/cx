@@ -986,6 +986,9 @@ public sealed unsafe partial class ObjectSlots : ISeamProvider
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Flag(DbId id, SeamFlag f, bool on)
     {
+#if CX_CONTACT_CAPTURE
+        if((f&SeamFlag.Composed)!=0) DbAnim.BumpAttachmentRevision(id.Index);
+#endif
         if (on) SceneDb.ObjSeamFlags[id.Index] |= (uint)f;
         else SceneDb.ObjSeamFlags[id.Index] &= ~(uint)f;
     }

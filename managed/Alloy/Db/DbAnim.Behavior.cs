@@ -39,6 +39,9 @@ public static unsafe partial class DbAnim
         int i = obj.Index;
         // A different behaviour has not solved yet, so the attach snap places the object until it does.
         if (_behavior[i] != behavior) _behaveRan[i] = false;
+#if CX_CONTACT_CAPTURE
+        BumpAttachmentRevision(i);
+#endif
         _behavior[i] = behavior;
         Moved(i);
         // An attach behaviour the game built itself (GuiAurAttachToObject) makes this a rider of its target, which
@@ -124,6 +127,9 @@ public static unsafe partial class DbAnim
         nint beh = _behavior[obj.Index];
         if (beh == 0) return true;
         if (depth >= MaxDepth) return true;
+#if CX_CONTACT_CAPTURE
+        if(SceneDb.ObjKindOf[obj.Index]==ObjKind.Model&&SceneDb.Scenes.Valid(SceneDb.ObjScene[obj.Index])&&SceneDb.SceneIsWorld[SceneDb.ObjScene[obj.Index].Index]) BumpAttachmentRevision(obj.Index);
+#endif
         _behaveRan[obj.Index] = true;
 
         DbBehaviorKind kind = Kind(beh);

@@ -442,6 +442,9 @@ public static unsafe partial class DbAnim
         }
         if (_visScaleRate[i] > 0f)
         {
+#if CX_CONTACT_CAPTURE
+            BumpAttachmentRevision(i);
+#endif
             float s = _visScale[i], t = _visScaleTo[i], step = _visScaleRate[i] * dt;
             _visScale[i] = MathF.Abs(t - s) <= step ? t : s + MathF.CopySign(step, t - s);
             if (_visScale[i] == t) _visScaleRate[i] = 0f;
@@ -511,6 +514,9 @@ public static unsafe partial class DbAnim
         // EVERY per-object column, because this index may be a recycled one: a leftover LOD level makes the
         // feed refuse every part of the new object (an INVISIBLE object with no error anywhere), and a
         // leftover compose stamp or placement makes its first matrix a stale one.
+#if CX_CONTACT_CAPTURE
+        BumpAttachmentRevision(i);
+#endif
         _flags[i] = ObjAnim.Animating | ObjAnim.Seated;
         _addIn[i] = null;
         _speed[i] = 1f; _speedTo[i] = 1f; _speedRate[i] = 0f;
@@ -542,6 +548,9 @@ public static unsafe partial class DbAnim
         int i = obj.Index;
         // FIRST, while the record and the facade are both still readable: the death edge. Gob::~Gob raises
         // "Dying" before it tears anything down, and an object attached to this one may have to go with it.
+#if CX_CONTACT_CAPTURE
+        BumpAttachmentRevision(i);
+#endif
         ObjectDying(obj);
         if (!SceneDb.Objects.Valid(obj)) return;
         ClearQueue(i);
@@ -568,6 +577,9 @@ public static unsafe partial class DbAnim
         int i = obj.Index;
 #if CX_CAMERA_MOTION_REVIEW
         BumpTemporalRun(i);
+#endif
+#if CX_CONTACT_CAPTURE
+        BumpAttachmentRevision(i);
 #endif
         // The part range is re-tenanted, so everything keyed on a PART index has to go with it: a dynamic
         // vertex buffer sized for the old mesh, its arena range and recipe, and the bone slots. A re-equip
@@ -609,6 +621,9 @@ public static unsafe partial class DbAnim
             if (name == null) continue;   // attached to the root, or to a part whose node had no name
             int now = CX.Alloy.Seam.ObjectSlots.PartByName(parent, name);
             if (now == SceneDb.ObjAttachPart[c]) continue;
+#if CX_CONTACT_CAPTURE
+            BumpAttachmentRevision(c);
+#endif
             SceneDb.ObjAttachPart[c] = now;
             _reanchored++;
             SceneDb.Objects.Mark(c, Dirty.Xform);
@@ -635,6 +650,9 @@ public static unsafe partial class DbAnim
     {
         if (!SceneDb.Objects.Valid(obj)) return;
         int i = obj.Index;
+#if CX_CONTACT_CAPTURE
+        BumpAttachmentRevision(i);
+#endif
         _visScaleTo[i] = scale;
         if (over > 0f) _visScaleRate[i] = MathF.Abs(scale - _visScale[i]) / over;
         else { _visScale[i] = scale; _visScaleRate[i] = 0f; Moved(i); }

@@ -363,6 +363,9 @@ public static partial class SceneDb
     /// and everything riding it (<see cref="ObjRunRoot"/>).</summary>
     public static void SetAttachTo(int child, DbId parent)
     {
+#if CX_CONTACT_CAPTURE
+        DbAnim.BumpAttachmentRevision(child);
+#endif
         ObjAttachTo[child] = parent;
         LinkRider(child, parent);
         DbId root = !Objects.Valid(parent) ? Objects.IdAt(child)
@@ -387,6 +390,9 @@ public static partial class SceneDb
     /// attach order is kept); null unlinks.</summary>
     public static void LinkRider(int child, DbId parent)
     {
+#if CX_CONTACT_CAPTURE
+        if(_kidParent[child]!=parent) DbAnim.BumpAttachmentRevision(child);
+#endif
         _kidParent[child] = parent;
         int was = _kidOf[child] - 1, now = parent.IsNull ? -1 : parent.Index;
         if (was == now) return;
@@ -418,6 +424,9 @@ public static partial class SceneDb
     /// node's name with it. The one writer of <see cref="ObjAttachPart"/> that is not a detach.</summary>
     public static void SetAttachPart(int child, int part)
     {
+#if CX_CONTACT_CAPTURE
+        DbAnim.BumpAttachmentRevision(child);
+#endif
         ObjAttachPart[child] = part;
         ObjAttachNode[child] = NodeNameOf(part);
     }

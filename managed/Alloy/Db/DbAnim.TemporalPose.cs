@@ -32,6 +32,7 @@ public static unsafe partial class DbAnim
             Math.Min(prior.Attempts+1,2):1;
         _temporalPose[i]=new(obj.Value,scene.Value,frame,thread,begin,0,attempts,TemporalWriters(i));
         _temporalRun[i]=new(obj.Value,begin,ReadRunState(i),default,0);
+        _temporalPose[i]=_temporalPose[i] with { AttachmentRevision=AttachmentRevision };
         return begin;
     }
     private static void EndTemporalPose(DbId obj,long token,bool layer)
@@ -41,18 +42,22 @@ public static unsafe partial class DbAnim
         if(prior.Owner!=obj.Value||prior.Begin!=token||prior.Thread!=Environment.CurrentManagedThreadId||
             prior.Frame!=RenderSnapshot.FrameSeq||prior.Scene!=SceneDb.ObjScene[i].Value)return;
         var run=_temporalRun[i];
+        bool attachStable=AttachmentContinuity.Same(prior.AttachmentRevision,AttachmentRevision);
         bool valid=run.Owner==obj.Value&&run.Token==token&&
             RunIntervalReference.Continuous(run.Before,run.Posed,ReadRunState(i),run.PoseCalls);
         _temporalPose[i]=prior with { End=PoseTemporalClock.Next(),
             RunGeneration=valid?run.Posed.Generation:0,
             Writers=prior.Writers|TemporalWriters(i)|(layer?PoseWriterGap.Layer:PoseWriterGap.None)|
-                (valid?PoseWriterGap.None:PoseWriterGap.RunMutation) };
+                (valid?PoseWriterGap.None:PoseWriterGap.RunMutation)|
+                (attachStable?PoseWriterGap.None:PoseWriterGap.AttachmentMutation) };
     }
     internal static TemporalPoseStamp ReadTemporalPose(DbId obj)
     {
         if(!SceneDb.Objects.Valid(obj))return default;
         var s=_temporalPose[obj.Index];
         if(s.Owner!=obj.Value||s.Scene!=SceneDb.ObjScene[obj.Index].Value)return default;
+        if(!AttachmentContinuity.Same(s.AttachmentRevision,AttachmentRevision))
+            s=s with { Writers=s.Writers|PoseWriterGap.AttachmentMutation };
         var run=_temporalRun[obj.Index];
         if(s.RunGeneration>0&&(!RunIntervalReference.Continuous(run.Before,run.Posed,
             ReadRunState(obj.Index),run.PoseCalls)||run.Token!=s.Begin||run.Owner!=obj.Value))

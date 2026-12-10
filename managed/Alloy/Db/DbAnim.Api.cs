@@ -55,6 +55,9 @@ public static unsafe partial class DbAnim
     public static void SetVisualTransformed(DbId obj)
     {
         if (!SceneDb.Objects.Valid(obj)) return;
+#if CX_CONTACT_CAPTURE
+        BumpAttachmentRevision(obj.Index);
+#endif
         _vt[obj.Index] = true;
         Moved(obj.Index);
     }

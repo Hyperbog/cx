@@ -43,6 +43,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             var key=_coordKey;long input=_coordinated.State.Input;
             _geometryBusy=true;_geometryAttempts++;_nextGeometry=now+500;
             var poseBefore=CX.Alloy.Db.DbAnim.ReadTemporalPose(body);
+            long attachmentBefore=CX.Alloy.Db.DbAnim.AttachmentRevision;
             var before=CX.Alloy.Db.SceneDb.Objects.MarkClock;
             long started=System.Diagnostics.Stopwatch.GetTimestamp();
             long allocated=GC.GetAllocatedBytesForCurrentThread();
@@ -78,13 +79,25 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             // local reference only; no sampled edge becomes a declaration.
             var attachmentRanges=new System.Collections.Generic.Dictionary<uint,CX.Alloy.Db.DeclaredAttachmentRange>();
             int anchorWork=0,anchorTrees=0,anchorRefused=0,boneAnchors=0,boneAnchorRefused=0;
+            int attachmentObserved=0,attachmentRefused=0,attachmentOpaque=0;
             foreach(var part in parts)
             {
                 var id=new CX.Alloy.Db.DbId(part.Part);
                 if(!CX.Alloy.Db.SceneDb.Parts.Valid(id))continue;
                 int p=id.Index;
                 bool anchored=CX.Alloy.Db.DbAnim.TryCommonAnchor(scene,body,id,ref anchorWork,65536,out var partAnchor);
-                if(anchored)anchorTrees++;else anchorRefused++;
+                if(anchored)
+                {
+                    anchorTrees++;
+                    if(CX.Alloy.Db.DbAnim.TryAttachmentDependencies(body,partAnchor,ref anchorWork,65536,
+                        out var deps))
+                    {
+                        attachmentObserved++;
+                        if(!deps.DeclaredScaleCandidate)attachmentOpaque++;
+                    }
+                    else attachmentRefused++;
+                }
+                else anchorRefused++;
                 if(CX.Alloy.Db.SceneDb.PartBoneBase[p]<0)
                 {
                     if(anchored&&CX.Alloy.Db.DbAnim.TryRigidLocalRadius(id,ref rigidWork,262144,out var rigid)&&
@@ -139,7 +152,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 !CurrentCoordinated(actor,area)||_coordKey!=key||
                 _coordinated.State.Input!=input||new CNWCObject(actor).Position!=root)return;
             var poseAfter=CX.Alloy.Db.DbAnim.ReadTemporalPose(body);
-            var association=poseBefore!=poseAfter?TemporalPoseResult.Changed:
+            var association=poseBefore!=poseAfter||!AttachmentContinuity.Same(attachmentBefore,
+                CX.Alloy.Db.DbAnim.AttachmentRevision)?TemporalPoseResult.Changed:
                 _temporal.Associate(key,input,frame,Environment.CurrentManagedThreadId,PoseTemporalClock.Next(),
                     scene.Value,body.Value,root,poseAfter);
             var interval=new ActorMotionReview(ActorMotionContact.Unknown,
@@ -148,7 +162,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             long bytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
             var result=new CoordinatedGeometrySample(frame,revision,parts.Length,sample,interval,ms,bytes);
             if(_coordinated.AttachGeometry(key,input,result)&&_coordRows<CoordLimit)
-                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} declared_skin={declaredSkin} declared_skin_refused={declaredSkinRefused} declared_skin_radius={declaredSkinRadius:F4} declared_work={declaredWork} declared_rigid={declaredRigid} declared_rigid_refused={declaredRigidRefused} declared_rigid_radius={declaredRigidRadius:F4} rigid_work={rigidWork} temporal={association} pose_begin={poseAfter.Begin} pose_end={poseAfter.End} pose_steps={poseAfter.Attempts} pose_writers={poseAfter.Writers} run_generation={poseAfter.RunGeneration} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
+                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} declared_skin={declaredSkin} declared_skin_refused={declaredSkinRefused} declared_skin_radius={declaredSkinRadius:F4} declared_work={declaredWork} declared_rigid={declaredRigid} declared_rigid_refused={declaredRigidRefused} declared_rigid_radius={declaredRigidRadius:F4} rigid_work={rigidWork} temporal={association} pose_begin={poseAfter.Begin} pose_end={poseAfter.End} pose_steps={poseAfter.Attempts} pose_writers={poseAfter.Writers} run_generation={poseAfter.RunGeneration} attachment_revision={poseAfter.AttachmentRevision} attach_observed={attachmentObserved} attach_refused={attachmentRefused} attach_opaque={attachmentOpaque} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
         }
         catch(Exception){/* Observation only. */}
         finally{_geometryBusy=false;}

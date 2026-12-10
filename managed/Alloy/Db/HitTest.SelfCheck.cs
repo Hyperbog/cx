@@ -221,6 +221,20 @@ public static unsafe partial class HitTestCheck
                 sample.Links[3].Kind!=CommonAnchorLinkKind.GraftedPiece||
                 sample.Relative.Translation!=new Vector3(2,3,0)||sample.Relative.M11!=1)
                 return Fail(log,"common anchor graft and independent scale");
+            // Same-value reattachment is a mutation, not proof of lifetime.
+            long revision=DbAnim.AttachmentRevision;
+            SceneDb.SetAttachPart(o,gp);
+            if(AttachmentContinuity.Same(revision,DbAnim.AttachmentRevision))
+                return Fail(log,"attachment same-slot revision");
+            revision=DbAnim.AttachmentRevision;
+            DbAnim.SetVisualScale(actor,1,0);
+            if(AttachmentContinuity.Same(revision,DbAnim.AttachmentRevision))
+                return Fail(log,"visual scale setter revision");
+            revision=DbAnim.AttachmentRevision;
+            SceneDb.SetAttachTo(o,actor);
+            if(AttachmentContinuity.Same(revision,DbAnim.AttachmentRevision))
+                return Fail(log,"attachment parent replay revision");
+            log.Info("EFP_ATTACHMENT_PROVENANCE_SCENE_SELFCHECK_PASS (actual anchor and scale setters, same-value mutation refusal)");
             // Actual rigid arena, rather than the fixture's authored box.
             int recipe=DrawRecipe.FlagsForCheck(RecipeFlag.None),range=-1;
             try

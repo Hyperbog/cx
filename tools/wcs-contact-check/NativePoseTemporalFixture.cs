@@ -10,7 +10,7 @@ internal static class NativePoseTemporalFixture
         void Expect(bool ok,string why){n++;if(!ok)throw new InvalidOperationException("Temporal pose: "+why);}
         var k=new CoordinatedKey(1,2,3,4,5);
         var root=new Vector3(7,8,9);
-        var pose=new TemporalPoseStamp(100,200,10,1,3,4,1,PoseWriterGap.None,1);
+        var pose=new TemporalPoseStamp(100,200,10,1,3,4,1,PoseWriterGap.None,1,1);
         NativePoseTemporalReview r=default;
         TemporalPoseResult Read(TemporalPoseStamp p)=>r.Associate(k,9,10,1,5,200,100,root,p);
         void Begin()=>r.Begin(k,9,10,1,1);
@@ -63,6 +63,12 @@ internal static class NativePoseTemporalFixture
         Expect(!RunIntervalReference.Continuous(start,end with { Time=6 },end with { Time=6 },1),"past clip");
         Expect(!RunIntervalReference.Continuous(start,end with { Time=float.NaN },end with { Time=float.NaN },1),"nonfinite time");
         Expect(!RunIntervalReference.Continuous(start,end with { Count=2 },end with { Count=2 },1),"overlay");
+        Fresh();Expect(Read(pose with { AttachmentRevision=0 })==TemporalPoseResult.UnsupportedWriter,"missing attachment revision");
+        Expect(AttachmentContinuity.Same(12,12),"stable revision");
+        Expect(!AttachmentContinuity.Same(12,13),"attachment ABA revision");
+        Expect(!AttachmentContinuity.Same(0,0),"absent revision");
+        Expect(!AttachmentContinuity.Same(long.MaxValue,long.MaxValue),"saturated revision");
+        Console.WriteLine("EFP_ATTACHMENT_PROVENANCE_SELFCHECK_PASS (revision and temporal refusal)");
         Console.WriteLine("EFP_RUN_INTERVAL_SELFCHECK_PASS (generation, actual pose count, continuity and post-pose refusal)");
         Console.WriteLine($"EFP_NATIVE_POSE_TEMPORAL_SELFCHECK_PASS ({n} assertions, ordered observation only, no authorization)");
     }
