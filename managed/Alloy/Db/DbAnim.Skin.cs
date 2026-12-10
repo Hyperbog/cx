@@ -67,7 +67,7 @@ public static unsafe partial class DbAnim
             }
             SceneDb.PartBoneBase[p] = slot * BoneCount;
 #if CX_CONTACT_CAPTURE
-            AlloyRenderer.NoteDbBoneSolved(slot,SceneDb.Parts.IdAt(p).Value);
+            AlloyRenderer.NoteDbBoneSolved(slot,SceneDb.Parts.IdAt(p).Value,SkinPoseEvidence(obj));
 #endif
             _skinned++;
             SceneDb.TouchPart(p, Dirty.Anim);

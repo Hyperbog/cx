@@ -1,4 +1,4 @@
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
 using System;
 using CX.Services.WorldCollision;
 
@@ -9,6 +9,16 @@ public static unsafe partial class DbAnim
     // Only review builds, only world character steps. No allocations per
     // step; full handle identity rejects recycled object slots.
     private static readonly TemporalPoseStamp[] _temporalPose=new TemporalPoseStamp[SceneDb.MaxObjects];
+    [ThreadStatic] private static TemporalPoseStamp _skinPoseScope;
+    private static CX.Alloy.PalettePoseEvidence SkinPoseEvidence(DbId owner)
+    {
+        var s=_skinPoseScope;
+        if(s.Begin<=0||s.Owner!=owner.Value||s.Scene!=SceneDb.ObjScene[owner.Index].Value||
+            s.Frame!=RenderSnapshot.FrameSeq||s.Thread!=Environment.CurrentManagedThreadId)return default;
+        var run=_temporalRun[owner.Index];
+        if(run.Token!=s.Begin||run.Owner!=owner.Value||run.PoseCalls!=1)return default;
+        return new(s.Owner,s.Scene,s.Frame,s.Thread,s.Begin,PoseTemporalClock.Next(),run.Posed.Generation);
+    }
 
     private static PoseWriterGap TemporalWriters(int i)
     {

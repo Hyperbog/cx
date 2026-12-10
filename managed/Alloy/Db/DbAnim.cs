@@ -277,7 +277,7 @@ public static unsafe partial class DbAnim
         MovedGust(i);
         if (Idle(i)) { _idle++; return true; }
         _animAt[i] = _frame;
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
         long temporalStep=BeginTemporalPose(obj);
 #endif
         _objects++;
@@ -334,9 +334,14 @@ public static unsafe partial class DbAnim
             if (PoseAfter(obj, dt)) Moved(i);
             else if (moved) _flags[i] |= ObjAnim.SkinDue;
         }
-        Finish(obj);
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
+        var previousScope=_skinPoseScope;
+        _skinPoseScope=temporalStep>0?_temporalPose[i]:default;
+        try { Finish(obj); }
+        finally { _skinPoseScope=previousScope; }
         EndTemporalPose(obj,temporalStep,layer);
+#else
+        Finish(obj);
 #endif
         return true;
     }
@@ -433,7 +438,7 @@ public static unsafe partial class DbAnim
     {
         if (_speedRate[i] > 0f)
         {
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
             BumpTemporalRun(i);
 #endif
             float s = _speed[i], t = _speedTo[i], step = _speedRate[i] * dt;
@@ -575,7 +580,7 @@ public static unsafe partial class DbAnim
     {
         if (!SceneDb.Objects.Valid(obj)) return;
         int i = obj.Index;
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
         BumpTemporalRun(i);
 #endif
 #if CX_CONTACT_CAPTURE
@@ -638,7 +643,7 @@ public static unsafe partial class DbAnim
     private static void SetFlag(DbId obj, ObjAnim f, bool on)
     {
         if (!SceneDb.Objects.Valid(obj)) return;
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
         if (((_flags[obj.Index]&f)!=0)!=on) BumpTemporalRun(obj.Index);
 #endif
         if (on) _flags[obj.Index] |= f; else _flags[obj.Index] &= ~f;

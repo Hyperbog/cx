@@ -78,7 +78,7 @@ public static unsafe partial class DbAnim
     {
         int b = _block[i];
         if (b < 0) return;
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
         BumpTemporalRun(i);
 #endif
         for (int k = 0; k < MaxRuns; k++) _rAnim[b * MaxRuns + k] = null;
@@ -102,7 +102,7 @@ public static unsafe partial class DbAnim
     {
         int n = _runN[i];
         if (k < 0 || k >= n) return;
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
         BumpTemporalRun(i);
 #endif
         int b = _block[i] * MaxRuns;
@@ -125,7 +125,7 @@ public static unsafe partial class DbAnim
     private static bool Insert(int i, int k)
     {
         if (TakeBlock(i) < 0) return false;
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
         BumpTemporalRun(i);
 #endif
         int n = _runN[i];
@@ -189,7 +189,7 @@ public static unsafe partial class DbAnim
     {
         if (!SceneDb.Objects.Valid(obj)) return 0;
         int i = obj.Index;
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
         // Even a replay request which ultimately preserves time/weight
         // invalidates the old declaration. Same name is not same run.
         BumpTemporalRun(i);
@@ -331,7 +331,7 @@ public static unsafe partial class DbAnim
         if (k < 0 || k >= _runN[i]) return true;
         int s = Slot(i, k);
         if ((_rFlags[s] & RunFlags.Queued) == 0) return true;
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
         BumpTemporalRun(i);
 #endif
         _rFlags[s] &= ~RunFlags.Queued;
@@ -377,7 +377,7 @@ public static unsafe partial class DbAnim
             float rate = _rRate[s];
             _rPrev[s] = _rTime[s];
             float t = _rTime[s] + dt * rate;
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
             if(!float.IsFinite(t)||t<0f||t>anim.Length||rate<0f||
                 (fl&(RunFlags.FadeOut|RunFlags.Queued|RunFlags.AddIn))!=0||_rBlend[s]!=1f)
                 BumpTemporalRun(i);
@@ -474,7 +474,7 @@ public static unsafe partial class DbAnim
             // The FIELD, not the rate cached at the top: an event fired above may have changed it.
             bool reverse = _rRate[s] < 0f;
             float poseWeight=Weight(i,w);
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
             NoteTemporalRunPose(obj,anim,s,poseWeight);
 #endif
             Pose(obj, anim, s, poseWeight);
@@ -550,7 +550,7 @@ public static unsafe partial class DbAnim
         ModelDef? m = ModelCache.LoadAddInAnimations(resref);
         if (m == null) return 0;
         RemoveAddIn(obj);
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
         BumpTemporalRun(obj.Index);
 #endif
         _addIn[obj.Index] = m;
@@ -562,7 +562,7 @@ public static unsafe partial class DbAnim
         if (!SceneDb.Objects.Valid(obj)) return;
         ModelDef? m = _addIn[obj.Index];
         if (m == null) return;
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
         BumpTemporalRun(obj.Index);
 #endif
         _addIn[obj.Index] = null;

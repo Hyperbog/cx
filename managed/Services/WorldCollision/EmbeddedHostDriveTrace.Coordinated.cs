@@ -48,7 +48,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             long started=System.Diagnostics.Stopwatch.GetTimestamp();
             long allocated=GC.GetAllocatedBytesForCurrentThread();
             var stamp=SceneMutationStamp.Read();
-            var parts=ActorPoseReference.CaptureStable(scene,body,out var gaps);
+            var resourceBefore=new System.Collections.Generic.List<ActorPoseReference.SkinIdentity>();
+            var parts=ActorPoseReference.CaptureStable(scene,body,out var gaps,evidence:resourceBefore);
             if(parts.Length==0||stamp!=SceneMutationStamp.Read())return;
             // Same observed object handles as the pose capture. Read the
             // real run/binding once per owner; equipment's local tree does
@@ -146,9 +147,11 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             if(revision==default||stamp!=SceneMutationStamp.Read())return;
             var scratch=new SpatialTriangle[1024];
             var sample=world.ReviewActorSample(revision,body.Value,parts,gaps,scratch,65536);
-            var recapture=ActorPoseReference.CaptureStable(scene,body,out var afterGaps);
+            var resourceAfter=new System.Collections.Generic.List<ActorPoseReference.SkinIdentity>();
+            var recapture=ActorPoseReference.CaptureStable(scene,body,out var afterGaps,evidence:resourceAfter);
             if(stamp!=SceneMutationStamp.Read()||before!=CX.Alloy.Db.SceneDb.Objects.MarkClock||
                 gaps!=afterGaps||!parts.AsSpan().SequenceEqual(recapture)||
+                !System.Linq.Enumerable.SequenceEqual(resourceBefore,resourceAfter)||
                 !CurrentCoordinated(actor,area)||_coordKey!=key||
                 _coordinated.State.Input!=input||new CNWCObject(actor).Position!=root)return;
             var poseAfter=CX.Alloy.Db.DbAnim.ReadTemporalPose(body);
@@ -156,13 +159,14 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 CX.Alloy.Db.DbAnim.AttachmentRevision)?TemporalPoseResult.Changed:
                 _temporal.Associate(key,input,frame,Environment.CurrentManagedThreadId,PoseTemporalClock.Next(),
                     scene.Value,body.Value,root,poseAfter);
+            var integrated=IntegratedSkinTemporal.Review(association,poseAfter,parts,resourceAfter,gaps);
             var interval=new ActorMotionReview(ActorMotionContact.Unknown,
                 sample.Gaps|GeometryGap.Dynamic|GeometryGap.SceneInventory,0);
             double ms=System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             long bytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
             var result=new CoordinatedGeometrySample(frame,revision,parts.Length,sample,interval,ms,bytes);
             if(_coordinated.AttachGeometry(key,input,result)&&_coordRows<CoordLimit)
-                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} declared_skin={declaredSkin} declared_skin_refused={declaredSkinRefused} declared_skin_radius={declaredSkinRadius:F4} declared_work={declaredWork} declared_rigid={declaredRigid} declared_rigid_refused={declaredRigidRefused} declared_rigid_radius={declaredRigidRadius:F4} rigid_work={rigidWork} temporal={association} pose_begin={poseAfter.Begin} pose_end={poseAfter.End} pose_steps={poseAfter.Attempts} pose_writers={poseAfter.Writers} run_generation={poseAfter.RunGeneration} attachment_revision={poseAfter.AttachmentRevision} attach_observed={attachmentObserved} attach_refused={attachmentRefused} attach_opaque={attachmentOpaque} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
+                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} declared_skin={declaredSkin} declared_skin_refused={declaredSkinRefused} declared_skin_radius={declaredSkinRadius:F4} declared_work={declaredWork} declared_rigid={declaredRigid} declared_rigid_refused={declaredRigidRefused} declared_rigid_radius={declaredRigidRadius:F4} rigid_work={rigidWork} temporal={association} integrated_skin={integrated} pose_begin={poseAfter.Begin} pose_end={poseAfter.End} pose_steps={poseAfter.Attempts} pose_writers={poseAfter.Writers} run_generation={poseAfter.RunGeneration} attachment_revision={poseAfter.AttachmentRevision} attach_observed={attachmentObserved} attach_refused={attachmentRefused} attach_opaque={attachmentOpaque} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
         }
         catch(Exception){/* Observation only. */}
         finally{_geometryBusy=false;}

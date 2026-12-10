@@ -22,7 +22,7 @@ internal static class ActorPoseReference
     // run on the owning game thread. Marked and observed value changes
     // refuse; unobserved mutations/ABA and identical bounds remain gaps.
     internal static ActorPartEnvelope[] CaptureStable(DbId scene,DbId actor,out GeometryGap gaps,
-        Action? between=null)
+        Action? between=null,List<SkinIdentity>? evidence=null)
     {
         var stamp=Stamp();
         var firstIds=new List<SkinIdentity>();
@@ -36,6 +36,7 @@ internal static class ActorPoseReference
             !System.Linq.Enumerable.SequenceEqual(firstIds,secondIds)||
             !System.Linq.Enumerable.SequenceEqual(firstAttachments,secondAttachments))
         {gaps|=other|GeometryGap.Dynamic|GeometryGap.Transform;return Array.Empty<ActorPartEnvelope>();}
+        evidence?.AddRange(firstIds);
         return first;
     }
 

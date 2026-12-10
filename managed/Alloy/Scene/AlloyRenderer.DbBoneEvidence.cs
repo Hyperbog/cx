@@ -7,8 +7,11 @@ namespace CX.Alloy;
 
 // Same-owner-thread observation only. No stage lease or GPU fence.
 // Publication serial counts actual calls, not renderer frame intervals.
+internal readonly record struct PalettePoseEvidence(uint Owner,uint Scene,long Frame,int Thread,
+    long Begin,long Solve,long RunGeneration);
 internal readonly record struct DbBoneEvidence(int Slot,long Allocation,uint Part,long Write,
-    long Publication,long PublishedWrite,long PreviousWrite)
+    long Publication,long PublishedWrite,long PreviousWrite,PalettePoseEvidence Pose=default,
+    PalettePoseEvidence PublishedPose=default,PalettePoseEvidence PreviousPose=default)
 {
     internal bool CurrentPublished=>Allocation>0&&Part!=0&&Write>0&&
         Publication>0&&PublishedWrite==Write&&PreviousWrite>0;
@@ -32,18 +35,19 @@ public sealed unsafe partial class AlloyRenderer
     private static void NoteDbBoneWrite(int slot)
     {
         if(_dbBoneEvidence.TryGetValue(slot,out var e))
-            _dbBoneEvidence[slot]=e with { Part=0,Write=NextDbBoneRevision() };
+            _dbBoneEvidence[slot]=e with { Part=0,Write=NextDbBoneRevision(),Pose=default };
     }
-    internal static void NoteDbBoneSolved(int slot,uint part)
+    internal static void NoteDbBoneSolved(int slot,uint part,PalettePoseEvidence pose=default)
     {
         if(_dbBoneEvidence.TryGetValue(slot,out var e)&&e.Allocation>0&&e.Write>0&&part!=0)
-            _dbBoneEvidence[slot]=e with { Part=part };
+            _dbBoneEvidence[slot]=e with { Part=part,Pose=pose };
     }
     private static void NoteDbBonePublication(int slot,long publication,bool fresh)
     {
         if(!_dbBoneEvidence.TryGetValue(slot,out var e))return;
         _dbBoneEvidence[slot]=e with { Publication=publication,
-            PreviousWrite=fresh?e.Write:e.PublishedWrite,PublishedWrite=e.Write };
+            PreviousWrite=fresh?e.Write:e.PublishedWrite,PublishedWrite=e.Write,
+            PreviousPose=fresh?e.Pose:e.PublishedPose,PublishedPose=e.Pose };
     }
     internal static bool TryDbBoneEvidence(int at,uint part,out DbBoneEvidence e)
     {

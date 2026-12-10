@@ -1,4 +1,4 @@
-#if CX_CAMERA_MOTION_REVIEW
+#if CX_CONTACT_CAPTURE
 using System;
 using CX.Alloy.Mdl;
 using CX.Services.WorldCollision;
