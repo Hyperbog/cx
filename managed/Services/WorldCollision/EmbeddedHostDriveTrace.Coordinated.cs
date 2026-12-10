@@ -10,6 +10,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
 {
     [ThreadStatic] private static CoordinatedDriveReview _coordinated;
     [ThreadStatic] private static CoordinatedKey _coordKey;
+    [ThreadStatic] private static NativePoseTemporalReview _temporal;
     private static int _coordRows;
     private const int CoordLimit=512;
     private static void CoordLog(string detail)
@@ -21,7 +22,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         }
         catch(Exception){/* Observation only. */}
     }
-    private static void RevokeCoordinated(){_coordinated.Revoke();_coordKey=default;}
+    private static void RevokeCoordinated(){_coordinated.Revoke();_coordKey=default;_temporal=default;}
 
     // Cold, bounded readback of the real composed actor and observed world.
     // Executed only from the existing validated render publication boundary.
@@ -41,6 +42,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             if(!CurrentCoordinated(actor,area)||_coordinated.State.Input<=0)return;
             var key=_coordKey;long input=_coordinated.State.Input;
             _geometryBusy=true;_geometryAttempts++;_nextGeometry=now+500;
+            var poseBefore=CX.Alloy.Db.DbAnim.ReadTemporalPose(body);
             var before=CX.Alloy.Db.SceneDb.Objects.MarkClock;
             long started=System.Diagnostics.Stopwatch.GetTimestamp();
             long allocated=GC.GetAllocatedBytesForCurrentThread();
@@ -136,13 +138,17 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 gaps!=afterGaps||!parts.AsSpan().SequenceEqual(recapture)||
                 !CurrentCoordinated(actor,area)||_coordKey!=key||
                 _coordinated.State.Input!=input||new CNWCObject(actor).Position!=root)return;
+            var poseAfter=CX.Alloy.Db.DbAnim.ReadTemporalPose(body);
+            var association=poseBefore!=poseAfter?TemporalPoseResult.Changed:
+                _temporal.Associate(key,input,frame,Environment.CurrentManagedThreadId,PoseTemporalClock.Next(),
+                    scene.Value,body.Value,root,poseAfter);
             var interval=new ActorMotionReview(ActorMotionContact.Unknown,
                 sample.Gaps|GeometryGap.Dynamic|GeometryGap.SceneInventory,0);
             double ms=System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             long bytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
             var result=new CoordinatedGeometrySample(frame,revision,parts.Length,sample,interval,ms,bytes);
             if(_coordinated.AttachGeometry(key,input,result)&&_coordRows<CoordLimit)
-                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} declared_skin={declaredSkin} declared_skin_refused={declaredSkinRefused} declared_skin_radius={declaredSkinRadius:F4} declared_work={declaredWork} declared_rigid={declaredRigid} declared_rigid_refused={declaredRigidRefused} declared_rigid_radius={declaredRigidRadius:F4} rigid_work={rigidWork} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
+                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} declared_skin={declaredSkin} declared_skin_refused={declaredSkinRefused} declared_skin_radius={declaredSkinRadius:F4} declared_work={declaredWork} declared_rigid={declaredRigid} declared_rigid_refused={declaredRigidRefused} declared_rigid_radius={declaredRigidRadius:F4} rigid_work={rigidWork} temporal={association} pose_begin={poseAfter.Begin} pose_end={poseAfter.End} pose_steps={poseAfter.Attempts} pose_writers={poseAfter.Writers} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
         }
         catch(Exception){/* Observation only. */}
         finally{_geometryBusy=false;}
@@ -158,6 +164,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 input.Active?CoordinatedIntent.Active:CoordinatedIntent.Released;
             if(!_coordinated.Input(key,input.Serial,intent)){RevokeCoordinated();return;}
             _coordKey=key;
+            _temporal.Begin(key,input.Serial,CX.Alloy.Db.RenderSnapshot.FrameSeq,
+                Environment.CurrentManagedThreadId,PoseTemporalClock.Next());
             if(_coordRows<CoordLimit)CoordLog($"event=input input={input.Serial} actor={actorId:x8} area={areaId:x8} epoch={epoch} intent={intent} legacy={_coordinated.State.Legacy} blockers={_coordinated.State.Blockers}");
         }
         catch(Exception){RevokeCoordinated();}
@@ -196,6 +204,12 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             if(!CurrentCoordinated(actor,area)){RevokeCoordinated();return;}
             var e=NativeWalkBoundary.Compare(before,prepared,native,final);
             bool desiredEdited=native.Desired!=final.Desired;
+            // The walk can be outside the keyboard call. Never silently
+            // attribute it to the most recent remembered input.
+            if(_client.Actor==actor&&_client.Area==area&&_client.Input.Serial==_coordinated.State.Input)
+                _temporal.Walk(_coordKey,_client.Input.Serial,CX.Alloy.Db.RenderSnapshot.FrameSeq,
+                    Environment.CurrentManagedThreadId,PoseTemporalClock.Next(),final.Actual,e,desiredEdited);
+            else _temporal=default;
             int animation=new CNWCObject(actor).Animation;
             if(_coordinated.Sample(_coordKey,final,animation,e,desiredEdited)&&_coordRows<CoordLimit)
                 CoordLog($"event=walk_readback input={_coordinated.State.Input} phase={_coordinated.State.Phase} evidence={e} desired_edited={desiredEdited} actual={final.Actual} count={final.Count} driving={final.Driving} correction={final.Correction} animation={animation}");

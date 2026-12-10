@@ -277,6 +277,9 @@ public static unsafe partial class DbAnim
         MovedGust(i);
         if (Idle(i)) { _idle++; return true; }
         _animAt[i] = _frame;
+#if CX_CAMERA_MOTION_REVIEW
+        long temporalStep=BeginTemporalPose(obj);
+#endif
         _objects++;
         CensusStep(i);
 
@@ -332,6 +335,9 @@ public static unsafe partial class DbAnim
             else if (moved) _flags[i] |= ObjAnim.SkinDue;
         }
         Finish(obj);
+#if CX_CAMERA_MOTION_REVIEW
+        EndTemporalPose(obj,temporalStep,layer);
+#endif
         return true;
     }
 
