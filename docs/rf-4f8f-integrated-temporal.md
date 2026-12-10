@@ -25,3 +25,12 @@ execution, GPU fence, continuous collision or numerical proof.
 Existing interval remains Unknown and movement guards are unchanged.
 The join is deliberately narrow; attachment and rigid geometry require
 additional interval/producer evidence. Capture-build overhead increases.
+
+## CI correction (run #68)
+
+The standalone wcs-contact-check project links WorldCollision sources
+by wildcard but excludes scene-dependent adapters. IntegratedSkinTemporal
+references ActorPoseReference and the actual DB, so it belongs to the full
+scene project, not the standalone math checker. Exclude this adapter from
+the standalone compile; leave its actual scene fixture and all assertions
+unchanged. The native review build still includes it.
