@@ -31,6 +31,7 @@ public static unsafe partial class DbAnim
         int attempts=prior.Owner==obj.Value&&prior.Frame==frame&&prior.Thread==thread?
             Math.Min(prior.Attempts+1,2):1;
         _temporalPose[i]=new(obj.Value,scene.Value,frame,thread,begin,0,attempts,TemporalWriters(i));
+        _temporalRun[i]=new(obj.Value,begin,ReadRunState(i),default,0);
         return begin;
     }
     private static void EndTemporalPose(DbId obj,long token,bool layer)
@@ -39,14 +40,24 @@ public static unsafe partial class DbAnim
         int i=obj.Index;var prior=_temporalPose[i];
         if(prior.Owner!=obj.Value||prior.Begin!=token||prior.Thread!=Environment.CurrentManagedThreadId||
             prior.Frame!=RenderSnapshot.FrameSeq||prior.Scene!=SceneDb.ObjScene[i].Value)return;
+        var run=_temporalRun[i];
+        bool valid=run.Owner==obj.Value&&run.Token==token&&
+            RunIntervalReference.Continuous(run.Before,run.Posed,ReadRunState(i),run.PoseCalls);
         _temporalPose[i]=prior with { End=PoseTemporalClock.Next(),
-            Writers=prior.Writers|TemporalWriters(i)|(layer?PoseWriterGap.Layer:PoseWriterGap.None) };
+            RunGeneration=valid?run.Posed.Generation:0,
+            Writers=prior.Writers|TemporalWriters(i)|(layer?PoseWriterGap.Layer:PoseWriterGap.None)|
+                (valid?PoseWriterGap.None:PoseWriterGap.RunMutation) };
     }
     internal static TemporalPoseStamp ReadTemporalPose(DbId obj)
     {
         if(!SceneDb.Objects.Valid(obj))return default;
         var s=_temporalPose[obj.Index];
-        return s.Owner==obj.Value&&s.Scene==SceneDb.ObjScene[obj.Index].Value?s:default;
+        if(s.Owner!=obj.Value||s.Scene!=SceneDb.ObjScene[obj.Index].Value)return default;
+        var run=_temporalRun[obj.Index];
+        if(s.RunGeneration>0&&(!RunIntervalReference.Continuous(run.Before,run.Posed,
+            ReadRunState(obj.Index),run.PoseCalls)||run.Token!=s.Begin||run.Owner!=obj.Value))
+            return s with { Writers=s.Writers|PoseWriterGap.RunMutation,RunGeneration=0 };
+        return s;
     }
 }
 #endif

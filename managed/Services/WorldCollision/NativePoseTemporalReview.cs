@@ -5,9 +5,9 @@ using System.Numerics;
 namespace CX.Services.WorldCollision;
 
 [Flags]
-internal enum PoseWriterGap { None=0,RunCount=1,Behavior=2,LookAt=4,Layer=8,Visual=16,Sync=32 }
+internal enum PoseWriterGap { None=0,RunCount=1,Behavior=2,LookAt=4,Layer=8,Visual=16,Sync=32,RunMutation=64 }
 internal readonly record struct TemporalPoseStamp(uint Owner,uint Scene,long Frame,int Thread,
-    long Begin,long End,int Attempts,PoseWriterGap Writers);
+    long Begin,long End,int Attempts,PoseWriterGap Writers,long RunGeneration=0);
 internal enum TemporalPoseResult
 {
     MissingInput,MissingWalk,ConflictingWalk,Identity,Frame,Thread,Order,
@@ -65,7 +65,7 @@ internal struct NativePoseTemporalReview
         if(pose.Frame!=frame)return TemporalPoseResult.Frame;
         if(pose.Thread!=thread)return TemporalPoseResult.Thread;
         if(pose.Attempts!=1)return TemporalPoseResult.PoseRepeated;
-        if(pose.Writers!=PoseWriterGap.None)return TemporalPoseResult.UnsupportedWriter;
+        if(pose.Writers!=PoseWriterGap.None||pose.RunGeneration<=0)return TemporalPoseResult.UnsupportedWriter;
         if(_walk<=_begin||pose.Begin<=_walk||publication<=pose.End)return TemporalPoseResult.Order;
         return TemporalPoseResult.OrderedSample;
     }

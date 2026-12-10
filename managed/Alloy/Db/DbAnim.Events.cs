@@ -34,6 +34,11 @@ public static unsafe partial class DbAnim
             return;
         }
         int i = obj.Index;
+#if CX_CAMERA_MOTION_REVIEW
+        // Native callbacks may change more than the queue. Conservatively
+        // invalidate even when a callback restores the original values.
+        BumpTemporalRun(i);
+#endif
         _eventDepth++;
         try
         {

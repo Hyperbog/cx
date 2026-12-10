@@ -10,7 +10,7 @@ internal static class NativePoseTemporalFixture
         void Expect(bool ok,string why){n++;if(!ok)throw new InvalidOperationException("Temporal pose: "+why);}
         var k=new CoordinatedKey(1,2,3,4,5);
         var root=new Vector3(7,8,9);
-        var pose=new TemporalPoseStamp(100,200,10,1,3,4,1,PoseWriterGap.None);
+        var pose=new TemporalPoseStamp(100,200,10,1,3,4,1,PoseWriterGap.None,1);
         NativePoseTemporalReview r=default;
         TemporalPoseResult Read(TemporalPoseStamp p)=>r.Associate(k,9,10,1,5,200,100,root,p);
         void Begin()=>r.Begin(k,9,10,1,1);
@@ -45,6 +45,25 @@ internal static class NativePoseTemporalFixture
             if(e==WalkBoundaryEvidence.NativeProgress||e==WalkBoundaryEvidence.NativeNoProgress)continue;
             Begin();Walk(e);Expect(Read(pose)==TemporalPoseResult.MovementChanged,"native or legacy discontinuity");
         }
+        Fresh();Expect(Read(pose with { RunGeneration=0 })==TemporalPoseResult.UnsupportedWriter,"unqualified run");
+        var start=new RunIntervalState(10,1,0,1,1,1,0,2,2,5);
+        var end=start with { Previous=2,Time=2.5f };
+        Expect(RunIntervalReference.Continuous(start,end,end,1),"single forward pose");
+        Expect(!RunIntervalReference.Continuous(start,end with { Generation=11 },end,1),"same animation restart");
+        Expect(!RunIntervalReference.Continuous(start,end,end with { Generation=12 },1),"post-pose mutation");
+        Expect(!RunIntervalReference.Continuous(start,end,end with { Time=3 },1),"post-pose time edit");
+        Expect(!RunIntervalReference.Continuous(start,end,end,2),"multiple pose writes");
+        Expect(!RunIntervalReference.Continuous(start,end,end,0),"missing pose write");
+        Expect(!RunIntervalReference.Continuous(start,end with { Previous=1 },end,1),"previous time mismatch");
+        Expect(!RunIntervalReference.Continuous(start,end with { Time=1 },end with { Time=1 },1),"wrap or reverse");
+        Expect(!RunIntervalReference.Continuous(start,end with { Rate=2 },end with { Rate=2 },1),"rate mutation");
+        Expect(!RunIntervalReference.Continuous(start,end with { Blend=.5f },end with { Blend=.5f },1),"blend mutation");
+        Expect(!RunIntervalReference.Continuous(start,end with { PositionScale=2 },end with { PositionScale=2 },1),"position scale mutation");
+        Expect(!RunIntervalReference.Continuous(start,end with { Flags=4 },end with { Flags=4 },1),"flag mutation");
+        Expect(!RunIntervalReference.Continuous(start,end with { Time=6 },end with { Time=6 },1),"past clip");
+        Expect(!RunIntervalReference.Continuous(start,end with { Time=float.NaN },end with { Time=float.NaN },1),"nonfinite time");
+        Expect(!RunIntervalReference.Continuous(start,end with { Count=2 },end with { Count=2 },1),"overlay");
+        Console.WriteLine("EFP_RUN_INTERVAL_SELFCHECK_PASS (generation, actual pose count, continuity and post-pose refusal)");
         Console.WriteLine($"EFP_NATIVE_POSE_TEMPORAL_SELFCHECK_PASS ({n} assertions, ordered observation only, no authorization)");
     }
 }

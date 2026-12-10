@@ -433,6 +433,9 @@ public static unsafe partial class DbAnim
     {
         if (_speedRate[i] > 0f)
         {
+#if CX_CAMERA_MOTION_REVIEW
+            BumpTemporalRun(i);
+#endif
             float s = _speed[i], t = _speedTo[i], step = _speedRate[i] * dt;
             _speed[i] = MathF.Abs(t - s) <= step ? t : s + MathF.CopySign(step, t - s);
             if (_speed[i] == t) _speedRate[i] = 0f;
@@ -563,6 +566,9 @@ public static unsafe partial class DbAnim
     {
         if (!SceneDb.Objects.Valid(obj)) return;
         int i = obj.Index;
+#if CX_CAMERA_MOTION_REVIEW
+        BumpTemporalRun(i);
+#endif
         // The part range is re-tenanted, so everything keyed on a PART index has to go with it: a dynamic
         // vertex buffer sized for the old mesh, its arena range and recipe, and the bone slots. A re-equip
         // (a robe for a cloak) is exactly this, and keeping the old buffer is a heap overflow the next time
@@ -617,6 +623,9 @@ public static unsafe partial class DbAnim
     private static void SetFlag(DbId obj, ObjAnim f, bool on)
     {
         if (!SceneDb.Objects.Valid(obj)) return;
+#if CX_CAMERA_MOTION_REVIEW
+        if (((_flags[obj.Index]&f)!=0)!=on) BumpTemporalRun(obj.Index);
+#endif
         if (on) _flags[obj.Index] |= f; else _flags[obj.Index] &= ~f;
     }
 

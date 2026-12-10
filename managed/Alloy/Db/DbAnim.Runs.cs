@@ -78,6 +78,9 @@ public static unsafe partial class DbAnim
     {
         int b = _block[i];
         if (b < 0) return;
+#if CX_CAMERA_MOTION_REVIEW
+        BumpTemporalRun(i);
+#endif
         for (int k = 0; k < MaxRuns; k++) _rAnim[b * MaxRuns + k] = null;
         _blockFree[b] = _blockHead;
         _blockHead = b;
@@ -99,6 +102,9 @@ public static unsafe partial class DbAnim
     {
         int n = _runN[i];
         if (k < 0 || k >= n) return;
+#if CX_CAMERA_MOTION_REVIEW
+        BumpTemporalRun(i);
+#endif
         int b = _block[i] * MaxRuns;
         for (int j = k; j < n - 1; j++)
         {
@@ -119,6 +125,9 @@ public static unsafe partial class DbAnim
     private static bool Insert(int i, int k)
     {
         if (TakeBlock(i) < 0) return false;
+#if CX_CAMERA_MOTION_REVIEW
+        BumpTemporalRun(i);
+#endif
         int n = _runN[i];
         if (n >= MaxRuns)
         {
@@ -180,6 +189,11 @@ public static unsafe partial class DbAnim
     {
         if (!SceneDb.Objects.Valid(obj)) return 0;
         int i = obj.Index;
+#if CX_CAMERA_MOTION_REVIEW
+        // Even a replay request which ultimately preserves time/weight
+        // invalidates the old declaration. Same name is not same run.
+        BumpTemporalRun(i);
+#endif
 
         // A null, empty or literal "NULL" name is "stop everything", and it answers 1.
         if (string.IsNullOrEmpty(name) || string.Equals(name, "NULL", StringComparison.OrdinalIgnoreCase))
@@ -317,6 +331,9 @@ public static unsafe partial class DbAnim
         if (k < 0 || k >= _runN[i]) return true;
         int s = Slot(i, k);
         if ((_rFlags[s] & RunFlags.Queued) == 0) return true;
+#if CX_CAMERA_MOTION_REVIEW
+        BumpTemporalRun(i);
+#endif
         _rFlags[s] &= ~RunFlags.Queued;
         Lifecycle(obj, StartPrefix, _rAnim[s]);
         // The object surviving is the caller's contract; the QUEUE may well have been reshaped, which is why
@@ -360,6 +377,11 @@ public static unsafe partial class DbAnim
             float rate = _rRate[s];
             _rPrev[s] = _rTime[s];
             float t = _rTime[s] + dt * rate;
+#if CX_CAMERA_MOTION_REVIEW
+            if(!float.IsFinite(t)||t<0f||t>anim.Length||rate<0f||
+                (fl&(RunFlags.FadeOut|RunFlags.Queued|RunFlags.AddIn))!=0||_rBlend[s]!=1f)
+                BumpTemporalRun(i);
+#endif
             _rTime[s] = t;
             float w = 0f;
 
@@ -451,7 +473,11 @@ public static unsafe partial class DbAnim
 
             // The FIELD, not the rate cached at the top: an event fired above may have changed it.
             bool reverse = _rRate[s] < 0f;
-            Pose(obj, anim, s, Weight(i, w));
+            float poseWeight=Weight(i,w);
+#if CX_CAMERA_MOTION_REVIEW
+            NoteTemporalRunPose(obj,anim,s,poseWeight);
+#endif
+            Pose(obj, anim, s, poseWeight);
             float from = _rPrev[s], to = _rTime[s];
             if (!FireEvents(obj, anim, from, to, reverse)) return false;
             _runs++;
@@ -524,6 +550,9 @@ public static unsafe partial class DbAnim
         ModelDef? m = ModelCache.LoadAddInAnimations(resref);
         if (m == null) return 0;
         RemoveAddIn(obj);
+#if CX_CAMERA_MOTION_REVIEW
+        BumpTemporalRun(obj.Index);
+#endif
         _addIn[obj.Index] = m;
         return 1;
     }
@@ -533,6 +562,9 @@ public static unsafe partial class DbAnim
         if (!SceneDb.Objects.Valid(obj)) return;
         ModelDef? m = _addIn[obj.Index];
         if (m == null) return;
+#if CX_CAMERA_MOTION_REVIEW
+        BumpTemporalRun(obj.Index);
+#endif
         _addIn[obj.Index] = null;
         ModelCache.Release(m);
     }
