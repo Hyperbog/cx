@@ -14,6 +14,11 @@ public static unsafe partial class MeshArena
     /// each index biased by where this range's vertices landed. False = gone or no triangles, nothing appended.
     /// Cold, off the render thread, so it takes the live table under the lock rather than the draw snapshot.</summary>
 #if CX_CONTACT_CAPTURE
+    internal static bool HostRangeMatches(int range,int generation)
+    {
+        lock(_gate)return Alive(range)&&_ranges[range].Gen==generation&&_ranges[range].Refs>0;
+    }
+
     // Read positive influences from the effective arena, including stitched weights.
     // L1 radius in each bone's bind space; mathematical/sample reference only.
     internal static bool HostSkinInfluenceRadii(int range,ReadOnlySpan<Matrix4x4> binds,

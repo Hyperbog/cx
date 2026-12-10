@@ -27,6 +27,9 @@ public sealed unsafe partial class AlloyRenderer
         if (!EnsureDbStage(s + 1)) { DbFreeBone(s); return -1; }
         _dbLive.Add(s);
         _dbFresh.Add(s);
+#if CX_CONTACT_CAPTURE
+        NoteDbBoneAllocation(s);
+#endif
         return s;
     }
 
@@ -40,6 +43,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         // A DbAllocBone slot already has its room; this is the belt, the bounds-checked index the brace.
         EnsureDbStage(slot + 1);
+        #if CX_CONTACT_CAPTURE
+        NoteDbBoneWrite(slot);
+        #endif
         return ref _dbStage.Span[slot];
     }
 
@@ -49,6 +55,9 @@ public sealed unsafe partial class AlloyRenderer
     internal static Span<Matrix4x4> DbBoneCell(int at, int count)
     {
         if (at < 0 || count <= 0 || !EnsureDbStage(at / BoneCount + 1)) return default;
+        #if CX_CONTACT_CAPTURE
+        NoteDbBoneWrite(at/BoneCount);
+        #endif
         return Cell(_dbStage.Span, at, count);
     }
 
@@ -122,6 +131,9 @@ public sealed unsafe partial class AlloyRenderer
     internal static void DbBonePublish()
     {
         if (_dbStage.Length == 0 || _dbLive.Count == 0) return;
+        #if CX_CONTACT_CAPTURE
+        long publication=NextDbBoneRevision();
+        #endif
         foreach (int slot in _dbLive)
         {
             if (slot < 0 || slot >= _boneTop || slot >= _dbStage.Length || !EnsureBoneSlots(slot + 1)) continue;
@@ -129,9 +141,13 @@ public sealed unsafe partial class AlloyRenderer
             ref BonePalette prev = ref _dbPrev.Span[slot];
             // A FRESH slot's history is its own pose, or a creature's first frame smears from whatever the
             // slot held before it.
-            if (_dbFresh.Remove(slot)) prev = now;
+            bool fresh=_dbFresh.Remove(slot);
+            if (fresh) prev = now;
             _bonePrevStage.Span[slot] = prev;
             _boneStage.Span[slot] = now;
+#if CX_CONTACT_CAPTURE
+            NoteDbBonePublication(slot,publication,fresh);
+#endif
             prev = now;
         }
     }
@@ -143,6 +159,9 @@ public sealed unsafe partial class AlloyRenderer
         if (slot < 0 || slot >= _boneTop || _boneOwner[slot] != DbBoneOwner) return;
         _dbLive.Remove(slot);
         _dbFresh.Remove(slot);
+#if CX_CONTACT_CAPTURE
+        _dbBoneEvidence.Remove(slot);
+#endif
         _boneOwner[slot] = -1;
         if (_boneFreeN < _boneFree.Length) _boneFree[_boneFreeN++] = slot;
     }

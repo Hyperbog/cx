@@ -143,6 +143,17 @@ public static unsafe partial class DbAnim
                 }
                 check.Expect(roots==1&&mids==(p==a?1:2),"two-weight bone and slot identities");
             }
+            AlloyRenderer.DbBonePublish();
+            foreach(int p in new[]{a,b,lone})
+            {
+                work=0;
+                if(!TrySkinInfluenceChains(SceneDb.Parts.IdAt(p),ref work,65536,out var published)||
+                    !published.Published||!published.Palette.CurrentPublished)
+                {
+                    check.Expect(false,$"actual named/stitched CPU publication part={p}");
+                    return false;
+                }
+            }
             // Same matrix and same slot index are insufficient after a
             // tree revision; the old named cache must be rejected.
             TreeBumped(body);

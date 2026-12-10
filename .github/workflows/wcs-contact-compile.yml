@@ -10,7 +10,8 @@ on:
       # WCS depends on the actual animation, scene, mesh and recipe databases.
       # A fixture-only correction in DbAnim must also trigger qualification.
       - 'managed/Alloy/Db/**'
-      - 'managed/Alloy/Scene/AlloyRenderer.DbBones.cs'
+      - 'managed/Alloy/Scene/AlloyRenderer.DbBone*.cs'
+      - 'managed/Alloy/AlloyRenderer.Bones.cs'
       - 'managed/Alloy/Seam/ObjectSlots*.cs'
       - 'managed/cx_managed.csproj'
       - 'tools/wcs-contact-check/**'

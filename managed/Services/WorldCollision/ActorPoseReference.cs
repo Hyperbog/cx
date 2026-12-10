@@ -13,7 +13,7 @@ namespace CX.Services.WorldCollision;
 // attachment role does not imply a weapon, shield or physical obstacle.
 internal static class ActorPoseReference
 {
-    internal readonly record struct SkinIdentity(uint Part,int Recipe,uint RecipeGeneration,int Range,int RangeGeneration,int BoneBase);
+    internal readonly record struct SkinIdentity(uint Part,int Recipe,uint RecipeGeneration,int Range,int RangeGeneration,int BoneBase,DbBoneEvidence Palette);
     private static (long,long,long,long,long,int,long) Stamp()=>(
         SceneDb.Objects.MarkClock,SceneDb.Parts.MarkClock,SceneDb.Scenes.MarkClock,
         SceneDb.Cameras.MarkClock,SceneDb.Tiles.MarkClock,DrawRecipe.ContentSerial,RenderSnapshot.FrameSeq);
@@ -103,7 +103,9 @@ internal static class ActorPoseReference
                     int recipe=SceneDb.PartRecipe[p],at=SceneDb.PartBoneBase[p];
                     uint gen=DrawRecipe.Gen(recipe);
                     var mtr=SceneDb.PartMtr[p];
+                    var partId=SceneDb.Parts.IdAt(p);
                     if(!DrawRecipe.Held(recipe)||(DrawRecipe.Flags(recipe)&RecipeFlag.Skinned)==0||
+                        !AlloyRenderer.TryDbBoneEvidence(at,partId.Value,out var paletteEvidence)||
                         (mtr!=null&&(mtr.ShaderVs.Length!=0||mtr.ShaderFs.Length!=0||mtr.ShaderGs.Length!=0))||
                         !AlloyRenderer.CopyDbSkinPalette(at,palette))
                     {gaps|=GeometryGap.DrawBounds;continue;}
@@ -115,9 +117,11 @@ internal static class ActorPoseReference
                         owner==actor?ActorPartRole.Body:ActorPartRole.Attachment,skinLo,skinHi,out var skinEnvelope))
                     {gaps|=GeometryGap.Malformed;continue;}
                     if(!DrawRecipe.Held(recipe)||DrawRecipe.Gen(recipe)!=gen||
-                        SceneDb.PartRecipe[p]!=recipe||SceneDb.PartBoneBase[p]!=at||DrawRecipe.Range(recipe)!=range)
+                        SceneDb.PartRecipe[p]!=recipe||SceneDb.PartBoneBase[p]!=at||DrawRecipe.Range(recipe)!=range||
+                        !SceneDb.Parts.Valid(partId)||!MeshArena.HostRangeMatches(range,rangeGen)||
+                        !AlloyRenderer.DbBoneEvidenceMatches(at,paletteEvidence,palette))
                     {gaps|=GeometryGap.Transform;continue;}
-                    identities?.Add(new(SceneDb.Parts.IdAt(p).Value,recipe,gen,range,rangeGen,at));
+                    identities?.Add(new(partId.Value,recipe,gen,range,rangeGen,at,paletteEvidence));
                     result.Add(skinEnvelope);continue;
                 }
                 if(mesh==null)

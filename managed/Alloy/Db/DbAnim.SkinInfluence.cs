@@ -6,7 +6,7 @@ using CX.Alloy.Mdl;
 namespace CX.Alloy.Db;
 
 internal readonly record struct SkinInfluenceChain(int Slot,uint Owner,uint[] Parts,Matrix4x4 Bind,double BindRadius);
-internal readonly record struct SkinChainObservation(SkinInfluenceChain[] Chains,bool Stitched,bool Published,int RangeGeneration,double WeightUpper);
+internal readonly record struct SkinChainObservation(SkinInfluenceChain[] Chains,bool Stitched,bool Published,int RangeGeneration,double WeightUpper,DbBoneEvidence Palette);
 
 // Cold sampled provenance, not a lease or continuous collision certificate.
 // Never rebuild a bind, compose an object, allocate a palette or publish one.
@@ -30,7 +30,8 @@ public static unsafe partial class DbAnim
         int slots=skin.BoneNodesAreMap?SlotCount(skin.BoneNodes):skin.BoneNodes.Length;
         if(slots<=0||slots>BoneCount)return false;
         Span<Matrix4x4> stage=stackalloc Matrix4x4[BoneCount];
-        if(!AlloyRenderer.CopyDbSkinPalette(at,stage)||
+        if(!AlloyRenderer.TryDbBoneEvidence(at,id.Value,out var paletteEvidence)||
+            !AlloyRenderer.CopyDbSkinPalette(at,stage)||
             !Matrix4x4.Invert(SceneDb.PartWorld[p],out var meshInv))return false;
         int range=DrawRecipe.Range(recipe);uint gen=DrawRecipe.Gen(recipe);
         var root=TreeRoot(own);
@@ -124,9 +125,11 @@ public static unsafe partial class DbAnim
         }
         if(chains.Count==0||!SceneDb.Parts.Valid(id)||SceneDb.PartRecipe[p]!=recipe||
             !DrawRecipe.Held(recipe)||DrawRecipe.Gen(recipe)!=gen||DrawRecipe.Range(recipe)!=range||
-            SceneDb.PartBoneBase[p]!=at||!ReferenceEquals(stitched,StitchSkin(p)))return false;
-        bool published=AlloyRenderer.DbPublishedSkinMatches(at,stage);
-        result=new(chains.ToArray(),stitched!=null,published,rangeGen,weightUpper);return true;
+            SceneDb.PartBoneBase[p]!=at||!ReferenceEquals(stitched,StitchSkin(p))||
+            !MeshArena.HostRangeMatches(range,rangeGen)||
+            !AlloyRenderer.DbBoneEvidenceMatches(at,paletteEvidence,stage))return false;
+        bool published=paletteEvidence.CurrentPublished&&AlloyRenderer.DbPublishedSkinMatches(at,stage);
+        result=new(chains.ToArray(),stitched!=null,published,rangeGen,weightUpper,paletteEvidence);return true;
     }
 
     private static bool SkinAffine(Matrix4x4 m)=>m.M14==0&&m.M24==0&&m.M34==0&&m.M44==1&&

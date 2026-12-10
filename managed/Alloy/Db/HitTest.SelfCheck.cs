@@ -375,6 +375,7 @@ public static unsafe partial class HitTestCheck
             for(int i=0;i<AlloyRenderer.BoneCount;i++)palette[i]=Matrix4x4.Identity;
             palette[1]=Matrix4x4.CreateTranslation(2,0,0);
             int skinWork=0;var partId=SceneDb.Parts.IdAt(part);
+            AlloyRenderer.NoteDbBoneSolved(slot,partId.Value);
             if(!DbAnim.TrySkinInfluenceChains(partId,ref skinWork,65536,out var chain)||
                 chain.Chains.Length!=1||chain.Chains[0].Slot!=1||
                 chain.Chains[0].Owner!=actor.Value||chain.Chains[0].Parts.Length!=1||
@@ -399,10 +400,58 @@ public static unsafe partial class HitTestCheck
             if(observed.Length!=1||MathF.Abs(observed[0].Center.X-602)>.001f||
                 (gaps&GeometryGap.DrawBounds)!=0||gaps==GeometryGap.None)
                 return Fail(log,"skin mirror sampled bounds");
+            AlloyRenderer.DbBonePublish();
+            skinWork=0;
+            if(!DbAnim.TrySkinInfluenceChains(partId,ref skinWork,65536,out var published)||
+                !published.Published||!published.Palette.CurrentPublished||
+                published.Palette.PreviousWrite!=published.Palette.Write)
+                return Fail(log,"fresh CPU publication and seeded history");
+            // Actual retirement and immediate LIFO allocation of the same slot.
+            var old=published.Palette;
+            AlloyRenderer.DbFreeBone(slot);
+            slot=AlloyRenderer.DbAllocBone();
+            if(slot<0||slot*AlloyRenderer.BoneCount!=SceneDb.PartBoneBase[part])
+                return Fail(log,"actual palette recycle");
+            ref var recycled=ref AlloyRenderer.DbBoneStage(slot);
+            for(int i=0;i<AlloyRenderer.BoneCount;i++)recycled[i]=Matrix4x4.Identity;
+            recycled[1]=Matrix4x4.CreateTranslation(2,0,0);
+            if(AlloyRenderer.TryDbBoneEvidence(SceneDb.PartBoneBase[part],partId.Value,out _))
+                return Fail(log,"unsolved recycled palette");
+            AlloyRenderer.NoteDbBoneSolved(slot,partId.Value);
+            skinWork=0;
+            if(!DbAnim.TrySkinInfluenceChains(partId,ref skinWork,65536,out var fresh)||
+                fresh.Published||fresh.Palette.Allocation==old.Allocation)
+                return Fail(log,"recycled equal matrix must not inherit publication");
+            AlloyRenderer.DbBonePublish();
+            if(!AlloyRenderer.TryDbBoneEvidence(SceneDb.PartBoneBase[part],partId.Value,out var current)||
+                !current.CurrentPublished||current.PreviousWrite!=current.Write||current==old)
+                return Fail(log,"recycled first publication history");
+            // A same-value solve changes write identity, then publishes with
+            // the preceding write as history (not an inferred frame time).
+            ref var same=ref AlloyRenderer.DbBoneStage(slot);
+            same[1]=Matrix4x4.CreateTranslation(2,0,0);
+            AlloyRenderer.NoteDbBoneSolved(slot,partId.Value);
+            if(!AlloyRenderer.TryDbBoneEvidence(SceneDb.PartBoneBase[part],partId.Value,out var pending)||
+                pending.CurrentPublished||pending.Write==current.Write)
+                return Fail(log,"same-value solve is unpublished");
+            AlloyRenderer.DbBonePublish();
+            if(!AlloyRenderer.TryDbBoneEvidence(SceneDb.PartBoneBase[part],partId.Value,out var next)||
+                !next.CurrentPublished||next.PreviousWrite!=current.Write||next.Publication==current.Publication)
+                return Fail(log,"next CPU publication history");
+            var identical=ActorPoseReference.CaptureStable(w.Scene,actor,out var lifeGaps,()=>
+            {
+                ref var equal=ref AlloyRenderer.DbBoneStage(slot);
+                equal[1]=Matrix4x4.CreateTranslation(2,0,0);
+                AlloyRenderer.NoteDbBoneSolved(slot,partId.Value);
+            });
+            if(identical.Length!=0||(lifeGaps&GeometryGap.Transform)==0)
+                return Fail(log,"equal geometry write revision refusal");
+            log.Info("EFP_PALETTE_LIFETIME_SCENE_SELFCHECK_PASS (actual slot recycling, CPU publication, seeded and subsequent history, same-value refusal)");
             var stale=ActorPoseReference.CaptureStable(w.Scene,actor,out var staleGaps,()=>
             {
                 ref var changed=ref AlloyRenderer.DbBoneStage(slot);
                 changed[1]=Matrix4x4.CreateTranslation(3,0,0);
+                AlloyRenderer.NoteDbBoneSolved(slot,partId.Value);
             });
             if(stale.Length!=0||(staleGaps&GeometryGap.Transform)==0)return Fail(log,"unmarked palette recapture");
             skinWork=0;

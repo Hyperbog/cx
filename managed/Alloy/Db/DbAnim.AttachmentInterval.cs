@@ -29,7 +29,8 @@ public static unsafe partial class DbAnim
         int range=DrawRecipe.Range(recipe);uint gen=DrawRecipe.Gen(recipe);
         if(!MeshArena.HostRigidRadius(range,ref work,budget,out double r,out int rg)||
             !SceneDb.Parts.Valid(id)||SceneDb.PartRecipe[p]!=recipe||!DrawRecipe.Held(recipe)||
-            DrawRecipe.Gen(recipe)!=gen||DrawRecipe.Range(recipe)!=range)return false;
+            DrawRecipe.Gen(recipe)!=gen||DrawRecipe.Range(recipe)!=range||
+            !MeshArena.HostRangeMatches(range,rg))return false;
         result=new(id.Value,recipe,gen,range,rg,r);return true;
     }
 
