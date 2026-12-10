@@ -69,8 +69,12 @@ public static unsafe partial class DbAnim
                 work=0;
                 if(!TrySkinInfluenceChains(SceneDb.Parts.IdAt(p),ref work,65536,out var stitched))
                     return false;
-                check.Expect(stitched.Stitched&&stitched.Chains.Length==2&&stitched.WeightUpper>=1,
-                    "actual stitched arena contains both influences");
+                // HealGroup copies the fullest vertex's influence set;
+                // equal counts choose the first (body) vertex. The body's
+                // root is used everywhere; the piece's unshared corner
+                // retains its own mid. Do not expect a union of the inputs.
+                check.Expect(stitched.Stitched&&stitched.Chains.Length==(p==a?1:2)&&stitched.WeightUpper>=1,
+                    $"actual stitched arena influence count part={p} count={stitched.Chains.Length}");
                 bool foundRoot=false,foundMid=false;
                 foreach(var chain in stitched.Chains)
                 {
@@ -88,7 +92,56 @@ public static unsafe partial class DbAnim
                         check.Expect(chain.Parts.Length==2&&chain.Parts[1]==root,"stitched mid chain");
                     }
                 }
-                check.Expect(foundRoot&&foundMid,"both stitched bone identities");
+                check.Expect(foundRoot&&foundMid==(p==b),"representative and unshared bone identities");
+            }
+
+            // Explicit positive two-weight representative. The two shared
+            // body vertices now have root and mid; the other body vertex
+            // remains root. The graft has a derived mid slot for its own
+            // corner and a distinct stated mid slot copied at the seam.
+            var source=ModelSkin(a)!;
+            source.BoneNodes=new[]{0,1,-1};
+            source.BindTranslation[1]=new Vector3(0,0,-1);
+            for(int v=0;v<2;v++)
+            {
+                source.Weights[v]=new Vector4(.5f,.5f,0,0);
+                source.BoneIndices[v*4+1]=1;
+                source.Bones[v]=0x100u;
+                source.Influences[v]=2;
+            }
+            Stitch(body);
+            SkinObject(body);SkinObject(piece);
+            foreach(int p in new[]{a,b})
+            {
+                work=0;
+                if(!TrySkinInfluenceChains(SceneDb.Parts.IdAt(p),ref work,65536,out var rich))
+                {
+                    check.Expect(false,$"two-weight effective arena readback part={p}");
+                    return false;
+                }
+                check.Expect(rich.Stitched&&rich.Chains.Length==(p==a?2:3)&&rich.WeightUpper>=1,
+                    $"two-weight representative slots part={p} count={rich.Chains.Length}");
+                var effective=StitchSkin(p)!;
+                check.Expect(effective.Weights[0]==new Vector4(.5f,.5f,0,0)&&
+                    effective.Weights[1]==new Vector4(.5f,.5f,0,0),"two shared weights retained");
+                int roots=0,mids=0;
+                foreach(var chain in rich.Chains)
+                {
+                    check.Expect(chain.Owner==body.Value&&chain.Parts.Length>0,"two-weight owner");
+                    if(chain.Parts.Length==0)continue;
+                    if(chain.Parts[0]==root)
+                    {
+                        roots++;
+                        check.Expect(chain.Bind==Matrix4x4.CreateTranslation(0,0,.5f),"stated root bind");
+                    }
+                    if(chain.Parts[0]==mid)
+                    {
+                        mids++;
+                        check.Expect(chain.Parts.Length==2&&chain.Parts[1]==root&&
+                            chain.Bind==Matrix4x4.CreateTranslation(0,0,-1),"stated or derived mid bind");
+                    }
+                }
+                check.Expect(roots==1&&mids==(p==a?1:2),"two-weight bone and slot identities");
             }
             // Same matrix and same slot index are insufficient after a
             // tree revision; the old named cache must be rejected.
