@@ -137,6 +137,9 @@ public static unsafe partial class DbAnim
         // nodes to MODEL node indices, which is why the walk below pairs on PartNode and not on a part index.
         ModelCache.AnimBinding bind = ModelCache.Bind(model, anim);
         if (bind.Bound == 0) { _unbound++; return; }
+#if CX_CONTACT_CAPTURE
+        NoteExecutedBinding(obj,anim,model,bind);
+#endif
         int[] inv = Inverse(bind);
         float t = _rTime[s], scale = _rPosScale[s];
         bool wrote = PoseTree(i, model, inv, anim, first, n, t, scale, w);

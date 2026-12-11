@@ -14,9 +14,19 @@ internal readonly record struct AnimationHierarchyObservation(string Clip,float 
 public static unsafe partial class DbAnim
 {
     internal static bool TryAnimationHierarchy(DbId obj,ref int work,int budget,out AnimationHierarchyObservation result)
+        =>TryAnimationHierarchyCore(obj,null,ref work,budget,out result);
+
+    internal static bool TryExecutedAnimationHierarchy(DbId obj,TemporalPoseStamp pose,
+        ref int work,int budget,out AnimationHierarchyObservation result)
+        =>TryAnimationHierarchyCore(obj,pose,ref work,budget,out result);
+
+    private static bool TryAnimationHierarchyCore(DbId obj,TemporalPoseStamp? pose,
+        ref int work,int budget,out AnimationHierarchyObservation result)
     {
         result=default;
         if(!SceneDb.Objects.Valid(obj))return false;
+        TemporalRun executed=default;
+        if(pose is { } expected&&!ExecutedRun(obj,expected,out executed))return false;
         int o=obj.Index,first=SceneDb.ObjPartFirst[o],count=SceneDb.ObjPartCount[o];
         if(_runN[o]!=1||_block[o]<0||_block[o]>=MaxBlocks||first<=0||count<=0||
             count>ActorClearanceReference.MaxParts||(long)first+count>SceneDb.Parts.High||
@@ -29,7 +39,11 @@ public static unsafe partial class DbAnim
             Weight(o,_rBlend[s])!=1f||!float.IsFinite(_rRate[s])||_rRate[s]<0||
             !float.IsFinite(from)||!float.IsFinite(to)||from<0||from>to||to>anim.Length||
             !float.IsFinite(scale)||model.Nodes.Length>4096||anim.Nodes.Length>4096)return false;
-        var bind=ModelCache.Bind(model,anim);
+        if(pose.HasValue)
+        {
+            from=executed.Before.Time;to=executed.Posed.Time;scale=executed.Posed.PositionScale;
+        }
+        var bind=pose.HasValue?executed.Binding!:ModelCache.Bind(model,anim);
         if(bind.Bound==0)return false;
         int[] inv=Inverse(bind);
         Span<AnimationLinkRange> chains=stackalloc AnimationLinkRange[count];
@@ -56,7 +70,13 @@ public static unsafe partial class DbAnim
                 {
                     if(work>=budget)return false;work++;
                     int bit=c.Type==CtlPosition?1:c.Type==CtlOrientation?2:c.Type==CtlScale?4:0;
-                    if(bit==0)continue;
+                    if(bit==0)
+                    {
+                        // A non-transform controller can dispatch an opaque
+                        // channel callback. Strict executed range refuses it.
+                        if(pose.HasValue)return false;
+                        continue;
+                    }
                     if((seen&bit)!=0)return false;seen|=bit;
                     double r;
                     if(bit==2)
@@ -68,6 +88,7 @@ public static unsafe partial class DbAnim
                     else
                     {
                         int width=bit==1?3:1;
+                        if(pose.HasValue&&bit==1&&!c.Bezier&&c.Times.Length>=3&&executed.Curves)return false;
                         if(c.Columns!=width||!AnimationTrackRange.Magnitude(c.Times,c.Values,width,c.Bezier,
                             from,to,bit==1?scale:1f,ref work,budget,out r))return false;
                         if(bit==1)translation=Math.Max(translation,r);else magnitude=Math.Max(magnitude,r);
@@ -85,6 +106,7 @@ public static unsafe partial class DbAnim
             if(!AnimationTrackRange.Compose(up,local,out chains[k]))return false;
             maxT=Math.Max(maxT,chains[k].Translation);maxG=Math.Max(maxG,chains[k].Gain);
         }
+        if(pose is { } final&&(!ExecutedRun(obj,final,out var current)||current!=executed))return false;
         result=new(anim.Name,from,to,count,missing,maxT,maxG,work-initial,links);
         return true;
     }

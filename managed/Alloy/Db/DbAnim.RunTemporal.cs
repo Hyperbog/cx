@@ -1,6 +1,7 @@
 #if CX_CONTACT_CAPTURE
 using System;
 using CX.Alloy.Mdl;
+using CX.Services.Anim;
 using CX.Services.WorldCollision;
 
 namespace CX.Alloy.Db;
@@ -8,7 +9,8 @@ namespace CX.Alloy.Db;
 public static unsafe partial class DbAnim
 {
     private readonly record struct TemporalRun(uint Owner,long Token,RunIntervalState Before,
-        RunIntervalState Posed,int PoseCalls);
+        RunIntervalState Posed,int PoseCalls,AnimDef? Clip=null,ModelDef? Model=null,
+        ModelCache.AnimBinding? Binding=null,bool Curves=false);
     private static readonly TemporalRun[] _temporalRun=new TemporalRun[SceneDb.MaxObjects];
     private static readonly long[] _runGeneration=new long[SceneDb.MaxObjects];
 
@@ -38,7 +40,35 @@ public static unsafe partial class DbAnim
         var state=ReadRunState(i);
         if(state.Generation<=0||s!=Slot(i,0)||!ReferenceEquals(_rAnim[s],anim)||weight!=1f)
             state=default;
-        _temporalRun[i]=t with { Posed=state,PoseCalls=Math.Min(t.PoseCalls+1,2) };
+        _temporalRun[i]=t with { Posed=state,PoseCalls=Math.Min(t.PoseCalls+1,2),
+            Clip=anim,Model=null,Binding=null,Curves=AnimKnobs.Curves.V };
+    }
+
+    // The binding used by Pose itself, not a later lookup by clip name.
+    private static void NoteExecutedBinding(DbId obj,AnimDef anim,ModelDef model,ModelCache.AnimBinding binding)
+    {
+        int i=obj.Index;var t=_temporalRun[i];var s=_temporalPose[i];
+        if(t.Owner!=obj.Value||t.Token!=s.Begin||s.End!=0||s.Owner!=obj.Value||
+            s.Frame!=RenderSnapshot.FrameSeq||s.Thread!=Environment.CurrentManagedThreadId||
+            t.PoseCalls!=1||!ReferenceEquals(t.Clip,anim)||t.Curves!=AnimKnobs.Curves.V)return;
+        _temporalRun[i]=t with { Model=model,Binding=binding };
+    }
+
+    private static bool ExecutedRun(DbId obj,TemporalPoseStamp pose,out TemporalRun run)
+    {
+        run=default;
+        if(!SceneDb.Objects.Valid(obj)||pose.Owner!=obj.Value||pose.Begin<=0||pose.End<=pose.Begin||
+            pose.Attempts!=1||pose.Writers!=PoseWriterGap.None||pose.RunGeneration<=0||
+            pose.Frame!=RenderSnapshot.FrameSeq||pose.Thread!=Environment.CurrentManagedThreadId||
+            ReadTemporalPose(obj)!=pose)return false;
+        int i=obj.Index;var r=_temporalRun[i];
+        if(r.Owner!=obj.Value||r.Token!=pose.Begin||r.Posed.Generation!=pose.RunGeneration||
+            !RunIntervalReference.Continuous(r.Before,r.Posed,ReadRunState(i),r.PoseCalls)||
+            r.Binding==null||r.Clip==null||r.Model==null||r.Curves!=AnimKnobs.Curves.V||
+            !ReferenceEquals(r.Model,SceneDb.ObjModel[i])||
+            !ReferenceEquals(r.Clip,_rAnim[Slot(i,0)])||
+            !ReferenceEquals(r.Binding,ModelCache.Bind(r.Model,r.Clip)))return false;
+        run=r;return true;
     }
 }
 #endif

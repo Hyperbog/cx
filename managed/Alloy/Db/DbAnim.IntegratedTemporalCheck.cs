@@ -18,6 +18,20 @@ public static unsafe partial class DbAnim
         {
             SceneDb.SceneIsWorld[scene.Index]=true;SetSceneGate(scene,true);
             var model=StitchBody(true);model.Anims=Chain().Anims;
+            // Three authored Bezier position keys: the distant third
+            // key is outside the actual .1 -> .15 run interval.
+            model.Anims[0].Nodes[0].Controllers=new[]
+            {
+                new CX.Alloy.Mdl.ControllerTrack { Type= CtlPosition,Columns=3,Bezier=true,
+                    Times=new[]{0f,1f,2f},Values=new float[]{
+                        0,0,0, 0,0,0, 0,0,0,
+                        2,0,0, 0,0,0, 0,0,0,
+                        100,0,0, 0,0,0, 0,0,0}},
+                new CX.Alloy.Mdl.ControllerTrack { Type=CtlOrientation,Columns=4,
+                    Times=new[]{0f},Values=new[]{0f,0f,0f,1f}},
+                new CX.Alloy.Mdl.ControllerTrack { Type=CtlScale,Columns=1,
+                    Times=new[]{0f},Values=new[]{1f}}
+            };
             var mesh=model.Nodes[2].Mesh!;
             // Unique fixture geometry avoids other tests' content refs.
             mesh.Positions[2]=new Vector3(0,1.1234f,0);
@@ -58,6 +72,27 @@ public static unsafe partial class DbAnim
             check.Expect(result==IntegratedSkinResult.StageSample,$"actual stage solve {result} parts={parts.Length} gaps={gaps}");
             if(resources.Count!=1)return false;
             var old=resources[0];
+            int boundWork=0;
+            check.Expect(TryExecutedAnimationHierarchy(actor,pose,ref boundWork,65536,out var hierarchy)&&
+                hierarchy.From==.1f&&hierarchy.To==.1f+.05f&&hierarchy.Links[0].Missing==0&&
+                hierarchy.Links[0].Range.Translation>=2&&hierarchy.Links[0].Range.Translation<2.00001&&
+                hierarchy.MissingChannels>0,"actual interval excludes distant key and retains missing-channel evidence");
+            check.Expect(TryExecutedSkinRange(result,pose,parts,resources,ref boundWork,262144,out var local)&&
+                local.Parts==1&&local.From==.1f&&local.To==.1f+.05f&&local.Radius>=2&&local.Radius<10,
+                "actual local weighted bone-path interval");
+            boundWork=0;
+            check.Expect(!TryExecutedAnimationHierarchy(actor,pose with { RunGeneration=pose.RunGeneration+1 },
+                ref boundWork,65536,out _),"wrong executed generation");
+            boundWork=0;
+            check.Expect(!TryExecutedSkinRange(IntegratedSkinResult.TemporalRefused,pose,parts,resources,
+                ref boundWork,262144,out _),"unassociated interval refusal");
+            // Mid is position-only; a demanded path through it cannot
+            // turn its sampled orientation and scale into declarations.
+            var midId=SceneDb.Parts.IdAt(first+1);
+            var missingPath=new[]{hierarchy.Links[1],hierarchy.Links[0]};
+            boundWork=0;
+            check.Expect(!PosedIntervalReference.PathRadius(1,missingPath,midId.Value,actor.Value,
+                ref boundWork,65536,out _),"missing required path channel refusal");
             AlloyRenderer.DbBonePublish();
             resources.Clear();
             parts=ActorPoseReference.CaptureStable(scene,actor,out gaps,evidence:resources);
@@ -86,7 +121,14 @@ public static unsafe partial class DbAnim
                 $"actual recipe recycle old={published.Recipe} new={recipe}");
             check.Expect(IntegratedSkinTemporal.Review(ordered,pose,parts,resources,gaps)==
                 IntegratedSkinResult.StaleResource,"recycled resource evidence refused");
+            boundWork=0;
+            check.Expect(!TryExecutedSkinRange(IntegratedSkinResult.CpuPublishedSample,pose,parts,resources,
+                ref boundWork,262144,out _),"recycled geometry range refusal");
             PlayAnimationCore(actor,"wave",1f,RunFlags.NoFadeIn,0);
+            boundWork=0;
+            check.Expect(!TryExecutedAnimationHierarchy(actor,pose,ref boundWork,65536,out _),
+                "replayed run interval refusal");
+            if(check.Ok)log.Info("EFP_EXECUTED_ANIMATION_RANGE_SCENE_SELFCHECK_PASS (actual binding and interval, local weighted path, missing channel and recycled resource refusal)");
             check.Expect(IntegratedSkinTemporal.Review(ordered,pose,parts,resources,gaps)==
                 IntegratedSkinResult.TemporalRefused,"same-animation restart invalidates integration");
             if(check.Ok)log.Info("EFP_INTEGRATED_TEMPORAL_SCENE_SELFCHECK_PASS (actual step, stage and CPU publication, real arena and recipe reuse, synthetic walk, no authorization)");
