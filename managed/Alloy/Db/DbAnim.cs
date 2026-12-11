@@ -507,7 +507,13 @@ public static unsafe partial class DbAnim
     /// and reads it back in one breath, got the old corner and a box of the old height.</summary>
     public static void PoseWritten(DbId obj)
     {
-        if (SceneDb.Objects.Valid(obj)) Moved(obj.Index);
+        if (SceneDb.Objects.Valid(obj))
+        {
+#if CX_CONTACT_CAPTURE
+            BumpRigidWriter(obj.Index);
+#endif
+            Moved(obj.Index);
+        }
     }
 
     // ================= state setters (the API's bodies) =================
@@ -558,6 +564,10 @@ public static unsafe partial class DbAnim
 #endif
         ObjectDying(obj);
         if (!SceneDb.Objects.Valid(obj)) return;
+#if CX_CONTACT_CAPTURE
+        _rigidRiderStart[i]=null;
+        BumpRigidWriter(i);
+#endif
         ClearQueue(i);
         LookAtClear(i);
         int first = SceneDb.ObjPartFirst[i], n = SceneDb.ObjPartCount[i];

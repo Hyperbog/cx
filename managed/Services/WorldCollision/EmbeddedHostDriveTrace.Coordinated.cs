@@ -163,13 +163,24 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             int executedWork=0;
             bool executedRange=CX.Alloy.Db.DbAnim.TryExecutedSkinRange(integrated,poseAfter,parts,resourceAfter,
                 ref executedWork,262144,out var executed);
+            int rigidExecutedWork=0,rigidExecuted=0,rigidExecutedRefused=0;
+            double rigidExecutedRadius=0;
+            foreach(var part in parts)
+            {
+                var id=new CX.Alloy.Db.DbId(part.Part);
+                if(!CX.Alloy.Db.SceneDb.Parts.Valid(id)||CX.Alloy.Db.SceneDb.PartBoneBase[id.Index]>=0)continue;
+                if(CX.Alloy.Db.DbAnim.TryExecutedRigidRange(association,poseAfter,id,
+                    ref rigidExecutedWork,262144,out var rigidBound))
+                {rigidExecuted++;rigidExecutedRadius=Math.Max(rigidExecutedRadius,rigidBound.Radius);}
+                else rigidExecutedRefused++;
+            }
             var interval=new ActorMotionReview(ActorMotionContact.Unknown,
                 sample.Gaps|GeometryGap.Dynamic|GeometryGap.SceneInventory,0);
             double ms=System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             long bytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
             var result=new CoordinatedGeometrySample(frame,revision,parts.Length,sample,interval,ms,bytes);
             if(_coordinated.AttachGeometry(key,input,result)&&_coordRows<CoordLimit)
-                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} declared_skin={declaredSkin} declared_skin_refused={declaredSkinRefused} declared_skin_radius={declaredSkinRadius:F4} declared_work={declaredWork} declared_rigid={declaredRigid} declared_rigid_refused={declaredRigidRefused} declared_rigid_radius={declaredRigidRadius:F4} rigid_work={rigidWork} temporal={association} integrated_skin={integrated} executed_range={executedRange} executed_from={executed.From:R} executed_to={executed.To:R} executed_local_radius={executed.Radius:F4} executed_work={executedWork} pose_begin={poseAfter.Begin} pose_end={poseAfter.End} pose_steps={poseAfter.Attempts} pose_writers={poseAfter.Writers} run_generation={poseAfter.RunGeneration} attachment_revision={poseAfter.AttachmentRevision} attach_observed={attachmentObserved} attach_refused={attachmentRefused} attach_opaque={attachmentOpaque} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
+                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} declared_skin={declaredSkin} declared_skin_refused={declaredSkinRefused} declared_skin_radius={declaredSkinRadius:F4} declared_work={declaredWork} declared_rigid={declaredRigid} declared_rigid_refused={declaredRigidRefused} declared_rigid_radius={declaredRigidRadius:F4} rigid_work={rigidWork} temporal={association} integrated_skin={integrated} executed_range={executedRange} executed_from={executed.From:R} executed_to={executed.To:R} executed_local_radius={executed.Radius:F4} executed_work={executedWork} executed_rigid={rigidExecuted} executed_rigid_refused={rigidExecutedRefused} executed_rigid_world_radius={rigidExecutedRadius:F4} executed_rigid_work={rigidExecutedWork} pose_begin={poseAfter.Begin} pose_end={poseAfter.End} pose_steps={poseAfter.Attempts} pose_writers={poseAfter.Writers} run_generation={poseAfter.RunGeneration} attachment_revision={poseAfter.AttachmentRevision} attach_observed={attachmentObserved} attach_refused={attachmentRefused} attach_opaque={attachmentOpaque} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
         }
         catch(Exception){/* Observation only. */}
         finally{_geometryBusy=false;}
