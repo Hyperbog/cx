@@ -84,6 +84,12 @@ public static unsafe partial class DbAnim
             SceneDb.ObjScale[item.Index]=2;SetVisualScale(actor,3,0);
             Moved(actor.Index);ComposeObject(actor);Moved(item.Index);ComposeObject(item);
             if(PlayAnimationCore(actor,"wave",1,RunFlags.NoFadeIn,.1f)==0)return false;
+            // Seed an actual composed old pose outside the new clip hull.
+            // The old palette is solved from that pose, not the new keys.
+            SceneDb.PartPos[af]=new Vector3(20,0,0);
+            Moved(actor.Index);ComposeObject(actor);Moved(item.Index);ComposeObject(item);
+            SkinObject(actor);
+            check.Expect(ArmPoseEndpoints(scene,actor),"arm actual endpoint capture");
             var key=new CoordinatedKey(1,2,3,4,5);long frame=RenderSnapshot.FrameSeq;
             int thread=Environment.CurrentManagedThreadId;
             var review=new NativePoseTemporalReview();
@@ -108,6 +114,16 @@ public static unsafe partial class DbAnim
                 $"mixed inventory {unified} skin={envelope.SkinParts} rigid={envelope.RigidParts} gaps={gaps} parts={parts.Length}");
             check.Expect(envelope.NumericSample&&envelope.SampleRadius>0&&envelope.SampleRadius<=envelope.Radius,
                 $"effective CPU numerical sample {envelope.NumericSample} sample={envelope.SampleRadius:R} clip={envelope.Radius:R}");
+            var endpoints=ReviewPoseEndpoints(association,pose,out var pair);
+            check.Expect(endpoints==PoseEndpointResult.ObservedEndpoints&&pair.Parts==3&&
+                pair.BeforeRadius>20&&pair.BeforeRadius>envelope.Radius&&
+                pair.AfterRadius<=envelope.Radius&&pair.From==.1f&&pair.To==.1f+.05f,
+                $"actual old pose outside clip {endpoints} before={pair.BeforeRadius:R} after={pair.AfterRadius:R} clip={envelope.Radius:R}");
+            check.Expect(ReviewPoseEndpoints(TemporalPoseResult.MissingWalk,pose,out _)==PoseEndpointResult.TemporalRefused,
+                "unassociated endpoint refusal");
+            check.Expect(ReviewPoseEndpoints(association,pose with { Begin=pose.Begin+1 },out _)==PoseEndpointResult.TemporalRefused,
+                "wrong step token refusal");
+            if(check.Ok)log.Info("EFP_ACTUAL_ENDPOINTS_SCENE_SELFCHECK_PASS (pre-step old pose outside clip, effective mixed arena and stage, post-step producer, same geometry identity)");
             int numericWork=0;
             var c=body.Anims[0].Nodes[0].Controllers[0];
             check.Expect(FloatContainment.TrackMagnitude(c.Times,c.Values,3,c.Bezier,.1f,.15f,1,
@@ -147,6 +163,7 @@ public static unsafe partial class DbAnim
                 !=UnifiedEnvelopeResult.ObservedInventory,"unsupported graft refusal");
             SceneDb.ObjSeamFlags[item.Index]&=~(uint)SeamFlag.Composed;
             PoseWritten(item);work=0;
+            check.Expect(ReviewPoseEndpoints(association,pose,out _)==PoseEndpointResult.Changed,"same-value rider writer invalidates endpoint pair");
             check.Expect(TryUnifiedEnvelope(association,pose,parts,resources,gaps,ref work,262144,out _)
                 !=UnifiedEnvelopeResult.ObservedInventory,"stale rider union refusal");
             work=0;
@@ -160,6 +177,7 @@ public static unsafe partial class DbAnim
         }
         finally
         {
+            ResetPoseEndpoints();
             if(sp>=0&&SceneDb.Parts.LiveAt(sp))DrawRecipe.Assign(sp,-1);
             if(recipeS>=0){DrawRecipe.RangeForCheck(recipeS,-1);DrawRecipe.ReleaseForCheck(recipeS);}
             if(sr>=0)MeshArena.Release(sr);

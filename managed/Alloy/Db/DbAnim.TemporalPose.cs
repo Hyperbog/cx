@@ -43,6 +43,7 @@ public static unsafe partial class DbAnim
         _temporalPose[i]=new(obj.Value,scene.Value,frame,thread,begin,0,attempts,TemporalWriters(i));
         _temporalRun[i]=new(obj.Value,begin,ReadRunState(i),default,0);
         _temporalPose[i]=_temporalPose[i] with { AttachmentRevision=AttachmentRevision };
+        BeginEndpointProbe(obj,_temporalPose[i]);
         BeginRigidRiders(obj,begin);
         _envelopeRoot[i]=new(obj.Value,begin,SceneDb.ObjScale[i],_rigidWriter[i]);
         return begin;
@@ -62,6 +63,7 @@ public static unsafe partial class DbAnim
             Writers=prior.Writers|TemporalWriters(i)|(layer?PoseWriterGap.Layer:PoseWriterGap.None)|
                 (valid?PoseWriterGap.None:PoseWriterGap.RunMutation)|
                 (attachStable?PoseWriterGap.None:PoseWriterGap.AttachmentMutation) };
+        EndEndpointProbe(obj,_temporalPose[i]);
     }
     internal static TemporalPoseStamp ReadTemporalPose(DbId obj)
     {

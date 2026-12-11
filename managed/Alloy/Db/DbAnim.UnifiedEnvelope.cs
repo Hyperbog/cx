@@ -19,7 +19,7 @@ public static unsafe partial class DbAnim
     // envelopes. Reject unsupported owner topology and node kinds rather
     // than infer that an omitted mesh is harmless. Cold bounded scan only.
     private static bool EnvelopeInventory(DbId scene,DbId actor,ref int work,int budget,
-        out List<EnvelopePart> expected)
+        out List<EnvelopePart> expected,List<uint>? nodesOut=null)
     {
         expected=new();
         var owners=new HashSet<uint>{actor.Value};
@@ -65,6 +65,7 @@ public static unsafe partial class DbAnim
                 if(!SceneDb.Parts.LiveAt(p)||SceneDb.PartObj[p]!=owner||!ReferenceEquals(SceneDb.PartModel[p],model)||
                     (uint)node>=(uint)n||!nodes.Add(node)||SceneDb.PartMerged[p]||!SceneDb.PartEnabled[p]||
                     (parent!=-1&&(parent<first||parent>=p))||!allParts.Add(SceneDb.Parts.IdAt(p).Value))return false;
+                nodesOut?.Add(SceneDb.Parts.IdAt(p).Value);
                 var nd=model.Nodes[node];var mesh=SceneDb.PartMeshDef[p];
                 if(nd.Kind==NodeKind.Dummy)
                 {
