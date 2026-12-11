@@ -66,19 +66,34 @@ internal static class UnifiedSweepFixture
         Expect(store.Reset(next,new[]{items[0],items[1] with { Triangle=new(new(90),new(90,90,91),new(90,90,92)) }},0),"malformed fixture");
         rev=next;Expect(Run(d).Contact==UnifiedSweepContact.Unknown,"remote malformed refusal");
         next=rev with { Revision=4 };Expect(store.Reset(next,items,0),"restore");rev=next;
-        // Only warmed queries, not DB capture, index construction or
-        // numerical geometry production. Wall time descriptive only.
-        for(int i=0;i<64;i++)Run(d);
+        // Warm the identical timed/validated path. Generated record
+        // equality can lazily initialize generic comparers; compare each
+        // field directly so the fixture does not charge that setup to a
+        // collision query. Keep the whole measured loop allocation check.
+        double Measure()
+        {
+            long t=Stopwatch.GetTimestamp();var result=Run(d);
+            double ms=Stopwatch.GetElapsedTime(t).TotalMilliseconds;
+            if(result.Contact!=baseline.Contact||result.Gaps!=baseline.Gaps||
+                result.QueryKind!=baseline.QueryKind||!result.FirstImpact.Equals(baseline.FirstImpact)||
+                result.Candidates!=baseline.Candidates||result.Work!=baseline.Work)
+                throw new InvalidOperationException("unstable sweep");
+            return ms;
+        }
         var times=new double[128];
+        for(int i=0;i<64;i++)Measure();
+        int firstAllocated=-1;long maxBytes=0;
         long bytes=GC.GetAllocatedBytesForCurrentThread();
         for(int i=0;i<times.Length;i++)
         {
-            long t=Stopwatch.GetTimestamp();var result=Run(d);
-            times[i]=Stopwatch.GetElapsedTime(t).TotalMilliseconds;
-            if(result!=baseline)throw new InvalidOperationException("unstable sweep");
+            long before=GC.GetAllocatedBytesForCurrentThread();
+            times[i]=Measure();
+            long delta=GC.GetAllocatedBytesForCurrentThread()-before;
+            if(delta!=0&&firstAllocated<0)firstAllocated=i;
+            maxBytes=Math.Max(maxBytes,delta);
         }
         bytes=GC.GetAllocatedBytesForCurrentThread()-bytes;
-        Expect(bytes==0,"steady-state bytes "+bytes);
+        Expect(bytes==0&&maxBytes==0,$"steady-state bytes {bytes} first_iteration={firstAllocated} max_iteration_bytes={maxBytes}");
         Expect(baseline.Work<items.Length,"sparse query work below exhaustive triangles");
         Array.Sort(times);
         Console.WriteLine(FormattableString.Invariant($"EFP_UNIFIED_SWEEP_BENCH triangles={items.Length} candidates={baseline.Candidates} work={baseline.Work} samples={times.Length} p50_ms={(times[63]+times[64])/2:F6} p95_ms={times[121]:F6} max_ms={times[^1]:F6} total_bytes={bytes}"));

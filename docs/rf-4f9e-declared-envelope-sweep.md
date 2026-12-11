@@ -27,3 +27,16 @@ no live end-to-end performance claim. Native runtime logs NotDeclared
 and retains interval Unknown. No live root path, complete numerical
 interval, GPU, prior pose, graft/nested attachment or full world
 coverage established. No movement change, package or install.
+
+## Run #75 corrective benchmark qualification
+
+The managed standalone fixture reached its allocation assertion after
+all 240 exhaustive comparisons and preceding refusal checks; 176 bytes
+were observed across the 128-query measured loop. The original warm-up
+called Run alone, whereas measurement introduced generated record equality
+and timing. Lazy generic comparer initialization is a plausible source,
+not established by the log. Warm the exact timed/validated path, compare
+all six result fields explicitly, retain the zero-byte whole-loop assertion,
+and add first allocating iteration and maximum per-iteration allocation
+diagnostics. All original geometry and budget assertions remain. No
+production code or acceptance condition changes. Pending corrective CI.
