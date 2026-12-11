@@ -13,11 +13,15 @@ public static unsafe partial class DbAnim
     private static CX.Alloy.PalettePoseEvidence SkinPoseEvidence(DbId owner)
     {
         var s=_skinPoseScope;
-        if(s.Begin<=0||s.Owner!=owner.Value||s.Scene!=SceneDb.ObjScene[owner.Index].Value||
+        if(s.Begin<=0||!SceneDb.Objects.Valid(owner)||s.Scene!=SceneDb.ObjScene[owner.Index].Value||
             s.Frame!=RenderSnapshot.FrameSeq||s.Thread!=Environment.CurrentManagedThreadId)return default;
-        var run=_temporalRun[owner.Index];
-        if(run.Token!=s.Begin||run.Owner!=owner.Value||run.PoseCalls!=1)return default;
-        return new(s.Owner,s.Scene,s.Frame,s.Thread,s.Begin,PoseTemporalClock.Next(),run.Posed.Generation);
+        var driver=new DbId(s.Owner);
+        if(!SceneDb.Objects.Valid(driver))return default;
+        if(owner!=driver&&!HasEndpointGraft(driver,owner,s.Begin))return default;
+        var run=_temporalRun[driver.Index];
+        if(run.Token!=s.Begin||run.Owner!=driver.Value||run.PoseCalls!=1)return default;
+        return new(owner.Value,s.Scene,s.Frame,s.Thread,s.Begin,PoseTemporalClock.Next(),run.Posed.Generation,
+            owner==driver?0u:driver.Value);
     }
 
     private static PoseWriterGap TemporalWriters(int i)

@@ -19,7 +19,7 @@ public static unsafe partial class DbAnim
     // envelopes. Reject unsupported owner topology and node kinds rather
     // than infer that an omitted mesh is harmless. Cold bounded scan only.
     private static bool EnvelopeInventory(DbId scene,DbId actor,ref int work,int budget,
-        out List<EnvelopePart> expected,List<uint>? nodesOut=null)
+        out List<EnvelopePart> expected,List<uint>? nodesOut=null,bool allowGrafts=false)
     {
         expected=new();
         var owners=new HashSet<uint>{actor.Value};
@@ -31,9 +31,21 @@ public static unsafe partial class DbAnim
             if(!SceneDb.Objects.LiveAt(i)||SceneDb.RiderParent(i)!=actor||
                 SceneDb.ObjAttachTo[i]!=actor||SceneDb.ObjScene[i]!=scene||
                 SceneDb.FirstRider(i)!=0||SceneDb.ObjKindOf[i]!=ObjKind.Model||
-                (SceneDb.ObjSeamFlags[i]&(uint)SeamFlag.Composed)!=0||
+                ((SceneDb.ObjSeamFlags[i]&(uint)SeamFlag.Composed)!=0&&(!allowGrafts||!EndpointPlainGraft(actor,SceneDb.Objects.IdAt(i))))||
                 (SceneDb.HitObjClass[i]&HitTest.ClassEffect)!=0||
                 !owners.Add(SceneDb.Objects.IdAt(i).Value)||owners.Count>17)return false;
+        }
+        if(allowGrafts)
+        {
+            var pieces=new HashSet<uint>();
+            for(var c=SceneDb.ObjSeamAppendHead[a];!c.IsNull;c=SceneDb.ObjSeamAppendNext[c.Index])
+            {
+                if(work>=budget)return false;work++;
+                if(!SceneDb.Objects.Valid(c)||!owners.Contains(c.Value)||!pieces.Add(c.Value)||
+                    pieces.Count>16||!EndpointPlainGraft(actor,c))return false;
+            }
+            foreach(uint o in owners)
+                if(o!=actor.Value&&Grafted(new DbId(o).Index)!=pieces.Contains(o))return false;
         }
         // Cross-check nominal/reverse links, including cross-scene and
         // nested ownership even if the ordinary capture omitted them.
@@ -45,7 +57,7 @@ public static unsafe partial class DbAnim
             if(direct&&!owners.Contains(SceneDb.Objects.IdAt(o).Value))return false;
             if(!direct&&(owners.Contains(SceneDb.ObjAttachTo[o].Value)||
                 owners.Contains(SceneDb.RiderParent(o).Value)))return false;
-            if(GraftRoot(o)==a&&!owners.Contains(SceneDb.Objects.IdAt(o).Value))return false;
+            if((GraftRoot(o)==a||(allowGrafts&&SceneDb.ObjSeamAppendOwner[o]==actor))&&!owners.Contains(SceneDb.Objects.IdAt(o).Value))return false;
         }
         var allParts=new HashSet<uint>();
         // Ascending object and part order matches the scene capture.
@@ -76,7 +88,7 @@ public static unsafe partial class DbAnim
                 if(!skin&&nd.Kind!=NodeKind.TriMesh)return false;
                 if(nd.Mesh==null||(!skin&&mesh==null)||!nd.Mesh.Render||nd.Mesh.WalkMesh||
                     (mesh!=null&&(!mesh.Render||mesh.WalkMesh))||
-                    (skin&&owner!=actor)||expected.Count>=ActorClearanceReference.MaxParts)return false;
+                    (skin&&owner!=actor&&(!allowGrafts||!EndpointPlainGraft(actor,owner)))||expected.Count>=ActorClearanceReference.MaxParts)return false;
                 int r=SceneDb.PartRecipe[p];
                 if(!DrawRecipe.Held(r)||(DrawRecipe.Flags(r)&
                     (RecipeFlag.Dangly|RecipeFlag.AnimMesh|RecipeFlag.Wash|RecipeFlag.Beaming))!=0||

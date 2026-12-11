@@ -8,7 +8,7 @@ namespace CX.Alloy;
 // Same-owner-thread observation only. No stage lease or GPU fence.
 // Publication serial counts actual calls, not renderer frame intervals.
 internal readonly record struct PalettePoseEvidence(uint Owner,uint Scene,long Frame,int Thread,
-    long Begin,long Solve,long RunGeneration);
+    long Begin,long Solve,long RunGeneration,uint Driver=0);
 internal readonly record struct DbBoneEvidence(int Slot,long Allocation,uint Part,long Write,
     long Publication,long PublishedWrite,long PreviousWrite,PalettePoseEvidence Pose=default,
     PalettePoseEvidence PublishedPose=default,PalettePoseEvidence PreviousPose=default)

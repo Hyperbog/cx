@@ -9,14 +9,14 @@ namespace CX.Alloy.Db;
 
 internal enum PoseEndpointResult { NotRequested,Incomplete,TemporalRefused,Changed,ObservedEndpoints }
 internal readonly record struct PoseEndpointObservation(float From,float To,int Parts,
-    Vector3 BeforeRoot,Vector3 AfterRoot,double BeforeRadius,double AfterRadius,int Work);
+    Vector3 BeforeRoot,Vector3 AfterRoot,double BeforeRadius,double AfterRadius,int Work,EndpointForwardObservation Forward=default);
 
 public static unsafe partial class DbAnim
 {
     private const int EndpointBudget=262144,EndpointNodes=256,EndpointSkins=16;
     private readonly record struct EndpointArm(DbId Scene,DbId Actor,long Frame,long Deadline);
     private readonly record struct EndpointNodeKey(uint Part,uint Owner,uint Parent,int Node,ModelDef Model,
-        uint AttachParent,uint Anchor,byte Mode,long Writer,long Run);
+        uint AttachParent,uint Anchor,byte Mode,long Writer,long Run,bool Graft);
     private readonly record struct EndpointNode(EndpointNodeKey Key,Vector3 Pos,Quaternion Rot,float Scale,
         Matrix4x4 World,Matrix4x4 OwnerWorld,float OwnerScale);
     private sealed record EndpointMesh(EnvelopePart Key,int Generation,int BoneBase,DbBoneEvidence Palette,
@@ -40,18 +40,19 @@ public static unsafe partial class DbAnim
         return true;
     }
     internal static void DisarmPoseEndpoints()=>_endpointArm=default;
-    internal static void ResetPoseEndpoints(){_endpointArm=default;_endpointPair=null;}
+    internal static void ResetPoseEndpoints(){_endpointArm=default;_endpointPair=null;_endpointGrafts=null;}
 
     private static void BeginEndpointProbe(DbId actor,TemporalPoseStamp pose)
     {
         if(_endpointArm.Actor!=actor)return;
-        var arm=_endpointArm;_endpointArm=default;_endpointPair=null;
+        var arm=_endpointArm;_endpointArm=default;_endpointPair=null;_endpointGrafts=null;
         if(arm.Scene.Value!=pose.Scene||pose.Frame<arm.Frame||pose.Frame-arm.Frame>2||
             Environment.TickCount64>arm.Deadline)return;
         try
         {
             var sample=CaptureEndpoint(arm.Scene,actor);
             _endpointPair=new(pose,sample,default,null,PoseEndpointResult.Incomplete);
+            if(sample!=null)_endpointGrafts=new();
         }
         catch(Exception){_endpointPair=null;}
     }
@@ -87,7 +88,7 @@ public static unsafe partial class DbAnim
             !float.IsFinite(SceneDb.ObjScale[o]))return false;
         var key=new EndpointNodeKey(id.Value,owner.Value,up<0?0:SceneDb.Parts.IdAt(up).Value,
             SceneDb.PartNode[p],model,SceneDb.ObjAttachTo[o].Value,anchor,SceneDb.ObjAttachMode[o],
-            _rigidWriter[o],_runGeneration[o]);
+            _rigidWriter[o],_runGeneration[o],Grafted(o));
         node=new(key,pos,rot,scale,world,ow,SceneDb.ObjScale[o]);return true;
     }
     private static bool SamePaletteWrite(DbBoneEvidence a,DbBoneEvidence b)=>
@@ -124,7 +125,7 @@ public static unsafe partial class DbAnim
         var stamp=SceneMutationStamp.Read();long attach=AttachmentRevision;
         var root=SceneDb.ObjWorld[actor.Index];
         var ids=new List<uint>();
-        if(!SkinAffine(root)||!EnvelopeInventory(scene,actor,ref work,EndpointBudget,out var expected,ids)||
+        if(!SkinAffine(root)||!EnvelopeInventory(scene,actor,ref work,EndpointBudget,out var expected,ids,allowGrafts:true)||
             ids.Count>EndpointNodes)return null;
         var nodes=new EndpointNode[ids.Count];var meshes=new EndpointMesh[expected.Count];double max=0;
         for(int i=0;i<nodes.Length;i++)
@@ -142,7 +143,7 @@ public static unsafe partial class DbAnim
             {
                 if(++skins>EndpointSkins||!TrySkinInfluenceChains(id,ref work,EndpointBudget,out var s))return null;
                 palette=s.Palette;chains=s.Chains;weight=s.WeightUpper;skinGen=s.RangeGeneration;
-                foreach(var c in chains)if(c.Owner!=actor.Value)return null;
+                foreach(var c in chains)if(c.Owner!=actor.Value&&c.Owner!=e.Owner)return null;
                 matrices=new Matrix4x4[64];
                 if(!AlloyRenderer.CopyDbSkinPalette(at,matrices)||!AlloyRenderer.DbBoneEvidenceMatches(at,palette,matrices))return null;
             }
@@ -164,7 +165,7 @@ public static unsafe partial class DbAnim
     private static bool SameEndpointGeometry(EndpointSample a,EndpointSample b,TemporalPoseStamp pose)
     {
         if(a.Nodes.Length!=b.Nodes.Length||a.Meshes.Length!=b.Meshes.Length)return false;
-        for(int i=0;i<a.Nodes.Length;i++)if(a.Nodes[i].Key!=b.Nodes[i].Key)return false;
+        for(int i=0;i<a.Nodes.Length;i++)if(a.Nodes[i].Key!=b.Nodes[i].Key||a.Nodes[i].OwnerScale!=b.Nodes[i].OwnerScale)return false;
         for(int i=0;i<a.Meshes.Length;i++)
         {
             var x=a.Meshes[i];var y=b.Meshes[i];
@@ -172,14 +173,14 @@ public static unsafe partial class DbAnim
             if(!x.Key.Skin)continue;
             var s=y.Palette.Pose;
             if(x.Palette.Allocation!=y.Palette.Allocation||y.Palette.Write<=x.Palette.Write||
-                s.Owner!=pose.Owner||s.Scene!=pose.Scene||s.Frame!=pose.Frame||s.Thread!=pose.Thread||
+                s.Owner!=y.Key.Owner||s.Driver!=(y.Key.Owner==pose.Owner?0u:pose.Owner)||s.Scene!=pose.Scene||s.Frame!=pose.Frame||s.Thread!=pose.Thread||
                 s.Begin!=pose.Begin||s.Solve<=pose.Begin||s.Solve>=pose.End||s.RunGeneration!=pose.RunGeneration)return false;
         }
         return true;
     }
 
     internal static PoseEndpointResult ReviewPoseEndpoints(TemporalPoseResult association,TemporalPoseStamp pose,
-        out PoseEndpointObservation result)
+        out PoseEndpointObservation result,bool forward=false)
     {
         result=default;
         if(association!=TemporalPoseResult.OrderedSample||!ExecutedRun(new DbId(pose.Owner),pose,out var run))
@@ -202,8 +203,10 @@ public static unsafe partial class DbAnim
                 !SameChains(x,y))return PoseEndpointResult.Changed;
         }
         if(!ExecutedRun(new DbId(pose.Owner),pose,out var final)||final!=run)return PoseEndpointResult.Changed;
+        EndpointForwardObservation bound=default;
+        if(forward)TryEndpointForward(pose,run,a,b,out bound);
         result=new(run.Before.Time,run.Posed.Time,a.Meshes.Length,a.Root.Translation,b.Root.Translation,
-            a.Radius,b.Radius,a.Work+b.Work+current.Work);
+            a.Radius,b.Radius,a.Work+b.Work+current.Work,bound);
         return PoseEndpointResult.ObservedEndpoints;
     }
 }

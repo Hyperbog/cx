@@ -241,6 +241,9 @@ public static unsafe partial class DbAnim
                 SceneDb.Parts.Mark(p, Dirty.Anim);
             }
             if (!wrote) continue;
+#if CX_CONTACT_CAPTURE
+            NoteEndpointGraft(obj,c,bind,under,t,scale,w);
+#endif
             _graftPosed++;
             Moved(ci);
             // The piece is a scene member of its own, so the walk reaches it -- but only the pose above gives

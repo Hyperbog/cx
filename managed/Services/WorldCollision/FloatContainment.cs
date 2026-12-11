@@ -106,6 +106,36 @@ internal static class FloatContainment
         radius=r;return true;
     }
 
+    // L1 affine operator bound (row-vector convention). Each affine
+    // row's absolute sum is bounded by the corresponding real product
+    // sum plus gamma(8) times its absolute terms and underflow allowance.
+    internal static bool AffineMagnitude(Matrix4x4 m,out AnimationLinkRange bound)
+    {
+        bound=default;
+        if(!Affine(m))return false;
+        double Row(float a,float b,float c)=>Up(Up(Math.Abs((double)a)+Math.Abs((double)b))+Math.Abs((double)c));
+        double g=Math.Max(Row(m.M11,m.M12,m.M13),Math.Max(Row(m.M21,m.M22,m.M23),Row(m.M31,m.M32,m.M33)));
+        double t=Row(m.M41,m.M42,m.M43);
+        return AnimationTrackRange.Compose(new(0,1),new(t,g),out bound);
+    }
+    internal static bool RoundedCompose(AnimationLinkRange parent,AnimationLinkRange local,out AnimationLinkRange bound)
+    {
+        bound=default;
+        if(!AnimationTrackRange.Compose(parent,local,out var exact))return false;
+        double Pad(double x)=>Up(Up(x+Up(x*Gamma(8)))+64*Tiny);
+        return AnimationTrackRange.Compose(new(0,1),new(Pad(exact.Translation),Pad(exact.Gain)),out bound);
+    }
+    internal static bool RoundedRadius(AnimationLinkRange world,double local,Vector3 origin,out double radius)
+    {
+        radius=0;
+        if(!AnimationTrackRange.Radius(world,local,out double absolute))return false;
+        // Origin is an exact stored float, no cancellation credit.
+        double o=Up(Up(Math.Abs((double)origin.X)+Math.Abs((double)origin.Y))+Math.Abs((double)origin.Z));
+        double r=Up(Up(Up(absolute+Up(absolute*Gamma(8)))+64*Tiny)+o);
+        if(!double.IsFinite(r)||r>Limit)return false;
+        radius=r;return true;
+    }
+
     // Scalar/vector linear or authored cubic hull with rounded controls.
     // For a rounded in-segment alpha in [0,1], complement error and
     // Bernstein term products/sums have at most 32 relative error factors.

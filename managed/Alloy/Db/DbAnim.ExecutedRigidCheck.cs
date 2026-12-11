@@ -114,11 +114,14 @@ public static unsafe partial class DbAnim
                 $"mixed inventory {unified} skin={envelope.SkinParts} rigid={envelope.RigidParts} gaps={gaps} parts={parts.Length}");
             check.Expect(envelope.NumericSample&&envelope.SampleRadius>0&&envelope.SampleRadius<=envelope.Radius,
                 $"effective CPU numerical sample {envelope.NumericSample} sample={envelope.SampleRadius:R} clip={envelope.Radius:R}");
-            var endpoints=ReviewPoseEndpoints(association,pose,out var pair);
+            var endpoints=ReviewPoseEndpoints(association,pose,out var pair,forward:true);
             check.Expect(endpoints==PoseEndpointResult.ObservedEndpoints&&pair.Parts==3&&
                 pair.BeforeRadius>20&&pair.BeforeRadius>envelope.Radius&&
                 pair.AfterRadius<=envelope.Radius&&pair.From==.1f&&pair.To==.1f+.05f,
                 $"actual old pose outside clip {endpoints} before={pair.BeforeRadius:R} after={pair.AfterRadius:R} clip={envelope.Radius:R}");
+            check.Expect(pair.Forward.RigidParts==1&&pair.Forward.RigidRadius>20&&pair.Forward.GraftSkinParts==0,
+                $"conditional direct rigid range includes old pose {pair.Forward}");
+            if(check.Ok)log.Info("EFP_FORWARD_RIGID_INTERVAL_SCENE_SELFCHECK_PASS (actual old pose, supported scalar/vector and constant-key orientation, rounded hierarchy)");
             check.Expect(ReviewPoseEndpoints(TemporalPoseResult.MissingWalk,pose,out _)==PoseEndpointResult.TemporalRefused,
                 "unassociated endpoint refusal");
             check.Expect(ReviewPoseEndpoints(association,pose with { Begin=pose.Begin+1 },out _)==PoseEndpointResult.TemporalRefused,
