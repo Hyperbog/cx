@@ -13,7 +13,7 @@ public static unsafe partial class DbAnim
     {
         var check=new Checker(log,"ExecutedRigidCheck");
         DbId scene=SceneDb.Scenes.Alloc(),actor=default,item=default;
-        int ar=-1,ir=-1,ap=-1,ip=-1,recipeA=-1,recipeI=-1;
+        int ar=-1,ir=-1,ap=-1,ip=-1,recipeA=-1,recipeI=-1,sr=-1,sp=-1,recipeS=-1;
         try
         {
             SceneDb.SceneIsWorld[scene.Index]=true;SetSceneGate(scene,true);
@@ -28,6 +28,8 @@ public static unsafe partial class DbAnim
                 new ControllerTrack{Type=CtlOrientation,Columns=4,Times=new[]{0f},Values=new[]{0f,0f,0f,1f}},
                 new ControllerTrack{Type=CtlScale,Columns=1,Times=new[]{0f},Values=new[]{scale}}};
             var body=RigidModel();body.Anims=Chain().Anims;
+            body.Nodes[1].Kind=NodeKind.Skin;body.Nodes[1].Skin=MapBone();
+            body.Nodes[1].Mesh=Ring(new Vector3(0,1.3456f,0),Vector3.UnitZ,Vector3.UnitX,1f);
             body.Anims[0].Nodes[0].Controllers=Tracks(2);
             body.Anims[0].Nodes[1].Controllers=Tracks(1);
             body.Anims[0].Nodes[2].Name="askin";body.Anims[0].Nodes[2].Parent=0;
@@ -43,10 +45,14 @@ public static unsafe partial class DbAnim
                 SceneDb.ObjSeamFlags[o]=0;SceneDb.TextOffsetBehavior[o]=0;SceneDb.ObjFacade[o]=0;
                 SceneDb.SetAttachTo(o,default);SceneDb.SetAttachPart(o,-1);
                 SceneDb.PartParent[f+2]=f;
-                for(int p=f;p<f+3;p++){SceneDb.PartRecipe[p]=-1;SceneDb.PartMtr[p]=null;}
+                for(int p=f;p<f+3;p++){SceneDb.PartRecipe[p]=-1;SceneDb.PartMtr[p]=null;SceneDb.PartMeshDef[p]=SceneDb.PartModel[p]!.Nodes[SceneDb.PartNode[p]].Mesh;}
                 ScanTree(o);
             }
-            ap=af+2;ip=inf+2;
+            ap=af+2;ip=inf+2;sp=af+1;
+            sr=MeshArena.Acquire(body.Nodes[1].Mesh!,body.Nodes[1].Skin);
+            recipeS=DrawRecipe.FlagsForCheck(RecipeFlag.Skinned);
+            if(sr<0||recipeS<0)return false;
+            DrawRecipe.RangeForCheck(recipeS,sr);DrawRecipe.Assign(sp,recipeS);
             ar=MeshArena.Acquire(body.Nodes[2].Mesh!);ir=MeshArena.Acquire(equipment.Nodes[2].Mesh!);
             recipeA=DrawRecipe.FlagsForCheck(RecipeFlag.None);recipeI=DrawRecipe.FlagsForCheck(RecipeFlag.None);
             if(ar<0||ir<0||recipeA<0||recipeI<0)return false;
@@ -71,15 +77,53 @@ public static unsafe partial class DbAnim
             bool attached=TryExecutedRigidRange(association,pose,id,ref work,65536,out var b);
             check.Expect(attached&&b.Radius>=2+6*b.Mesh.Radius&&b.Radius<2+6*b.Mesh.Radius+.0001,
                 $"independent scale resets animated anchor gain {attached} radius={b.Radius:R} mesh={b.Mesh.Radius:R}");
+            var resources=new System.Collections.Generic.List<ActorPoseReference.SkinIdentity>();
+            var parts=ActorPoseReference.CaptureStable(scene,actor,out var gaps,evidence:resources);
+            work=0;
+            var unified=TryUnifiedEnvelope(association,pose,parts,resources,gaps,ref work,262144,out var envelope);
+            check.Expect(unified==UnifiedEnvelopeResult.ObservedInventory&&envelope.SkinParts==1&&
+                envelope.RigidParts==2&&envelope.Radius>=b.Radius&&envelope.Radius>=a.Radius,
+                $"mixed inventory {unified} skin={envelope.SkinParts} rigid={envelope.RigidParts} gaps={gaps} parts={parts.Length}");
+            if(parts.Length!=3||resources.Count!=1)return false;
+            work=0;
+            check.Expect(TryUnifiedEnvelope(association,pose,new[]{parts[0],parts[1]},resources,gaps,ref work,262144,out _)
+                ==UnifiedEnvelopeResult.InventoryRefused,"missing captured part refusal");
+            work=0;
+            check.Expect(TryUnifiedEnvelope(association,pose,new[]{parts[0],parts[1],parts[1]},resources,gaps,ref work,262144,out _)
+                ==UnifiedEnvelopeResult.InventoryRefused,"duplicate captured part refusal");
+            work=0;
+            check.Expect(TryUnifiedEnvelope(association,pose,parts,Array.Empty<ActorPoseReference.SkinIdentity>(),gaps,ref work,262144,out _)
+                ==UnifiedEnvelopeResult.InventoryRefused,"missing skin resource refusal");
+            work=0;
+            check.Expect(TryUnifiedEnvelope(association,pose,parts,resources,gaps,ref work,1,out _)
+                !=UnifiedEnvelopeResult.ObservedInventory,"aggregate budget refusal");
+            // A live owner omitted from the nominal list cannot disappear.
+            SceneDb.ObjAttachTo[item.Index]=default;
+            work=0;
+            check.Expect(TryUnifiedEnvelope(association,pose,parts,resources,gaps,ref work,262144,out _)
+                ==UnifiedEnvelopeResult.InventoryRefused,"nominal and reverse rider disagreement");
+            SceneDb.ObjAttachTo[item.Index]=actor;
+            SceneDb.ObjSeamFlags[item.Index]|=(uint)SeamFlag.Composed;
+            work=0;
+            check.Expect(TryUnifiedEnvelope(association,pose,parts,resources,gaps,ref work,262144,out _)
+                !=UnifiedEnvelopeResult.ObservedInventory,"unsupported graft refusal");
+            SceneDb.ObjSeamFlags[item.Index]&=~(uint)SeamFlag.Composed;
             PoseWritten(item);work=0;
+            check.Expect(TryUnifiedEnvelope(association,pose,parts,resources,gaps,ref work,262144,out _)
+                !=UnifiedEnvelopeResult.ObservedInventory,"stale rider union refusal");
+            work=0;
             check.Expect(!TryExecutedRigidRange(association,pose,id,ref work,65536,out _),"same-value external pose writer refusal");
             SceneDb.SetAttachPart(item.Index,af);work=0;
             check.Expect(!TryExecutedRigidRange(association,pose,id,ref work,65536,out _),"same-anchor mutation refusal");
+            if(check.Ok)log.Info("EFP_UNIFIED_ENVELOPE_SCENE_SELFCHECK_PASS (mixed actual skin and rigid arena, independent rider, missing duplicate unsupported and budget refusal)");
             if(check.Ok)log.Info("EFP_EXECUTED_RIGID_RANGE_SCENE_SELFCHECK_PASS (actual step and compose, rigid arena, independent rider gain, writer and anchor refusal)");
             return check.Ok;
         }
         finally
         {
+            if(sp>=0&&SceneDb.Parts.LiveAt(sp))DrawRecipe.Assign(sp,-1);
+            if(recipeS>=0){DrawRecipe.RangeForCheck(recipeS,-1);DrawRecipe.ReleaseForCheck(recipeS);}
+            if(sr>=0)MeshArena.Release(sr);
             if(ap>=0&&SceneDb.Parts.LiveAt(ap))DrawRecipe.Assign(ap,-1);
             if(ip>=0&&SceneDb.Parts.LiveAt(ip))DrawRecipe.Assign(ip,-1);
             if(recipeA>=0){DrawRecipe.RangeForCheck(recipeA,-1);DrawRecipe.ReleaseForCheck(recipeA);}

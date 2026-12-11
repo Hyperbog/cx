@@ -44,6 +44,7 @@ public static unsafe partial class DbAnim
         _temporalRun[i]=new(obj.Value,begin,ReadRunState(i),default,0);
         _temporalPose[i]=_temporalPose[i] with { AttachmentRevision=AttachmentRevision };
         BeginRigidRiders(obj,begin);
+        _envelopeRoot[i]=new(obj.Value,begin,SceneDb.ObjScale[i],_rigidWriter[i]);
         return begin;
     }
     private static void EndTemporalPose(DbId obj,long token,bool layer)

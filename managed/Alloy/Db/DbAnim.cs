@@ -566,6 +566,7 @@ public static unsafe partial class DbAnim
         if (!SceneDb.Objects.Valid(obj)) return;
 #if CX_CONTACT_CAPTURE
         _rigidRiderStart[i]=null;
+        _envelopeRoot[i]=default;
         BumpRigidWriter(i);
 #endif
         ClearQueue(i);
