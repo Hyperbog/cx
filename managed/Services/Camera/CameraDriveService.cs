@@ -151,6 +151,8 @@ public sealed unsafe class CameraDriveService : IExtenderService
         f=choice.Forward;s=choice.Side;
     }
 
+    private static bool CurrentDriveApp(IntPtr app,CClientExoAppInternal a)
+        =>app!=IntPtr.Zero&&CameraService.App()==app&&new CClientExoApp(app).Internal.Ptr==a.Ptr;
     private static void M11ZeroStep(IntPtr app, CClientExoAppInternal a)
     {
         Span<int> keys = a.DriveKeys;
@@ -161,7 +163,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
         try { Step(app, a, filteredStop:true); }
         finally
         {
-            if(CameraService.App()==app&&new CClientExoApp(app).Internal.Ptr==a.Ptr)
+            if(CurrentDriveApp(app,a))
             {a.DriveWalk=walk;saved.CopyTo(keys);}
         }
     }
@@ -202,8 +204,12 @@ public sealed unsafe class CameraDriveService : IExtenderService
             if (_active) { _active = false; ClientApi.Send(MajorInput, MinorAbortDrive, null, 0); _aborts++; }
             int walk0 = a.DriveWalk, s0 = keys[0], s1 = keys[1], s2 = keys[2], s3 = keys[3], s4 = keys[4], s5 = keys[5];
             a.DriveWalk = 0; keys[0] = keys[1] = keys[2] = keys[3] = keys[4] = keys[5] = 0;
-            Step(app, a);
-            a.DriveWalk = walk0; keys[0] = s0; keys[1] = s1; keys[2] = s2; keys[3] = s3; keys[4] = s4; keys[5] = s5;
+            try { Step(app,a); }
+            finally
+            {
+                if(CurrentDriveApp(app,a))
+                {a.DriveWalk=walk0;keys[0]=s0;keys[1]=s1;keys[2]=s2;keys[3]=s3;keys[4]=s4;keys[5]=s5;}
+            }
             return;
         }
         ref int walk = ref a.DriveWalk;
@@ -257,6 +263,8 @@ public sealed unsafe class CameraDriveService : IExtenderService
             {
                 Vector3 right = CameraService.Right(new CX.Engine.Camera(cam).Rot);
                 M11Filter(cre, right, ref f, ref s);
+                if(!CurrentDriveApp(app,a)||CameraService.PlayerCreature()!=cre||M11Area()!=area)
+                {M11Reset();_active=false;Held=false;return;}
                 if (f == 0f && s == 0f)
                 {
                     if (!_m11Stopped)
@@ -299,8 +307,8 @@ public sealed unsafe class CameraDriveService : IExtenderService
                 // The turn keys turn the camera, not the creature: the engine sees them up (no turn-on-spot).
                 int t2 = keys[TurnL], t3 = keys[TurnR];
                 keys[TurnL] = keys[TurnR] = 0;
-                Step(app, a);
-                keys[TurnL] = t2; keys[TurnR] = t3;
+                try { Step(app,a); }
+                finally { if(CurrentDriveApp(app,a)){keys[TurnL]=t2;keys[TurnR]=t3;} }
                 return;
             }
             Step(app, a);
@@ -363,9 +371,10 @@ public sealed unsafe class CameraDriveService : IExtenderService
         {
             // Restore only the temporary key slots, not any movement state.
             // A changed native app has no valid old input storage.
-            if(CameraService.App()==app&&new CClientExoApp(app).Internal.Ptr==a.Ptr)
+            if(CurrentDriveApp(app,a))
             {walk=w0;keys[0]=k0;keys[1]=k1;keys[2]=k2;keys[3]=k3;keys[4]=k4;keys[5]=k5;}
         }
+        if(!CurrentDriveApp(app,a)){M11Reset();_active=false;Held=false;return;}
         if (a.DriveLastSend != sendBefore) { _sentTenths = tenths; _lastSendTick = now; _sends++; }
         _active = true; _engineAborts = engineKey;
     }
@@ -389,13 +398,18 @@ public sealed unsafe class CameraDriveService : IExtenderService
             _orig(app);
 #if CX_CAMERA_MOTION_REVIEW
             // Do not dereference the old app after a native identity change.
-            if(CameraService.App()==app)
+            if(CurrentDriveApp(app,a))
                 EmbeddedHostDriveTrace.NoteClientReturn(beforeSend,a.DriveLastSend);
 #endif
         }
 #else
         _orig(app);
 #endif
+        if(!CurrentDriveApp(app,a))
+        {
+            _d3PreviousValid=false;_driveTracePreviousValid=false;
+            M11Reset();_active=false;Held=false;return;
+        }
         D3After(a, d3); // observe positional changes inside the original call
         DriveReleaseTraceAfter(a, trace);
     }
