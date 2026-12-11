@@ -8,7 +8,8 @@ using CX.Services.WorldCollision;
 namespace CX.Alloy.Db;
 
 internal enum UnifiedEnvelopeResult { TemporalRefused,InventoryRefused,RangeRefused,Changed,ObservedInventory }
-internal readonly record struct UnifiedEnvelope(float From,float To,int SkinParts,int RigidParts,double Radius);
+internal readonly record struct UnifiedEnvelope(float From,float To,int SkinParts,int RigidParts,double Radius,
+    bool NumericSample=false,double SampleRadius=0);
 public static unsafe partial class DbAnim
 {
     private readonly record struct EnvelopeRoot(uint Owner,long Token,float Scale,long Writer);
@@ -96,7 +97,7 @@ public static unsafe partial class DbAnim
     // ObservedInventory is NOT complete native inventory or swept proof.
     internal static UnifiedEnvelopeResult TryUnifiedEnvelope(TemporalPoseResult association,TemporalPoseStamp pose,
         ActorPartEnvelope[] parts,IReadOnlyList<ActorPoseReference.SkinIdentity> resources,GeometryGap gaps,
-        ref int work,int budget,out UnifiedEnvelope result)
+        ref int work,int budget,out UnifiedEnvelope result,bool numeric=false)
     {
         result=default;
         var actor=new DbId(pose.Owner);var scene=new DbId(pose.Scene);
@@ -157,11 +158,14 @@ public static unsafe partial class DbAnim
             if(!MeshArena.HostRangeMatches(r.Range,r.RangeGeneration)||
                 !CX.Alloy.AlloyRenderer.TryDbBoneEvidence(r.BoneBase,r.Part,out var palette)||palette!=r.Palette)
                 return UnifiedEnvelopeResult.Changed;
+        double sampleRadius=0;
+        bool sampleAvailable=numeric&&TryEnvelopeNumericSample(actor,expected,skinIds,rigidIds,
+            ref work,budget,out sampleRadius);
         if(stamp!=(SceneDb.Objects.MarkClock,SceneDb.Parts.MarkClock,SceneDb.Scenes.MarkClock,DrawRecipe.ContentSerial)||
             !ExecutedRun(actor,pose,out var final)||final!=run||_envelopeRoot[a]!=root||
             !CameraRegionalSweep.Bounds(SceneDb.ObjWorld[a].Translation,SceneDb.ObjWorld[a].Translation,radius,out _,out _))
             return UnifiedEnvelopeResult.Changed;
-        result=new(from,to,skins.Count,rigid.Count,radius);
+        result=new(from,to,skins.Count,rigid.Count,radius,sampleAvailable,sampleAvailable?sampleRadius:0);
         return UnifiedEnvelopeResult.ObservedInventory;
     }
 }

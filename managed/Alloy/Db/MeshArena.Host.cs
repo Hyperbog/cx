@@ -60,6 +60,39 @@ public static unsafe partial class MeshArena
         }
     }
 
+    // Numeric CPU sample about the actor origin, from effective arena
+    // bytes. No future palette or GPU arithmetic assumption.
+    internal static bool HostNumericRadius(int range,bool skin,ReadOnlySpan<Matrix4x4> palette,
+        Matrix4x4 world,Vector3 origin,ref int work,int budget,out double radius,out int generation)
+    {
+        radius=0;generation=0;
+        lock(_gate)
+        {
+            if(!Alive(range))return false;
+            ref Range r=ref _ranges[range];
+            if(IsSkinned(r.Format)!=skin||r.NV<=0||r.Cnt0<3||r.Cnt0%3!=0)return false;
+            int stride=StrideOf[(int)r.Format];var mirror=_sect[(int)r.Format].Mirror;
+            long at=(long)r.Off0/2;
+            if(r.Base<0||((long)r.Base+r.NV)*stride>mirror.Length||at<0||
+                at+r.Cnt0>_idx.High||at+r.Cnt0>_idx.Mirror.Length)return false;
+            // Charge conservatively for all dot products and interval ops.
+            long cost=(skin?512L:96L)*r.NV+r.Cnt0;
+            if(cost>budget-(long)work){work=budget;return false;}
+            work+=(int)cost;
+            for(long k=0;k<r.Cnt0;k++)if(_idx.Mirror[at+k]>=r.NV)return false;
+            for(int v=0;v<r.NV;v++)
+            {
+                int o=(r.Base+v)*stride;Vector3 p=new(mirror[o],mirror[o+1],mirror[o+2]);
+                uint slots=skin?BitConverter.SingleToUInt32Bits(mirror[o+10]):0;
+                Vector4 weights=skin?new(mirror[o+11],mirror[o+12],mirror[o+13],mirror[o+14]):default;
+                if(!CX.Services.WorldCollision.FloatContainment.SampleRadius(p,skin,slots,weights,
+                    palette,world,origin,out double bound))return false;
+                radius=Math.Max(radius,bound);
+            }
+            generation=r.Gen;return true;
+        }
+    }
+
     // Effective rigid range, all vertices (including lower LOD subsets).
     // Do not infer rigid geometry from the model's authored bounding box.
     internal static bool HostRigidRadius(int range,ref int work,int budget,out double radius,out int generation)

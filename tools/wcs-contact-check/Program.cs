@@ -43,6 +43,7 @@ NativePathLifetimeFixture.Check();
 HostReceiveFixture.Check();
 CoordinatedDriveFixture.Check();
 AnimationTrackRangeFixture.Check();
+FloatContainmentFixture.Check();
 PosedIntervalFixture.Check();
 NativePoseTemporalFixture.Check();
 

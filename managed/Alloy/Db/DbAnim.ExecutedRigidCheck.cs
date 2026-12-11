@@ -80,10 +80,25 @@ public static unsafe partial class DbAnim
             var resources=new System.Collections.Generic.List<ActorPoseReference.SkinIdentity>();
             var parts=ActorPoseReference.CaptureStable(scene,actor,out var gaps,evidence:resources);
             work=0;
-            var unified=TryUnifiedEnvelope(association,pose,parts,resources,gaps,ref work,262144,out var envelope);
+            var unified=TryUnifiedEnvelope(association,pose,parts,resources,gaps,ref work,262144,out var envelope,numeric:true);
             check.Expect(unified==UnifiedEnvelopeResult.ObservedInventory&&envelope.SkinParts==1&&
                 envelope.RigidParts==2&&envelope.Radius>=b.Radius&&envelope.Radius>=a.Radius,
                 $"mixed inventory {unified} skin={envelope.SkinParts} rigid={envelope.RigidParts} gaps={gaps} parts={parts.Length}");
+            check.Expect(envelope.NumericSample&&envelope.SampleRadius>0&&envelope.SampleRadius<=envelope.Radius,
+                $"effective CPU numerical sample {envelope.NumericSample} sample={envelope.SampleRadius:R} clip={envelope.Radius:R}");
+            int numericWork=0;
+            var c=body.Anims[0].Nodes[0].Controllers[0];
+            check.Expect(FloatContainment.TrackMagnitude(c.Times,c.Values,3,c.Bezier,.1f,.15f,1,
+                ref numericWork,65536,out double trackBound)&&
+                trackBound>=2&&trackBound<2.001,"numeric track reserve");
+            for(int k=0;k<=64;k++)
+            {
+                float time=.1f+(.15f-.1f)*k/64;
+                var sample=SampleVector(c,time);
+                check.Expect(Math.Abs((double)sample.X)+Math.Abs((double)sample.Y)+Math.Abs((double)sample.Z)
+                    <=trackBound,"actual position sampler within numerical reference");
+            }
+            if(check.Ok)log.Info("EFP_NUMERIC_SAMPLE_SCENE_SELFCHECK_PASS (actual arena and stage sample, actual position sampler, no continuous authorization)");
             if(parts.Length!=3||resources.Count!=1)return false;
             work=0;
             check.Expect(TryUnifiedEnvelope(association,pose,new[]{parts[0],parts[1]},resources,gaps,ref work,262144,out _)
