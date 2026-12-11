@@ -32,6 +32,15 @@ public static unsafe partial class DbAnim
                 new CX.Alloy.Mdl.ControllerTrack { Type=CtlScale,Columns=1,
                     Times=new[]{0f},Values=new[]{1f}}
             };
+            // Chain's inherited three-key linear mid track uses the
+            // optional curve evaluator (enabled by default). This positive
+            // fixture requires supported linear interpolation, while mid
+            // must still lack orientation and scale declarations.
+            model.Anims[0].Nodes[1].Controllers=new[]
+            {
+                new CX.Alloy.Mdl.ControllerTrack { Type=CtlPosition,Columns=3,
+                    Times=new[]{0f,2f},Values=new[]{0f,0f,0f,4f,0f,0f}}
+            };
             var mesh=model.Nodes[2].Mesh!;
             // Unique fixture geometry avoids other tests' content refs.
             mesh.Positions[2]=new Vector3(0,1.1234f,0);
@@ -73,10 +82,13 @@ public static unsafe partial class DbAnim
             if(resources.Count!=1)return false;
             var old=resources[0];
             int boundWork=0;
-            check.Expect(TryExecutedAnimationHierarchy(actor,pose,ref boundWork,65536,out var hierarchy)&&
+            bool haveHierarchy=TryExecutedAnimationHierarchy(actor,pose,ref boundWork,65536,out var hierarchy);
+            check.Expect(haveHierarchy,$"actual executed hierarchy work={boundWork} curves={CX.Services.Anim.AnimKnobs.Curves.V}");
+            if(!haveHierarchy)return false;
+            check.Expect(hierarchy.Links.Length==3&&
                 hierarchy.From==.1f&&hierarchy.To==.1f+.05f&&hierarchy.Links[0].Missing==0&&
                 hierarchy.Links[0].Range.Translation>=2&&hierarchy.Links[0].Range.Translation<2.00001&&
-                hierarchy.MissingChannels>0,"actual interval excludes distant key and retains missing-channel evidence");
+                hierarchy.MissingChannels>0,$"actual interval excludes distant key: from={hierarchy.From:R} to={hierarchy.To:R} missing={hierarchy.MissingChannels} root_translation={hierarchy.Links[0].Range.Translation:R}");
             check.Expect(TryExecutedSkinRange(result,pose,parts,resources,ref boundWork,262144,out var local)&&
                 local.Parts==1&&local.From==.1f&&local.To==.1f+.05f&&local.Radius>=2&&local.Radius<10,
                 "actual local weighted bone-path interval");
@@ -89,6 +101,7 @@ public static unsafe partial class DbAnim
             // Mid is position-only; a demanded path through it cannot
             // turn its sampled orientation and scale into declarations.
             var midId=SceneDb.Parts.IdAt(first+1);
+            if(hierarchy.Links.Length!=3)return false;
             var missingPath=new[]{hierarchy.Links[1],hierarchy.Links[0]};
             boundWork=0;
             check.Expect(!PosedIntervalReference.PathRadius(1,missingPath,midId.Value,actor.Value,

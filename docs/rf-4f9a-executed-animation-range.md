@@ -28,3 +28,16 @@ rotation and unit scale. Existing mid lacks rotation/scale. Test
 local weighted bound, wrong generation, missing path, unassociated
 input, actual recycled resource and replay refusal. Native walk
 remains synthetic. No movement changes.
+
+## Run #70 fixture correction
+
+The inherited Chain mid position track has three non-Bezier keys;
+AnimKnobs.Curves defaults on when the animation master defaults on.
+Strict executed hierarchy refuses optional curved position tracks,
+even off the demanded bone path. Replace that fixture-only mid track
+with two linear keys preserving the same linear motion and missing
+orientation/scale. Keep the root Bezier track and all positive bounds
+assertions. Guard a failed hierarchy result before dereferencing Links
+and report work/mode and observed interval details. This source-derived
+failure explanation is pending corrective CI confirmation. No production
+acceptance rule is relaxed.
