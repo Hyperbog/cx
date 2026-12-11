@@ -531,7 +531,16 @@ public static unsafe partial class HitTestCheck
             if((continuous.Contact&ActorMotionContact.PotentialAttachment)==0||
                 (continuous.Contact&ActorMotionContact.Unknown)!=0||continuous.Gaps==GeometryGap.None)
                 return Fail(log,$"coordinated declared attachment interval contact={continuous.Contact} gaps={continuous.Gaps} work={continuous.Work}");
+            // Explicit fixture premises, not a native root readback.
+            var declaration=new DeclaredEnvelopeSweep(intervalKey,new(600,0,1),new(607,0,1),
+                1,1,1,true,true);
+            uint[] sweepOwners={actor.Value,item.Value};
+            var swept=spatial.ReviewDeclaredEnvelope(revision,declaration,sweepOwners,sampledGaps,scratch,10000);
+            if(swept.Contact!=UnifiedSweepContact.PotentialImpact||swept.Gaps==GeometryGap.None)
+                return Fail(log,$"declared scene envelope sweep {swept.Contact} {swept.QueryKind} {swept.Gaps}");
             SceneDb.TouchPart(p,Dirty.Anim);
+            if(spatial.ReviewDeclaredEnvelope(revision,declaration,sweepOwners,sampledGaps,scratch,10000).QueryKind
+                !=SpatialQueryKind.Stale)return Fail(log,"stale declared envelope sweep");
             var stale=spatial.ReviewActorInterval(revision,intervalKey,intervalKey with { Pose=2 },
                 start,end,bounds,gaps|finalGaps,scratch,10000);
             if(stale.Contact!=ActorMotionContact.Unknown)return Fail(log,"coordinated stale interval");
@@ -543,6 +552,9 @@ public static unsafe partial class HitTestCheck
             var missing=spatial.ReviewActorSample(incomplete,actor.Value,actualSample,sampledGaps,scratch,10000);
             if(missing.Contact!=ActorContact.Unknown||(missing.Gaps&GeometryGap.DrawBounds)==0)
                 return Fail(log,$"coordinated missing draw contact={missing.Contact} gaps={missing.Gaps}");
+            if(spatial.ReviewDeclaredEnvelope(incomplete,declaration,sweepOwners,sampledGaps,scratch,10000).Contact
+                !=UnifiedSweepContact.Unknown)return Fail(log,"incomplete world declared envelope");
+            log.Info("EFP_DECLARED_ENVELOPE_WORLD_SELFCHECK_PASS (actual world adapter, declared linear sweep, stale and incomplete refusal)");
             log.Info("EFP_COORDINATED_GEOMETRY_SCENE_SELFCHECK_PASS (real sampled actor, declared attachment interval, stale revision, missing draw refused, no authorization)");
             log.Info("EFP_ACTOR_POSE_SELFCHECK_PASS (composed rigid body, attached mesh, moved attachment, no native authorization)");
             return true;

@@ -108,6 +108,20 @@ internal sealed class SceneSpatialReference
         return result;
     }
 
+    // Caller-declared mathematical trajectory and continuous radius.
+    // Never infer this declaration from an observed animation sample.
+    internal UnifiedSweepReview ReviewDeclaredEnvelope(GeometryRevision revision,DeclaredEnvelopeSweep declaration,
+        ReadOnlySpan<uint> owners,GeometryGap gaps,Span<SpatialTriangle> scratch,int budget)
+    {
+        if(!OnThread)return UnifiedSweepReference.Unknown(gaps,SpatialQueryKind.Stale);
+        if(!Live||revision==default||revision!=_store.Revision||_stamp!=SceneMutationStamp.Read())
+        {Refuse();return UnifiedSweepReference.Unknown(gaps,SpatialQueryKind.Stale);}
+        var result=UnifiedSweepReference.Review(_store,revision,declaration,owners,gaps,scratch,budget);
+        if(!Live||_stamp!=SceneMutationStamp.Read())
+        {Refuse();return UnifiedSweepReference.Unknown(result.Gaps,SpatialQueryKind.Stale,result.Work);}
+        return result;
+    }
+
     internal SpatialQuery Query(GeometryRevision revision,Vector3 lo,Vector3 hi,
         Span<SpatialTriangle> output,int budget)
     {

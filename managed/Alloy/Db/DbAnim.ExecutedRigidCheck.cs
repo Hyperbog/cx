@@ -9,6 +9,28 @@ namespace CX.Alloy.Db;
 
 public static unsafe partial class DbAnim
 {
+    private static bool DeclaredMixedSweep(DbId scene,DbId actor,DbId item,TemporalPoseStamp pose,
+        UnifiedEnvelope envelope,GeometryGap gaps)
+    {
+        if(!envelope.NumericSample||envelope.Radius<=0)return false;
+        float r=(float)envelope.Radius;
+        var rev=new GeometryRevision(941,scene.Value,1);
+        var store=new CameraSpatialStore(rev.Session,rev.Scene,new(-4*r-2),new(4*r+2));
+        // Fixture triangle and route only. Envelope values are from the
+        // actual executed mixed scene; continuous radius is a declaration.
+        var wall=new MotionTriangle(new(-.5f*r,-r,-r),new(-.5f*r,r,-r),new(-.5f*r,0,r));
+        uint obj=actor.Value^0x80000000u;
+        if(obj==0||obj==item.Value)return false;
+        if(!store.Reset(rev,new[]{new SpatialTriangle(obj,1,0,wall,0)},0))return false;
+        var key=new ActorPoseKey(rev.Session,scene.Value,actor.Value,(ulong)pose.RunGeneration,(ulong)pose.End);
+        var declaration=new DeclaredEnvelopeSweep(key,new(-3*r,0,0),Vector3.Zero,
+            envelope.Radius,envelope.SampleRadius,envelope.Radius,true,true);
+        uint[] owners={actor.Value,item.Value};
+        var result=UnifiedSweepReference.Review(store,rev,declaration,owners,gaps,new SpatialTriangle[4],10000);
+        return result.Contact==UnifiedSweepContact.PotentialImpact&&result.Gaps!=0&&
+            result.FirstImpact>0&&result.FirstImpact<1;
+    }
+
     internal static bool ExecutedRigidCheck(ExtenderLog log)
     {
         var check=new Checker(log,"ExecutedRigidCheck");
@@ -100,6 +122,7 @@ public static unsafe partial class DbAnim
             }
             if(check.Ok)log.Info("EFP_NUMERIC_SAMPLE_SCENE_SELFCHECK_PASS (actual arena and stage sample, actual position sampler, no continuous authorization)");
             if(parts.Length!=3||resources.Count!=1)return false;
+            check.Expect(DeclaredMixedSweep(scene,actor,item,pose,envelope,gaps),"actual mixed envelope with explicit synthetic trajectory");
             work=0;
             check.Expect(TryUnifiedEnvelope(association,pose,new[]{parts[0],parts[1]},resources,gaps,ref work,262144,out _)
                 ==UnifiedEnvelopeResult.InventoryRefused,"missing captured part refusal");
@@ -130,6 +153,7 @@ public static unsafe partial class DbAnim
             check.Expect(!TryExecutedRigidRange(association,pose,id,ref work,65536,out _),"same-value external pose writer refusal");
             SceneDb.SetAttachPart(item.Index,af);work=0;
             check.Expect(!TryExecutedRigidRange(association,pose,id,ref work,65536,out _),"same-anchor mutation refusal");
+            if(check.Ok)log.Info("EFP_MIXED_DECLARED_SWEEP_SELFCHECK_PASS (actual mixed envelope, synthetic trajectory and triangle, no authorization)");
             if(check.Ok)log.Info("EFP_UNIFIED_ENVELOPE_SCENE_SELFCHECK_PASS (mixed actual skin and rigid arena, independent rider, missing duplicate unsupported and budget refusal)");
             if(check.Ok)log.Info("EFP_EXECUTED_RIGID_RANGE_SCENE_SELFCHECK_PASS (actual step and compose, rigid arena, independent rider gain, writer and anchor refusal)");
             return check.Ok;

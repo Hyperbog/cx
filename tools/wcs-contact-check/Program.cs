@@ -44,6 +44,7 @@ HostReceiveFixture.Check();
 CoordinatedDriveFixture.Check();
 AnimationTrackRangeFixture.Check();
 FloatContainmentFixture.Check();
+UnifiedSweepFixture.Check();
 PosedIntervalFixture.Check();
 NativePoseTemporalFixture.Check();
 
