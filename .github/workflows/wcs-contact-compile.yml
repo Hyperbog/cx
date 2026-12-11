@@ -7,6 +7,8 @@ on:
       - 'managed/Services/WorldCollision/**'
       - 'managed/Services/Camera/CameraService.cs'
       - 'managed/Services/Camera/CameraDriveService.cs'
+      - 'managed/Services/Camera/StepGuardService.cs'
+      - 'managed/Services/Camera/GroundInputPolicy.cs'
       # WCS depends on the actual animation, scene, mesh and recipe databases.
       # A fixture-only correction in DbAnim must also trigger qualification.
       - 'managed/Alloy/Db/**'

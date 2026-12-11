@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../managed/Services/Camera/EyeStateReview.cs" Link="EyeStateReview.cs" />
+    <Compile Include="../../managed/Services/Camera/GroundInputPolicy.cs" Link="GroundInputPolicy.cs" />
     <Compile Include="../../managed/Services/Camera/FirstPersonEyeState.cs" Link="FirstPersonEyeState.cs" />
     <Compile Include="../../managed/Services/Camera/RigEyeMath.cs" Link="RigEyeMath.cs" />
     <Compile Include="../../managed/Services/Camera/JumpPhysics/JumpEyeHeight.cs" Link="JumpEyeHeight.cs" />

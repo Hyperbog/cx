@@ -124,12 +124,51 @@ public sealed unsafe class StepGuardService : IExtenderService
     }
 #endif
 
+    // Native preflight of the exact input heading, not a rendered sphere
+    // or a different clear tangent. Unsupported observations pass input
+    // through; they cannot manufacture a stop or a new movement permit.
+    internal static GroundProbe M11ProbeInput(IntPtr creature,Vector2 direction)
+    {
+        if(!_probeOk||creature==IntPtr.Zero||CameraService.PlayerCreature()!=creature||
+            JumpPositionService.AirborneFor(creature))return GroundProbe.Unknown;
+        var c=new CNWCCreature(creature);var actor=new CNWCObject(creature);
+        IntPtr module=CameraService.Module();
+        CNWCArea area=module==IntPtr.Zero?default:new CNWCModule(module).CurrentArea;
+        var path=c.Pathfind;
+        if(area.IsNull||path.IsNull||actor.AreaPtr!=area.Ptr||c.PathFromServer!=0||c.CorrectionMs!=0)
+            return GroundProbe.Unknown;
+        uint actorId=actor.Id,areaId=area.Id;Vector3 actual=actor.Position,desired=c.DesiredPos;
+        Span<float> space=path.SpaceArgs;float radius=space[0],height=space[1];
+        if(actorId==0||areaId==0||!GroundInputPolicy.ValidOrigins(actual,desired)||
+            !float.IsFinite(radius)||!float.IsFinite(height)||radius<0||height<=0||
+            !float.IsFinite(direction.X)||!float.IsFinite(direction.Y))return GroundProbe.Unknown;
+        Vector3 delta=new(direction*M11ProbeDistance,0);
+#if CX_CONTACT_CAPTURE
+        using var capture=NativeContactTrace.Begin(c,area,"keyboard_exact_preflight",true,delta);
+#endif
+        int a=TestStep(area,creature,actual,actual+delta,radius,height,M11CheckCreatures);
+        bool Current()=>CameraService.PlayerCreature()==creature&&CameraService.Module()==module&&
+            new CNWCModule(module).CurrentArea.Ptr==area.Ptr&&area.Id==areaId&&actor.Id==actorId&&
+            actor.AreaPtr==area.Ptr&&c.PathFromServer==0&&c.CorrectionMs==0&&
+            !JumpPositionService.AirborneFor(creature)&&actor.Position==actual&&c.DesiredPos==desired&&
+            c.Pathfind.Ptr==path.Ptr&&path.SpaceArgs[0]==radius&&path.SpaceArgs[1]==height;
+        if(!Current())return GroundProbe.Unknown;
+        int b=actual==desired?a:TestStep(area,creature,desired,desired+delta,radius,height,M11CheckCreatures);
+        if(!Current())return GroundProbe.Unknown;
+        var verdict=GroundInputPolicy.Combine(a,b);
+#if CX_CONTACT_CAPTURE
+        NativeContactTrace.Note(verdict==GroundProbe.Clear?"exact_clear":verdict==GroundProbe.Blocked?"exact_blocked":"exact_unknown");
+#endif
+        return verdict;
+    }
+
     private readonly record struct GroundSweep(IntPtr Creature, CNWCArea Area,
                                                CPathfindInformation Path, Vector3 Start,
-                                               Vector2 Grade = default) : GroundSlide.ISweep
+                                               Vector2 Grade = default,Vector3? Actual=null) : GroundSlide.ISweep
     {
         internal Vector3 Endpoint(Vector2 delta) => Start + new Vector3(delta, Vector2.Dot(delta, Grade));
-        public bool Clear(Vector2 delta) => M11Line(Creature, Area, Path, Start, Endpoint(delta));
+        public bool Clear(Vector2 delta) => M11Line(Creature, Area, Path, Start, Endpoint(delta))&&
+            (Actual is not { } a||a==Start||M11Line(Creature,Area,Path,a,Endpoint(delta)));
     }
 
     private readonly record struct LocalRedirect(IntPtr Path, Vector3 Original, Vector3 Redirected);
@@ -152,14 +191,24 @@ public sealed unsafe class StepGuardService : IExtenderService
         Vector3 actual = actor.Position;
         if (!M11Finite(from) || !M11Finite(actual) ||
             Vector3.DistanceSquared(from, actual) > 0.0004f) return default;
-        Vector3 endpoint = *(Vector3*)c.Waypoints;
+        IntPtr prediction=c.Waypoints;
+        uint actorId=actor.Id,areaId=area.Id;
+        Vector3 endpoint = *(Vector3*)prediction;
+        bool Current()=>CameraService.PlayerCreature()==c.Ptr&&actor.Id==actorId&&actor.AreaPtr==area.Ptr&&area.Id==areaId&&
+            CameraDriveService.M11KeyboardPath(c.Ptr,area.Ptr,out bool stillStop)&&stillStop==stop&&
+            c.Driving==1&&c.PathFromServer==0&&c.CorrectionMs==0&&c.WaypointCount==1&&
+            c.Waypoints==prediction&&c.WaypointCursor==prediction&&c.Pathfind.Ptr==path.Ptr&&
+            !JumpPositionService.AirborneFor(c.Ptr)&&c.DesiredPos==from&&actor.Position==actual&&
+            *(Vector3*)prediction==endpoint;
         if (!M11Finite(endpoint) || Vector3.DistanceSquared(from, endpoint) > 16f) return default;
         Vector3 delta = endpoint - from;
         float xy = MathF.Sqrt(delta.X * delta.X + delta.Y * delta.Y);
         if (xy < 0.001f) return default; // already at arrival; native owns cleanup
         float lookAhead = WalkProbeDistance(Gait.Rate(actor.Animation, c), c.SpecialWalk, actor.StepMs);
         float fraction = MathF.Min(1f, lookAhead / xy);
-        if (!stop && M11Line(c.Ptr, area, path, from, from + delta * fraction)) return default;
+        if (!stop && M11Line(c.Ptr, area, path, from, from + delta * fraction)&&
+            (actual==from||M11Line(c.Ptr,area,path,actual,from+delta*fraction))) return default;
+        if(!Current())return default;
         if (!stop)
         {
             bool level = MathF.Abs(delta.Z) <= 0.001f;
@@ -167,16 +216,18 @@ public sealed unsafe class StepGuardService : IExtenderService
             // Only the original path supplies elevation. We may shorten
             // its 3D segment, but only a level path can redirect laterally.
             Vector2 grade = level ? Vector2.Zero : pathDelta * (delta.Z / (xy * xy));
-            var sweep = new GroundSweep(c.Ptr, area, path, from, grade);
+            var sweep = new GroundSweep(c.Ptr, area, path, from, grade,actual);
             Vector2 move = GroundSlide.ResolveBlocked(pathDelta * fraction, sweep, allowTangent: level);
             if (move != Vector2.Zero)
             {
+                if(!Current())return default;
                 Vector3 redirected = sweep.Endpoint(move);
                 *(Vector3*)c.Waypoints = redirected;
                 return new(c.Waypoints, endpoint, redirected);
             }
         }
-        *(Vector3*)c.Waypoints = from;
+        if(!Current())return default;
+        *(Vector3*)prediction = from;
         if (_m11LogEntries < 120)
         {
             ++_m11LogEntries;
@@ -310,7 +361,8 @@ public sealed unsafe class StepGuardService : IExtenderService
         Vector3 after = desired;
         Fix14CProbe.Step(cre, before, after, creature.Driving);
         // A network correction can take ownership during the native call.
-        if (localGround && (creature.PathFromServer != 0 || creature.CorrectionMs != 0))
+        if ((localGround||CameraDriveService.M11KeyboardPath(cre,area.Ptr,out _)) &&
+            (creature.PathFromServer != 0 || creature.CorrectionMs != 0||JumpPositionService.AirborneFor(cre)))
         {
 #if CX_CONTACT_CAPTURE
             NativeContactTrace.Note("server_takeover_no_query");
@@ -356,6 +408,17 @@ public sealed unsafe class StepGuardService : IExtenderService
             _steps++;
             if (redirect.Path != IntPtr.Zero)
                 TraceGround(creature, redirect, before, after, actualBefore, actualAfter, "accepted");
+            return r;
+        }
+        // A query can itself cross an ownership boundary. Never apply
+        // a local rollback to a changed root, desired point or takeover.
+        if(localGround&&(!CameraDriveService.M11KeyboardPath(cre,area.Ptr,out _)||
+            creature.PathFromServer!=0||creature.CorrectionMs!=0||JumpPositionService.AirborneFor(cre)||
+            player.Position!=actualAfter||creature.DesiredPos!=after))
+        {
+#if CX_CONTACT_CAPTURE
+            Ownership("post_query_takeover");
+#endif
             return r;
         }
         // Native interpolation is allowed to put the actor behind its

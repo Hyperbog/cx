@@ -90,6 +90,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
     // A keyboard-owned local drive, distinct from raw held keys and from
     // server/click-to-move paths. A stop request is scoped to player and area.
     private static IntPtr _m11Player, _m11Area;
+    private static uint _m11PlayerId,_m11AreaId;
     private static bool _m11Stopped;
     private static long _m11StopAt;
     private static int _m11Blocks, _m11Slides;
@@ -101,6 +102,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
     private static void M11Reset()
     {
         _m11Player = _m11Area = IntPtr.Zero;
+        _m11PlayerId=_m11AreaId=0;
         _m11Stopped = false; _m11StopAt = 0;
     }
 
@@ -122,31 +124,31 @@ public sealed unsafe class CameraDriveService : IExtenderService
         stop = _m11Stopped;
         return M11Scope && creature != IntPtr.Zero && area != IntPtr.Zero &&
             creature == _m11Player && area == _m11Area &&
-            (!stop || (!Held && Environment.TickCount64 - _m11StopAt <= 1500));
+            CameraService.PlayerCreature()==creature && M11Area()==area &&
+            new CNWCObject(creature).Id==_m11PlayerId && new CNWCArea(area).Id==_m11AreaId &&
+            GroundInputPolicy.OwnsDrain(stop,_m11StopAt,Environment.TickCount64);
     }
 
-    private static bool M11Travel(IntPtr creature, Vector3 right, float f, float s, bool allowSlide = false)
+    private readonly record struct M11InputProbe(IntPtr Creature,Vector3 Right):GroundInputPolicy.IProbe
     {
-        Vector2 wish = new(right.X * s - right.Y * f, right.Y * s + right.X * f);
-        if (wish.LengthSquared() < 0.000001f) return true;
-        wish = Vector2.Normalize(wish);
+        public GroundProbe Probe(float f,float s)
+        {
+            Vector2 wish=new(Right.X*s-Right.Y*f,Right.Y*s+Right.X*f);
+            float len=wish.LengthSquared();
+            if(!float.IsFinite(len)||len<.000001f)return GroundProbe.Unknown;
+            wish=Vector2.Normalize(wish);
+            var verdict=StepGuardService.M11ProbeInput(Creature,wish);
 #if CX_CLEARANCE_PREVIEW && !CX_EMBEDDED_HOST_TRACE
-        if (StepGuardService.PreviewBlocks(creature, wish)) return false;
+            if(verdict==GroundProbe.Clear&&StepGuardService.PreviewBlocks(Creature,wish))return GroundProbe.Blocked;
 #endif
-        return StepGuardService.M11CanTravel(creature, wish, allowSlide);
+            return verdict;
+        }
     }
-
     private static void M11Filter(IntPtr creature, Vector3 right, ref float f, ref float s)
     {
-        if (M11Travel(creature, right, f, s, allowSlide: true)) return;
-        // Preserve a requested clear axis on diagonal contact, rather than
-        // inventing sideways input on a straight head-on collision.
-        if (f != 0f && s != 0f)
-        {
-            if (M11Travel(creature, right, f, 0f)) { s = 0f; _m11Slides++; return; }
-            if (M11Travel(creature, right, 0f, s)) { f = 0f; _m11Slides++; return; }
-        }
-        f = s = 0f;
+        var choice=GroundInputPolicy.Select(f,s,new M11InputProbe(creature,right));
+        if(choice.Kind==GroundInputKind.Axis)_m11Slides++;
+        f=choice.Forward;s=choice.Side;
     }
 
     private static void M11ZeroStep(IntPtr app, CClientExoAppInternal a)
@@ -157,7 +159,11 @@ public sealed unsafe class CameraDriveService : IExtenderService
         int walk = a.DriveWalk;
         a.DriveWalk = 0; keys.Clear();
         try { Step(app, a, filteredStop:true); }
-        finally { a.DriveWalk = walk; saved.CopyTo(keys); }
+        finally
+        {
+            if(CameraService.App()==app&&new CClientExoApp(app).Internal.Ptr==a.Ptr)
+            {a.DriveWalk=walk;saved.CopyTo(keys);}
+        }
     }
 
     public void Initialize(ExtenderLog log, HookService hooks)
@@ -243,8 +249,10 @@ public sealed unsafe class CameraDriveService : IExtenderService
         if (M11Scope && why == Why.Active && firstPersonStrafe)
         {
             IntPtr area = M11Area();
-            if (area != IntPtr.Zero && (_m11Player != cre || _m11Area != area))
-            { M11Reset(); _m11Player = cre; _m11Area = area; }
+            if (area != IntPtr.Zero && (_m11Player != cre || _m11Area != area ||
+                _m11PlayerId!=new CNWCObject(cre).Id||_m11AreaId!=new CNWCArea(area).Id))
+            { M11Reset(); _m11Player = cre; _m11Area = area;
+                _m11PlayerId=new CNWCObject(cre).Id;_m11AreaId=new CNWCArea(area).Id; }
             if (area != IntPtr.Zero && !JumpPositionService.AirborneFor(cre))
             {
                 Vector3 right = CameraService.Right(new CX.Engine.Camera(cam).Rot);
@@ -350,8 +358,14 @@ public sealed unsafe class CameraDriveService : IExtenderService
             keys[Fwd] = shift ? 1 : 0;
             walk = shift ? 0 : 1;
         }
-        Step(app, a);
-        walk = w0; keys[0] = k0; keys[1] = k1; keys[2] = k2; keys[3] = k3; keys[4] = k4; keys[5] = k5;
+        try { Step(app,a); }
+        finally
+        {
+            // Restore only the temporary key slots, not any movement state.
+            // A changed native app has no valid old input storage.
+            if(CameraService.App()==app&&new CClientExoApp(app).Internal.Ptr==a.Ptr)
+            {walk=w0;keys[0]=k0;keys[1]=k1;keys[2]=k2;keys[3]=k3;keys[4]=k4;keys[5]=k5;}
+        }
         if (a.DriveLastSend != sendBefore) { _sentTenths = tenths; _lastSendTick = now; _sends++; }
         _active = true; _engineAborts = engineKey;
     }
