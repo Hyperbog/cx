@@ -51,7 +51,7 @@ function Swap([string]$From,[string]$Expected,[string]$Current) {
         RequireHash $tmp $Expected
         Closed
         RequireHash $target $Current
-        [System.IO.File]::Replace($tmp,$target,$null)
+        [System.IO.File]::Replace($tmp,$target,[System.Management.Automation.Language.NullString]::Value)
         RequireHash $target $Expected
     } finally {
         if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}

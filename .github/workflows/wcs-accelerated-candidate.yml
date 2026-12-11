@@ -30,6 +30,9 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68
         with:
           dotnet-version: 10.0.401
+      - name: Installer preflight on disposable files
+        shell: pwsh
+        run: ./tools/wcs-candidate/Test-Installer.ps1 -Package 'tools/wcs-candidate'
       - name: Off-game policy and reference checks
         run: dotnet run --project tools/wcs-contact-check/wcs-contact-check.csproj -c Release
       - name: Full scene database regression
