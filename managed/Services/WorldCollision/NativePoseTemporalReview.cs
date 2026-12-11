@@ -33,6 +33,8 @@ internal struct NativePoseTemporalReview
     private Vector3 _root;
     private bool _conflict,_edited,_consumed;
     private WalkBoundaryEvidence _evidence;
+    private NativeRootChord _chord;
+    private TemporalPoseStamp _associated;
     internal void Begin(CoordinatedKey key,long input,long frame,int thread,long order)
     {
         this=default;
@@ -46,11 +48,28 @@ internal struct NativePoseTemporalReview
             order<=_begin||_walk!=0||_consumed){_conflict=true;return;}
         _walk=order;_root=root;_evidence=evidence;_edited=edited;
     }
+    // Four actual boundary samples, never inferred from desired or path bytes.
+    internal void WalkObserved(CoordinatedKey key,long input,long frame,int thread,long order,
+        in WalkBoundary before,in WalkBoundary prepared,in WalkBoundary native,in WalkBoundary final)
+    {
+        var evidence=NativeWalkBoundary.Compare(before,prepared,native,final);
+        Walk(key,input,frame,thread,order,final.Actual,evidence,native.Desired!=final.Desired);
+        if(!_conflict&&before==prepared&&native==final&&
+            (evidence==WalkBoundaryEvidence.NativeProgress||evidence==WalkBoundaryEvidence.NativeNoProgress))
+            _chord=new(prepared.Actual,native.Actual);
+    }
+    internal bool TryTakeChord(CoordinatedKey key,long input,TemporalPoseStamp pose,out NativeRootChord chord)
+    {
+        chord=default;
+        if(_conflict||!_consumed||_associated.Begin<=0||_associated!=pose||key!=_key||input!=_input||
+            !_chord.Supported||_chord.End!=_root)return false;
+        chord=_chord;_associated=default;_chord=default;return true;
+    }
     internal TemporalPoseResult Associate(CoordinatedKey key,long input,long frame,int thread,
         long publication,uint scene,uint body,Vector3 root,TemporalPoseStamp pose)
     {
         if(_input<=0)return TemporalPoseResult.MissingInput;
-        if(_consumed)return TemporalPoseResult.Consumed;
+        if(_consumed){_associated=default;_chord=default;return TemporalPoseResult.Consumed;}
         _consumed=true;
         if(key!=_key||input!=_input||body==0||scene==0)return TemporalPoseResult.Identity;
         if(_conflict)return TemporalPoseResult.ConflictingWalk;
@@ -67,6 +86,7 @@ internal struct NativePoseTemporalReview
         if(pose.Attempts!=1)return TemporalPoseResult.PoseRepeated;
         if(pose.Writers!=PoseWriterGap.None||pose.RunGeneration<=0||!AttachmentContinuity.Same(pose.AttachmentRevision,pose.AttachmentRevision))return TemporalPoseResult.UnsupportedWriter;
         if(_walk<=_begin||pose.Begin<=_walk||publication<=pose.End)return TemporalPoseResult.Order;
+        _associated=pose;
         return TemporalPoseResult.OrderedSample;
     }
 }

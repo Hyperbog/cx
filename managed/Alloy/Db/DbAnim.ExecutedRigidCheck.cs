@@ -31,6 +31,22 @@ public static unsafe partial class DbAnim
             result.FirstImpact>0&&result.FirstImpact<1;
     }
 
+    private static void CheckConditionalTurn(Checker check)
+    {
+        var track=new ControllerTrack{Type=CtlOrientation,Columns=4,Times=new[]{0f,1f},
+            Values=new[]{0f,0f,0f,1f,0f,0f,.70710678f,.70710678f}};
+        var old=new Quaternion(0,0,0,1.01f);int work=0;
+        bool ok=ConditionalTurnRange.Gain(track.Times,track.Values,old,ref work,65536,out double gain);
+        check.Expect(ok&&gain>1&&gain<100,"conditional turn reference");
+        if(!ok)return;
+        for(int i=0;i<=256;i++)
+        {
+            var q=Slerp(old,SampleQuat(track,i/256f),1f);
+            check.Expect(FloatContainment.AffineMagnitude(Matrix4x4.CreateFromQuaternion(q),out var m)&&m.Gain<=gain,
+                "actual changing quaternion and full-weight escape within conditional range");
+        }
+    }
+
     internal static bool ExecutedRigidCheck(ExtenderLog log)
     {
         var check=new Checker(log,"ExecutedRigidCheck");
@@ -114,7 +130,8 @@ public static unsafe partial class DbAnim
                 $"mixed inventory {unified} skin={envelope.SkinParts} rigid={envelope.RigidParts} gaps={gaps} parts={parts.Length}");
             check.Expect(envelope.NumericSample&&envelope.SampleRadius>0&&envelope.SampleRadius<=envelope.Radius,
                 $"effective CPU numerical sample {envelope.NumericSample} sample={envelope.SampleRadius:R} clip={envelope.Radius:R}");
-            var endpoints=ReviewPoseEndpoints(association,pose,out var pair,forward:true);
+            var shapes=new System.Collections.Generic.List<ChordPart>();
+            var endpoints=ReviewPoseEndpoints(association,pose,out var pair,forward:true,finalShapes:shapes);
             check.Expect(endpoints==PoseEndpointResult.ObservedEndpoints&&pair.Parts==3&&
                 pair.BeforeRadius>20&&pair.BeforeRadius>envelope.Radius&&
                 pair.AfterRadius<=envelope.Radius&&pair.From==.1f&&pair.To==.1f+.05f,
@@ -127,6 +144,10 @@ public static unsafe partial class DbAnim
             check.Expect(ReviewPoseEndpoints(association,pose with { Begin=pose.Begin+1 },out _)==PoseEndpointResult.TemporalRefused,
                 "wrong step token refusal");
             if(check.Ok)log.Info("EFP_ACTUAL_ENDPOINTS_SCENE_SELFCHECK_PASS (pre-step old pose outside clip, effective mixed arena and stage, post-step producer, same geometry identity)");
+            check.Expect(shapes.Count==3&&shapes.Exists(x=>x.Role==ChordPartRole.Rider)&&
+                shapes.TrueForAll(x=>x.Sphere.Radius<pair.AfterRadius),"effective numerical per-part envelopes");
+            CheckConditionalTurn(check);
+            if(check.Ok)log.Info("EFP_EFFECTIVE_CHORD_SHAPES_SCENE_SELFCHECK_PASS (actual per-part numeric arena bounds, sampled roles, actual changing quaternion sampler under conditional trig premise)");
             int numericWork=0;
             var c=body.Anims[0].Nodes[0].Controllers[0];
             check.Expect(FloatContainment.TrackMagnitude(c.Times,c.Values,3,c.Bezier,.1f,.15f,1,

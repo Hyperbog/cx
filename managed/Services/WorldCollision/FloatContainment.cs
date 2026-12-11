@@ -69,8 +69,12 @@ internal static class FloatContainment
     // weights is NOT normalized, and world translation uses blended W.
     internal static bool SampleRadius(Vector3 p,bool skin,uint slots,Vector4 weights,
         ReadOnlySpan<Matrix4x4> palette,Matrix4x4 world,Vector3 origin,out double radius)
+        =>SampleBounds(p,skin,slots,weights,palette,world,origin,out radius,out _,out _);
+
+    internal static bool SampleBounds(Vector3 p,bool skin,uint slots,Vector4 weights,
+        ReadOnlySpan<Matrix4x4> palette,Matrix4x4 world,Vector3 origin,out double radius,out Vector3 lo,out Vector3 hi)
     {
-        radius=0;
+        radius=0;lo=hi=default;
         Span<I> source=stackalloc I[4],sum=stackalloc I[4],dst=stackalloc I[4];
         if(!Vector(new(p,1),source)||!Affine(world)||!Vector(new(origin,0),dst))return false;
         if(skin)
@@ -103,7 +107,14 @@ internal static class FloatContainment
             r=Up(r+Math.Max(Math.Abs(Down(dst[j].Lo-o)),Math.Abs(Up(dst[j].Hi-o))));
         }
         if(!double.IsFinite(r)||r>Limit)return false;
-        radius=r;return true;
+        radius=r;
+        for(int j=0;j<3;j++)
+        {
+            float l=(float)dst[j].Lo,h=(float)dst[j].Hi;
+            lo[j]=l>dst[j].Lo?MathF.BitDecrement(l):l;
+            hi[j]=h<dst[j].Hi?MathF.BitIncrement(h):h;
+        }
+        return true;
     }
 
     // L1 affine operator bound (row-vector convention). Each affine

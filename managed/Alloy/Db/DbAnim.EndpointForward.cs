@@ -55,13 +55,14 @@ public static unsafe partial class DbAnim
     // supported time parameter, plus the actual old columns. No claim
     // the engine executes all those intermediate poses. Single-key
     // quaternion sampling invokes the real full-weight Slerp once,
-    // including its return-old escape; changing quaternion keys refuse.
+    // including its return-old escape. Changing keys use a separate
+    // conditional trig bound, never an ideal unit-quaternion assumption.
     private static bool EndpointLocal(EndpointNode a,EndpointNode b,ControllerTrack[] tracks,
         TemporalRun run,ref int work,int budget,out AnimationLinkRange bound,out bool idealGraft)
     {
         bound=default;idealGraft=false;
         double t=Math.Max(L1(a.Pos),L1(b.Pos)),scale=Math.Max(Math.Abs((double)a.Scale),Math.Abs((double)b.Scale));
-        Quaternion q=a.Rot;int seen=0;
+        Quaternion q=a.Rot;int seen=0;double varyingGain=0;
         idealGraft=IdentityRotation(a.Rot)&&IdentityRotation(b.Rot)&&a.Scale>0&&b.Scale>0;
         foreach(var c in tracks)
         {
@@ -70,11 +71,20 @@ public static unsafe partial class DbAnim
             if(bit==0||(seen&bit)!=0)return false;seen|=bit;
             if(bit==2)
             {
-                if(c.Bezier||c.Columns!=4||c.Times.Length!=1||
-                    !AnimationTrackRange.RotationGain(c.Times,c.Values,ref work,budget,out _))return false;
-                q=Slerp(a.Rot,Q4(c.Values,0),1f);
+                if(c.Bezier||c.Columns!=4||(run.Curves&&c.Times.Length>=3))return false;
+                if(c.Times.Length==1)
+                {
+                    if(!AnimationTrackRange.RotationGain(c.Times,c.Values,ref work,budget,out _))return false;
+                    q=Slerp(a.Rot,Q4(c.Values,0),1f);
+                    idealGraft&=IdentityRotation(q)&&IdentityRotation(Q4(c.Values,0));
+                }
+                else
+                {
+                    if(!ConditionalTurnRange.Gain(c.Times,c.Values,a.Rot,ref work,budget,out varyingGain))return false;
+                    q=Slerp(a.Rot,SampleQuat(c,run.Posed.Time),1f);
+                    idealGraft=false;
+                }
                 if(q!=b.Rot)return false;
-                idealGraft&=IdentityRotation(q)&&IdentityRotation(Q4(c.Values,0));
             }
             else
             {
@@ -93,7 +103,7 @@ public static unsafe partial class DbAnim
         if(((seen&1)==0&&a.Pos!=b.Pos)||((seen&2)==0&&a.Rot!=b.Rot)||((seen&4)==0&&a.Scale!=b.Scale))return false;
         if(!FloatContainment.AffineMagnitude(Matrix4x4.CreateFromQuaternion(a.Rot),out var r0)||
             !FloatContainment.AffineMagnitude(Matrix4x4.CreateFromQuaternion(q),out var r1)||
-            !FloatContainment.RoundedCompose(new(0,Math.Max(r0.Gain,r1.Gain)),new(0,scale),out var g))return false;
+            !FloatContainment.RoundedCompose(new(0,Math.Max(varyingGain,Math.Max(r0.Gain,r1.Gain))),new(0,scale),out var g))return false;
         return AnimationTrackRange.Compose(new(0,1),new(t,g.Gain),out bound);
     }
 

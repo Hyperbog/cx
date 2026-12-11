@@ -20,7 +20,7 @@ public static unsafe partial class DbAnim
     private readonly record struct EndpointNode(EndpointNodeKey Key,Vector3 Pos,Quaternion Rot,float Scale,
         Matrix4x4 World,Matrix4x4 OwnerWorld,float OwnerScale);
     private sealed record EndpointMesh(EnvelopePart Key,int Generation,int BoneBase,DbBoneEvidence Palette,
-        Matrix4x4[] Matrices,SkinInfluenceChain[] Chains,double WeightUpper,double Radius);
+        Matrix4x4[] Matrices,SkinInfluenceChain[] Chains,double WeightUpper,double Radius,ChordPart Shape);
     private sealed record EndpointSample(Matrix4x4 Root,EndpointNode[] Nodes,EndpointMesh[] Meshes,
         double Radius,int Work);
     private sealed record EndpointPair(TemporalPoseStamp Begin,EndpointSample? Before,
@@ -148,9 +148,12 @@ public static unsafe partial class DbAnim
                 if(!AlloyRenderer.CopyDbSkinPalette(at,matrices)||!AlloyRenderer.DbBoneEvidenceMatches(at,palette,matrices))return null;
             }
             else if(at>=0)return null;
-            if(!MeshArena.HostNumericRadius(e.Range,e.Skin,matrices,SceneDb.PartWorld[p],root.Translation,
-                ref work,EndpointBudget,out double radius,out int gen)||(e.Skin&&gen!=skinGen))return null;
-            var m=new EndpointMesh(e,gen,at,palette,matrices,chains,weight,radius);
+            if(!MeshArena.HostNumericBounds(e.Range,e.Skin,matrices,SceneDb.PartWorld[p],root.Translation,
+                ref work,EndpointBudget,out double radius,out int gen,out var lo,out var hi)||(e.Skin&&gen!=skinGen))return null;
+            if(!ActorClearanceReference.Envelope(e.Owner,e.Part,e.Owner==actor.Value?ActorPartRole.Body:ActorPartRole.Attachment,
+                lo,hi,out var sphere))return null;
+            var role=e.Owner==actor.Value?ChordPartRole.Body:Grafted(new DbId(e.Owner).Index)?ChordPartRole.Graft:ChordPartRole.Rider;
+            var m=new EndpointMesh(e,gen,at,palette,matrices,chains,weight,radius,new(sphere,role));
             if(!MeshCurrent(m))return null;
             meshes[i]=m;max=Math.Max(max,radius);
         }
@@ -180,7 +183,7 @@ public static unsafe partial class DbAnim
     }
 
     internal static PoseEndpointResult ReviewPoseEndpoints(TemporalPoseResult association,TemporalPoseStamp pose,
-        out PoseEndpointObservation result,bool forward=false)
+        out PoseEndpointObservation result,bool forward=false,List<ChordPart>? finalShapes=null)
     {
         result=default;
         if(association!=TemporalPoseResult.OrderedSample||!ExecutedRun(new DbId(pose.Owner),pose,out var run))
@@ -198,13 +201,14 @@ public static unsafe partial class DbAnim
         for(int i=0;i<b.Meshes.Length;i++)
         {
             var x=b.Meshes[i];var y=current.Meshes[i];
-            if(x.Key!=y.Key||x.Generation!=y.Generation||x.BoneBase!=y.BoneBase||x.Radius!=y.Radius||
+            if(x.Key!=y.Key||x.Generation!=y.Generation||x.BoneBase!=y.BoneBase||x.Radius!=y.Radius||x.Shape!=y.Shape||
                 !SamePaletteWrite(x.Palette,y.Palette)||!x.Matrices.AsSpan().SequenceEqual(y.Matrices)||
                 !SameChains(x,y))return PoseEndpointResult.Changed;
         }
         if(!ExecutedRun(new DbId(pose.Owner),pose,out var final)||final!=run)return PoseEndpointResult.Changed;
         EndpointForwardObservation bound=default;
         if(forward)TryEndpointForward(pose,run,a,b,out bound);
+        if(finalShapes!=null)foreach(var m in b.Meshes)finalShapes.Add(m.Shape);
         result=new(run.Before.Time,run.Posed.Time,a.Meshes.Length,a.Root.Translation,b.Root.Translation,
             a.Radius,b.Radius,a.Work+b.Work+current.Work,bound);
         return PoseEndpointResult.ObservedEndpoints;

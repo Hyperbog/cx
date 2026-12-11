@@ -64,8 +64,12 @@ public static unsafe partial class MeshArena
     // bytes. No future palette or GPU arithmetic assumption.
     internal static bool HostNumericRadius(int range,bool skin,ReadOnlySpan<Matrix4x4> palette,
         Matrix4x4 world,Vector3 origin,ref int work,int budget,out double radius,out int generation)
+        =>HostNumericBounds(range,skin,palette,world,origin,ref work,budget,out radius,out generation,out _,out _);
+
+    internal static bool HostNumericBounds(int range,bool skin,ReadOnlySpan<Matrix4x4> palette,
+        Matrix4x4 world,Vector3 origin,ref int work,int budget,out double radius,out int generation,out Vector3 lo,out Vector3 hi)
     {
-        radius=0;generation=0;
+        radius=0;generation=0;lo=new(float.MaxValue);hi=new(float.MinValue);
         lock(_gate)
         {
             if(!Alive(range))return false;
@@ -85,9 +89,9 @@ public static unsafe partial class MeshArena
                 int o=(r.Base+v)*stride;Vector3 p=new(mirror[o],mirror[o+1],mirror[o+2]);
                 uint slots=skin?BitConverter.SingleToUInt32Bits(mirror[o+10]):0;
                 Vector4 weights=skin?new(mirror[o+11],mirror[o+12],mirror[o+13],mirror[o+14]):default;
-                if(!CX.Services.WorldCollision.FloatContainment.SampleRadius(p,skin,slots,weights,
-                    palette,world,origin,out double bound))return false;
-                radius=Math.Max(radius,bound);
+                if(!CX.Services.WorldCollision.FloatContainment.SampleBounds(p,skin,slots,weights,
+                    palette,world,origin,out double bound,out var vLo,out var vHi))return false;
+                radius=Math.Max(radius,bound);lo=Vector3.Min(lo,vLo);hi=Vector3.Max(hi,vHi);
             }
             generation=r.Gen;return true;
         }

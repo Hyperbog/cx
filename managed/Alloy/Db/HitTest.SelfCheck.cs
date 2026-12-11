@@ -538,7 +538,25 @@ public static unsafe partial class HitTestCheck
             var swept=spatial.ReviewDeclaredEnvelope(revision,declaration,sweepOwners,sampledGaps,scratch,10000);
             if(swept.Contact!=UnifiedSweepContact.PotentialImpact||swept.Gaps==GeometryGap.None)
                 return Fail(log,$"declared scene envelope sweep {swept.Contact} {swept.QueryKind} {swept.Gaps}");
+            // Actual sampled scene envelopes, stationary chord plus a
+            // declared translating fixture. No claim of actual motion.
+            var chordParts=new ChordPart[actualSample.Length];
+            for(int i=0;i<chordParts.Length;i++)
+                chordParts[i]=new(actualSample[i],actualSample[i].Role==ActorPartRole.Body?ChordPartRole.Body:ChordPartRole.Rider);
+            var stationary=new NativeRootChord(new(600,0,1),new(600,0,1));
+            var observed=spatial.ReviewObservedChord(revision,actor.Value,stationary,chordParts,sampledGaps,scratch,10000);
+            if(observed.Contact==ChordContact.Unknown||observed.Parts!=2||observed.Gaps==GeometryGap.None)
+                return Fail(log,$"observed chord scene sample {observed.Contact} gaps={observed.Gaps}");
+            var translating=new NativeRootChord(new(603,0,1),new(607,0,1));
+            var declaredParts=new ChordPart[]{
+                new(new(actor.Value,actualSample[0].Part,ActorPartRole.Body,new(607,0,1),.25),ChordPartRole.Body),
+                new(new(item.Value,actualSample[1].Part,ActorPartRole.Attachment,new(607,3,1),.25),ChordPartRole.Rider)};
+            var crossing=spatial.ReviewObservedChord(revision,actor.Value,translating,declaredParts,sampledGaps,scratch,10000);
+            if((crossing.Contact&ChordContact.BodyImpact)==0||(crossing.Contact&ChordContact.Unknown)!=0)
+                return Fail(log,$"observed chord scene crossing {crossing.Contact} gaps={crossing.Gaps}");
             SceneDb.TouchPart(p,Dirty.Anim);
+            if(spatial.ReviewObservedChord(revision,actor.Value,stationary,chordParts,sampledGaps,scratch,10000).Contact!=ChordContact.Unknown)
+                return Fail(log,"observed chord stale world");
             if(spatial.ReviewDeclaredEnvelope(revision,declaration,sweepOwners,sampledGaps,scratch,10000).QueryKind
                 !=SpatialQueryKind.Stale)return Fail(log,"stale declared envelope sweep");
             var stale=spatial.ReviewActorInterval(revision,intervalKey,intervalKey with { Pose=2 },
@@ -554,6 +572,9 @@ public static unsafe partial class HitTestCheck
                 return Fail(log,$"coordinated missing draw contact={missing.Contact} gaps={missing.Gaps}");
             if(spatial.ReviewDeclaredEnvelope(incomplete,declaration,sweepOwners,sampledGaps,scratch,10000).Contact
                 !=UnifiedSweepContact.Unknown)return Fail(log,"incomplete world declared envelope");
+            if(spatial.ReviewObservedChord(incomplete,actor.Value,stationary,chordParts,sampledGaps,scratch,10000).Contact!=ChordContact.Unknown)
+                return Fail(log,"observed chord incomplete world");
+            log.Info("EFP_OBSERVED_CHORD_WORLD_SELFCHECK_PASS (actual sampled scene adapter, declared chord crossing, stale and incomplete refusal)");
             log.Info("EFP_DECLARED_ENVELOPE_WORLD_SELFCHECK_PASS (actual world adapter, declared linear sweep, stale and incomplete refusal)");
             log.Info("EFP_COORDINATED_GEOMETRY_SCENE_SELFCHECK_PASS (real sampled actor, declared attachment interval, stale revision, missing draw refused, no authorization)");
             log.Info("EFP_ACTOR_POSE_SELFCHECK_PASS (composed rigid body, attached mesh, moved attachment, no native authorization)");

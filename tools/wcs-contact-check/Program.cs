@@ -45,6 +45,7 @@ CoordinatedDriveFixture.Check();
 AnimationTrackRangeFixture.Check();
 FloatContainmentFixture.Check();
 UnifiedSweepFixture.Check();
+ChordReferenceFixture.Check();
 PosedIntervalFixture.Check();
 NativePoseTemporalFixture.Check();
 
