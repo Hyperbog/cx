@@ -45,3 +45,14 @@ Stop on crash, persistent trap, severe jitter or loss of control; preserve logs
 and roll back. Upload completed table, manifest.json, complete cx.log from this
 run and relevant screenshots/video. Keep prior logs separately. Native movement
 passing does not establish zero visual penetration.
+
+## Keyboard regression correction
+The prior candidate 007702e8 compared the internal UpdateDriveMode callback
+pointer with the outer CClientExoApp pointer. The corrected adapter resolves
+the outer wrapper to its current internal client before comparing identity.
+This is a source-confirmed defect, not yet a live-confirmed recovery.
+Before installing the corrected candidate, use the OLD candidate's rollback
+script to restore its verified original DLL. Do not authorize the defective
+candidate as the original baseline of the replacement. First test ordinary
+W/A/S/D on clear ground in first person, walking/running and key release.
+Only continue the wall checklist if these pass.

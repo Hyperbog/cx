@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/wcs-accelerated-candidate.yml'
       - 'tools/wcs-candidate/**'
+      - 'managed/Services/Camera/CameraDriveService.cs'
+      - 'managed/Services/Camera/GroundInputPolicy.cs'
 permissions:
   contents: read
 jobs:

@@ -12,6 +12,10 @@ internal readonly record struct GroundInputChoice(float Forward,float Side,Groun
 internal static class GroundInputPolicy
 {
     internal interface IProbe { GroundProbe Probe(float forward,float side); }
+    // All three values belong to the INTERNAL client domain. The outer
+    // wrapper is resolved separately by the native adapter.
+    internal static bool DriveContextMatches(nint callbackInternal,nint capturedInternal,nint currentInternal)
+        =>callbackInternal!=0&&callbackInternal==capturedInternal&&callbackInternal==currentInternal;
     internal static GroundProbe Combine(int actual,int desired)
         =>actual is not (0 or 1)||desired is not (0 or 1)?GroundProbe.Unknown:
             actual==1&&desired==1?GroundProbe.Clear:GroundProbe.Blocked;

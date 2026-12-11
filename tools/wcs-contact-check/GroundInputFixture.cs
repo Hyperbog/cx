@@ -17,6 +17,15 @@ internal static class GroundInputFixture
     {
         int n=0;
         void Expect(bool ok,string why){n++;if(!ok)throw new InvalidOperationException("Ground input: "+why);}
+        // Distinct outer and inner addresses model the real wrapper chain.
+        nint outer=0x1000,inner=0x2000,replacement=0x3000;
+        Expect(GroundInputPolicy.DriveContextMatches(inner,inner,inner),"live internal hook identity");
+        Expect(!GroundInputPolicy.DriveContextMatches(inner,inner,outer),"outer pointer is not the internal client");
+        Expect(!GroundInputPolicy.DriveContextMatches(inner,inner,replacement),"replaced internal client");
+        Expect(!GroundInputPolicy.DriveContextMatches(inner,outer,inner),"wrong captured client");
+        Expect(!GroundInputPolicy.DriveContextMatches(inner,inner,0),"missing current client");
+        Expect(!GroundInputPolicy.DriveContextMatches(0,0,0),"null identity");
+        Console.WriteLine("EFP_DRIVE_CONTEXT_IDENTITY_SELFCHECK_PASS (internal callback identity, distinct outer wrapper, replacement and null refusal)");
         var clear=GroundProbe.Clear;var blocked=GroundProbe.Blocked;var unknown=GroundProbe.Unknown;
         foreach(var a in new[]{-1,0,1,2})
         foreach(var b in new[]{-1,0,1,2})

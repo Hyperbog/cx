@@ -151,8 +151,15 @@ public sealed unsafe class CameraDriveService : IExtenderService
         f=choice.Forward;s=choice.Side;
     }
 
+    // UpdateDriveMode's this is CClientExoAppInternal; CameraService.App()
+    // resolves the OUTER CClientExoApp. Comparing these distinct objects
+    // rejects every ordinary input before the native drive call.
     private static bool CurrentDriveApp(IntPtr app,CClientExoAppInternal a)
-        =>app!=IntPtr.Zero&&CameraService.App()==app&&new CClientExoApp(app).Internal.Ptr==a.Ptr;
+    {
+        IntPtr outer=CameraService.App();
+        if(outer==IntPtr.Zero)return false;
+        return GroundInputPolicy.DriveContextMatches(app,a.Ptr,new CClientExoApp(outer).Internal.Ptr);
+    }
     private static void M11ZeroStep(IntPtr app, CClientExoAppInternal a)
     {
         Span<int> keys = a.DriveKeys;
