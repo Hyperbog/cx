@@ -57,8 +57,9 @@ internal static class CompoundSweepReference
 
     internal static CompoundSweepResult Review(CameraSpatialStore store,GeometryRevision revision,
         uint actor,ActorCompoundSample sample,in CameraEnvelope camera,NativeRootChord chord,
-        Span<SpatialTriangle> scratch,int budget)
+        Span<SpatialTriangle> scratch,int budget,List<MotionTriangle>? contactFaces=null)
     {
+        contactFaces?.Clear();
         var gaps=sample.Gaps|Permanent;
         if(revision==default||revision!=store.Revision||budget<=0||
             !Bounds(actor,sample,camera,chord,out var lo,out var hi))
@@ -90,7 +91,8 @@ internal static class CompoundSweepReference
             if(end==EnvelopeContact.Invalid||path==EnvelopeContact.Invalid)
                 return CompoundSweepResult.Unknown(gaps|GeometryGap.Malformed,work);
             cameraEnd|=end!=EnvelopeContact.Clear;
-            if(end!=EnvelopeContact.Clear||path!=EnvelopeContact.Clear)contacts|=CompoundContact.Camera;
+            bool faceContact=end!=EnvelopeContact.Clear||path!=EnvelopeContact.Clear;
+            if(faceContact)contacts|=CompoundContact.Camera;
             foreach(var p in sample.Parts)
             {
                 if(work>=budget)return CompoundSweepResult.Unknown(gaps|GeometryGap.Budget,work);
@@ -100,7 +102,13 @@ internal static class CompoundSweepReference
                 work+=BodyBoxSweep.AxisWork;boxes++;
                 var hit=BodyBoxSweep.Classify(chord,p.Bounds,t);
                 if(hit==EnvelopeContact.Invalid)return CompoundSweepResult.Unknown(gaps|GeometryGap.Malformed,work);
-                if(hit!=EnvelopeContact.Clear)contacts|=Role(p,actor);
+                if(hit!=EnvelopeContact.Clear){contacts|=Role(p,actor);faceContact=true;}
+            }
+            if(faceContact&&contactFaces!=null)
+            {
+                if(work>=budget||contactFaces.Count>=32)
+                    return CompoundSweepResult.Unknown(gaps|GeometryGap.Budget,work);
+                work++;contactFaces.Add(t);
             }
         }
         // Partial geometry may report candidate hits but never a clean

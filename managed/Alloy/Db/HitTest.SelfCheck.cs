@@ -642,6 +642,15 @@ public static unsafe partial class HitTestCheck
             if(hit.Kind!=CompoundReviewKind.PotentialContact||!hit.CameraEndOverlap||
                 hit.Contacts!=(CompoundContact.Camera|CompoundContact.Direct)||hit.Gaps==GeometryGap.None)
                 return Fail(log,$"production integrated compound {hit}");
+            if(world.ReviewSlide(revision,actor.Value,sample,camera,root+Vector3.UnitY,scratch,65536).Kind
+                !=ContactSlideKind.InitialContact)return Fail(log,"slide initial overlap deferred");
+            Fixture.Move(wall,root+new Vector3(1.3f,.4f,0));
+            revision=world.Refresh(physical:true);
+            var slide=world.ReviewSlide(revision,actor.Value,sample,camera,root+new Vector3(1,1,0),scratch,65536);
+            if(slide.Kind!=ContactSlideKind.Tangent||slide.End!=root+Vector3.UnitY||
+                (slide.RequestedContacts&CompoundContact.Camera)==0||slide.Gaps==GeometryGap.None)
+                return Fail(log,$"scene contact slide {slide}");
+            log.Info("EFP_CONTACT_SLIDE_SCENE_PASS (real sampled scene and compound, reference only)");
             // Change only an authored surface ID, not any transform/mark.
             // The two physical observations must no longer agree.
             int original=mesh.Faces[0].Surface;
