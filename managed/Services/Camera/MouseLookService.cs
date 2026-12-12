@@ -40,6 +40,7 @@ public sealed unsafe partial class MouseLookService : IExtenderService
     private static int _looks, _clicks, _actions;
     /// <summary>Action camera held (the cursor captured) and the centre the events are pinned to.</summary>
     private static bool _action;
+    private static bool _deathReadReady;
     // Releasing the cursor or pausing for UI must not re-level the camera.
     private static class EntryPitchState
     {
@@ -75,6 +76,7 @@ public sealed unsafe partial class MouseLookService : IExtenderService
                                SymbolMap.SdlSetRelativeMouseMode, SymbolMap.SdlWarpMouseInWindow, SymbolMap.SdlShowCursor,
                                SymbolMap.SdlGetKeyboardFocus, SymbolMap.SdlSetWindowGrab, SymbolMap.SdlGetWindowGrab, SymbolMap.SdlGetWindowSize,
                                SymbolMap.GuiMan, SymbolMap.GuiObjectHitCheck, SymbolMap.GetModule, SymbolMap.AppManager)) return;
+        _deathReadReady = EngineLayout.Require(log, "MouseLook.death", "CNWCCreature", "CNWCCreatureStats");
         Crosshair.Register();
         FirstPersonHeadFilter.Init(log);
         ActionKeyChanged();
@@ -114,7 +116,8 @@ public sealed unsafe partial class MouseLookService : IExtenderService
             if (_state != State.Idle) Release();
             return Forward(ev);
         }
-        if (!MouseLook.LookEnabled)
+        // A stock modal or observed player death owns the pointer, before any event is pinned or swallowed.
+        if (NativeCursorBlocked() || !MouseLook.LookEnabled)
         {
             _cursor.Reset();
             if (_action) SetAction(false);
@@ -200,6 +203,16 @@ public sealed unsafe partial class MouseLookService : IExtenderService
     }
 
     // ---- the action camera ----
+
+    private static bool NativeCursorBlocked()
+    {
+        if (CursorReleasePolicy.BlocksCapture(Native.ModalPanelUp(), -1)) return true;
+        if (!_deathReadReady || !GameGate.InGame || !CameraService.Live) return false;
+        IntPtr player = CameraService.PlayerCreature();
+        if (player == IntPtr.Zero) return false;
+        CNWCCreatureStats stats = new CNWCCreature(player).Stats;
+        return CursorReleasePolicy.BlocksCapture(false, stats.IsNull ? -1 : stats.Damage);
+    }
 
     private static bool ActionWanted() => ActionGateOpen() && !_cursor.Freed(CameraService.Mode);
 
@@ -320,7 +333,7 @@ public sealed unsafe partial class MouseLookService : IExtenderService
     private sealed class ActionToggle : IChordConsumer
     {
         public int Priority => 1;
-        public bool WantsKey(int key) => Wants(ToggleCode, key);
+        public bool WantsKey(int key) => !NativeCursorBlocked() && Wants(ToggleCode, key);
         /// <summary>Whether a chord on <paramref name="key"/> is the toggle bound to <paramref name="toggle"/>: a key, or a
         /// thumb button carried negative; 0 binds none.</summary>
         internal static bool Wants(int toggle, int key) => toggle != 0 && key == toggle;
@@ -328,7 +341,7 @@ public sealed unsafe partial class MouseLookService : IExtenderService
         public void FireMouse(int button, int sdlMods) { if (ToggleCode < 0 && -button == ToggleCode) Flip(); }
         private static void Flip()
         {
-            if (CameraService.Mode != 2) MouseLook.Action.Set(!MouseLook.Action.V);
+            if (CameraService.Mode != 2 && !NativeCursorBlocked()) MouseLook.Action.Set(!MouseLook.Action.V);
         }
     }
 

@@ -49,6 +49,7 @@ ChordReferenceFixture.Check();
 BodyTranslationFixture.Check();
 BodyBoxFixture.Check();
 GroundInputFixture.Check();
+CursorReleaseFixture.Check();
 PosedIntervalFixture.Check();
 NativePoseTemporalFixture.Check();
 
