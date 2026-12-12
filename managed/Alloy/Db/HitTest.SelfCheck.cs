@@ -76,7 +76,7 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log) && ActorPoseCoverage(log) && PosedSkinCoverage(log) && DbAnim.IntegratedTemporalCheck(log) && DbAnim.ExecutedRigidCheck(log) && DbAnim.ExecutedGraftCheck(log) && DbAnim.NamedStitchedInfluenceCheck(log) && CommonAnchorCoverage(log) && SceneMutationCoverage(log);
+        return Empty(log, "CameraGeometryReview") && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log) && ActorPoseCoverage(log) && PosedSkinCoverage(log) && DbAnim.IntegratedTemporalCheck(log) && DbAnim.ExecutedRigidCheck(log) && DbAnim.ExecutedGraftCheck(log) && DbAnim.NamedStitchedInfluenceCheck(log) && CommonAnchorCoverage(log) && SceneMutationCoverage(log) && ProductionFoundationCoverage(log);
     }
 
     // Real table lifecycle and draw scan; native pointers below are inert
@@ -396,10 +396,17 @@ public static unsafe partial class HitTestCheck
             skinWork=0;
             if(DbAnim.TrySkinInfluenceChains(partId,ref skinWork,1,out _))
                 return Fail(log,"skin chain work cap");
-            var observed=ActorPoseReference.CaptureStable(w.Scene,actor,out var gaps);
+            var compoundResources=new System.Collections.Generic.List<ActorPoseReference.SkinIdentity>();
+            var observed=ActorPoseReference.CaptureStable(w.Scene,actor,out var gaps,evidence:compoundResources);
             if(observed.Length!=1||MathF.Abs(observed[0].Center.X-602)>.001f||
                 (gaps&GeometryGap.DrawBounds)!=0||gaps==GeometryGap.None)
                 return Fail(log,"skin mirror sampled bounds");
+            var compound=ActorPoseReference.CaptureCompound(w.Scene,actor,observed,compoundResources,gaps);
+            if(compound==null||compound.Actor!=actor.Value||compound.Numeric!=1||compound.Direct!=1||
+                !compound.Parts[0].Skin||compound.Parts[0].Bounds.Lo.X>601.5f||
+                compound.Parts[0].Bounds.Hi.X<602.5f||compound.Gaps==GeometryGap.None)
+                return Fail(log,"actual skin compound numeric producer");
+            log.Info("EFP_COMPOUND_SKIN_PRODUCER_PASS (effective arena and observed palette, sampled only)");
             AlloyRenderer.DbBonePublish();
             skinWork=0;
             if(!DbAnim.TrySkinInfluenceChains(partId,ref skinWork,65536,out var published)||
@@ -581,6 +588,85 @@ public static unsafe partial class HitTestCheck
             return true;
         }
         finally { Fixture.Tear(); }
+    }
+
+    // Real scene DB, real recipe/arena, synthetic geometry. No native
+    // executable, no renderer submission and no assertion of runtime solidity.
+    private static bool ProductionFoundationCoverage(ExtenderLog log)
+    {
+        var scene=Fixture.NewScene();DbId tile=default;
+        try
+        {
+            Vector3 root=new(600,0,1);
+            var actor=Fixture.CameraWall(scene,root,true,HitTest.ClassCharacter,false);
+            var wall=Fixture.CameraWall(scene,root+new Vector3(.9f,0,0),true);
+            var floor=Fixture.PhysicalFloor(scene,root+new Vector3(0,0,-2));
+            int ap=SceneDb.ObjPartFirst[actor.Index],fp=SceneDb.ObjPartFirst[floor.Index];
+            var model=SceneDb.ObjModel[actor.Index]!;
+            int recipe=DrawRecipe.Intern(model,0,plan:false);
+            if(recipe<0||DrawRecipe.Range(recipe)<0)return Fail(log,"production compound arena");
+            DrawRecipe.Assign(ap,recipe);
+            var mesh=SceneDb.PartModel[fp]!.Nodes[0].Mesh!;
+            tile=SceneDb.Tiles.Alloc();
+            if(tile.IsNull)return Fail(log,"production physical tile slot");
+            int ti=tile.Index;
+            SceneDb.TileScene[ti]=scene;SceneDb.TileObj[ti]=floor;
+            SceneDb.TileModel[ti]=SceneDb.ObjModel[floor.Index];
+            SceneDb.TileIsBorder[ti]=false;SceneDb.TileGridX[ti]=60;SceneDb.TileGridY[ti]=0;
+            SceneDb.TileOrient[ti]=0;
+            var lo=new Vector3(597,-4,-3);var hi=new Vector3(604,4,5);
+            var world=new SceneSpatialReference(95,scene,lo,hi);
+            var revision=world.Refresh(physical:true);
+            var physical=world.Physical;
+            if(revision==default||!physical.Observed||physical.Faces!=2||physical.SurfaceIds!=1||
+                physical.MissingTiles!=0||physical.ExactDrawMatches!=0||physical.Gaps==GeometryGap.None)
+                return Fail(log,$"production walkmesh observation {physical}");
+            var resources=new System.Collections.Generic.List<ActorPoseReference.SkinIdentity>();
+            var parts=ActorPoseReference.CaptureStable(scene,actor,out var gaps,evidence:resources);
+            if(parts.Length!=1)return Fail(log,"production actor inventory");
+            var sample=ActorPoseReference.CaptureCompound(scene,actor,parts,resources,gaps);
+            if(sample==null||sample.Numeric!=1||sample.Direct!=1||sample.Root!=root||
+                sample.Parts[0].Bounds.Lo.X>599.5f||sample.Parts[0].Bounds.Hi.X<600.5f||
+                sample.Parts[0].Part!=SceneDb.Parts.IdAt(ap).Value||
+                sample.Parts[0].Recipe!=recipe||sample.Gaps==GeometryGap.None)
+                return Fail(log,"production compound rigid numeric producer");
+            var repeat=ActorPoseReference.CaptureCompound(scene,actor,parts,resources,gaps);
+            if(repeat==null||!sample.Same(repeat))return Fail(log,"production compound repeat");
+            Vector3 eye=root+new Vector3(.1f,0,0);
+            Span<Vector3> near=stackalloc Vector3[4] { eye+new Vector3(.6f,-.15f,-.15f),
+                eye+new Vector3(.6f,.15f,-.15f),eye+new Vector3(.6f,.15f,.15f),
+                eye+new Vector3(.6f,-.15f,.15f) };
+            if(!CameraEnvelope.TryCreate(eye,near,out var camera))return Fail(log,"production projection");
+            var scratch=new SpatialTriangle[64];
+            var hit=world.ReviewCompound(revision,actor.Value,sample,camera,new(root,root),scratch,65536);
+            if(hit.Kind!=CompoundReviewKind.PotentialContact||!hit.CameraEndOverlap||
+                hit.Contacts!=(CompoundContact.Camera|CompoundContact.Direct)||hit.Gaps==GeometryGap.None)
+                return Fail(log,$"production integrated compound {hit}");
+            // Change only an authored surface ID, not any transform/mark.
+            // The two physical observations must no longer agree.
+            int original=mesh.Faces[0].Surface;
+            var unstable=world.Refresh(()=>mesh.Faces[0].Surface=7,physical:true);
+            if(world.Physical.Observed)return Fail(log,"production changed surface accepted");
+            mesh.Faces[0].Surface=original;
+            var fresh=world.Refresh(physical:true);
+            if(fresh==default||!world.Physical.Observed||world.Physical.SurfaceIds!=1)
+                return Fail(log,"production fresh physical observation");
+            SceneDb.TouchPart(ap,Dirty.Anim);
+            if(world.Physical.Observed)return Fail(log,"production stale physical summary");
+            if(world.ReviewCompound(fresh,actor.Value,sample,camera,new(root,root),scratch,65536).Kind
+                !=CompoundReviewKind.Unknown)return Fail(log,"production stale compound");
+            log.Info("EFP_PRODUCTION_FOUNDATION_SCENE_PASS (tile AABB, effective rigid arena, integrated camera/body, changed surface and stale revision refused, no authorization)");
+            return true;
+        }
+        finally
+        {
+            if(SceneDb.Tiles.Valid(tile))
+            {
+                SceneDb.TileObj[tile.Index]=default;SceneDb.TileModel[tile.Index]=null;
+                SceneDb.TileScene[tile.Index]=default;SceneDb.Tiles.Free(tile);
+            }
+            Fixture.Tear();
+        }
     }
 
     private static bool CameraSpatialUpdateCoverage(ExtenderLog log)

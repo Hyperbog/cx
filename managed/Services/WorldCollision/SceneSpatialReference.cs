@@ -30,7 +30,11 @@ internal sealed class SceneSpatialReference
     private ulong _revision;
     internal int LastRebuilt=>OnThread?_store.LastRebuilt:0;
     private PhysicalSurfaceSummary _physical=PhysicalSurfaceSummary.Unknown;
-    internal PhysicalSurfaceSummary Physical=>OnThread?_physical:PhysicalSurfaceSummary.Unknown;
+    // The summary is only a value associated with the current owner-thread
+    // observation. Marked staleness must not expose a previous positive row.
+    internal PhysicalSurfaceSummary Physical=>OnThread&&Live&&_observed!=null&&
+        _store.Revision!=default&&_stamp==SceneMutationStamp.Read()?
+        _physical:PhysicalSurfaceSummary.Unknown;
     private bool OnThread=>Environment.CurrentManagedThreadId==_thread;
     private bool Live=>SceneDb.Scenes.Valid(_scene)&&SceneDb.SceneIsWorld[_scene.Index];
     internal SceneSpatialReference(ulong session,DbId scene,Vector3 lo,Vector3 hi)

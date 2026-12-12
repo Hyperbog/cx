@@ -171,6 +171,15 @@ public static unsafe partial class HitTestCheck
             return o;
         }
 
+        internal static DbId PhysicalFloor(DbId scene,Vector3 pos)
+        {
+            var mesh=Quad(0,0,1,2);mesh.Render=false;mesh.WalkMesh=true;
+            var o=Obj(scene,Model("physical-floor",HitTest.ClassTile,mesh,NodeKind.Aabb),
+                pos,Quaternion.Identity,1,HitTest.ClassTile,true);
+            Array.Resize(ref _objs,_objs.Length+1);_objs[^1]=o;
+            return o;
+        }
+
         internal static DbId CameraWall(DbId scene, Vector3 pos, bool aligned, byte cls = 0, bool statics = true, bool includeDraw = true)
         {
             MeshDef mesh = Cube(.5f, 0);
