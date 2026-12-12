@@ -11,7 +11,14 @@ internal readonly record struct CoordinatedKey(uint Actor,uint Area,nint ActorAd
 {
     internal bool Valid=>Actor!=0&&Area!=0&&ActorAddress!=0&&AreaAddress!=0&&ControllerEpoch>0;
 }
-internal readonly record struct CoordinatedGeometrySample(long Frame,GeometryRevision World,int Parts,
+// Capture identity is scoped to a diagnostic publication, not a reusable lease.
+// Point and chord stores have independent revision namespaces.
+internal readonly record struct CoordinatedGeometryIdentity(long Capture,int Thread,uint Scene,uint Body)
+{
+    internal bool Valid=>Capture>0&&Thread>0&&Scene!=0&&Body!=0;
+    internal bool Matches(GeometryRevision world)=>Valid&&world.Scene==Scene&&world.Revision>0;
+}
+internal readonly record struct CoordinatedGeometrySample(CoordinatedGeometryIdentity Identity,long Frame,GeometryRevision World,int Parts,
     ActorClearanceReview Sample,ActorMotionReview Interval,double Milliseconds,long Bytes);
 internal readonly record struct CoordinatedState(CoordinatedPhase Phase,CoordinatedIntent Intent,
     long Input,WalkBoundaryEvidence Evidence,bool DesiredEdited)
@@ -40,11 +47,16 @@ internal struct CoordinatedDriveReview
     internal bool Matches(CoordinatedKey key)=>key.Valid&&key==_key&&_state.Input>0;
     internal bool AttachGeometry(CoordinatedKey key,long input,in CoordinatedGeometrySample sample)
     {
-        if(!Matches(key)||input!=_state.Input||sample.Frame<0||sample.World==default||
+        if(!Matches(key)||input!=_state.Input||sample.Frame<0||
+            !sample.Identity.Matches(sample.World)||
             sample.World.Session!=(ulong)key.ControllerEpoch||sample.Parts<=0||
             sample.Parts>ActorClearanceReference.MaxParts||!double.IsFinite(sample.Milliseconds)||
             sample.Milliseconds<0||sample.Bytes<0||
-            (_state.Geometry is { } prior&&sample.Frame<=prior.Frame))return false;
+            (_state.Geometry is { } prior&&(sample.Frame<=prior.Frame||
+                sample.Identity.Capture<=prior.Identity.Capture||
+                sample.Identity.Thread!=prior.Identity.Thread||
+                sample.Identity.Scene!=prior.Identity.Scene||
+                sample.Identity.Body!=prior.Identity.Body)))return false;
         // Live producer has no declared interval. Refuse accidental promotion
         // from endpoints to a continuous-motion result even in review mode.
         if(sample.Interval.Contact!=ActorMotionContact.Unknown||

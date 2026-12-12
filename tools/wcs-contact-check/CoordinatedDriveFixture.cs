@@ -32,13 +32,24 @@ internal static class CoordinatedDriveFixture
         Expect(r.Input(k,5,CoordinatedIntent.Active)&&!r.Input(k,5,CoordinatedIntent.Active),"duplicate input");
         Expect(r.Input(k,6,CoordinatedIntent.Released),"new input after revocation");
         var world=new GeometryRevision((ulong)k.ControllerEpoch,2,1);
-        var geometry=new CoordinatedGeometrySample(10,world,2,
+        var identity=new CoordinatedGeometryIdentity(1,1,world.Scene,3);
+        var geometry=new CoordinatedGeometrySample(identity,10,world,2,
             new(ActorContact.AttachmentInitial,GeometryGap.SceneInventory,10),
             new(ActorMotionContact.Unknown,GeometryGap.Dynamic,0),2,1024);
         Expect(!r.AttachGeometry(k,5,geometry),"old input");
         Expect(!r.AttachGeometry(k,6,geometry with { World=world with { Session=9 } }),"old controller");
         Expect(!r.AttachGeometry(k,6,geometry with { Interval=new(ActorMotionContact.None,GeometryGap.None,0) }),"no invented interval");
+        Expect(!r.AttachGeometry(k,6,geometry with { Identity=default }),"missing capture identity");
+        Expect(!r.AttachGeometry(k,6,geometry with { Identity=identity with { Scene=9 } }),"wrong scene");
+        Expect(!r.AttachGeometry(k,6,geometry with { Identity=identity with { Body=0 } }),"missing body");
+        Expect(!r.AttachGeometry(k,6,geometry with { Identity=identity with { Thread=0 } }),"missing thread");
+        Expect(!r.AttachGeometry(k,6,geometry with { World=world with { Revision=0 } }),"missing revision");
         Expect(r.AttachGeometry(k,6,geometry)&&r.State.Geometry==geometry,"associated sample");
+        var newer=geometry with { Frame=11,Identity=identity with { Capture=2 } };
+        Expect(!r.AttachGeometry(k,6,newer with { Identity=identity }),"capture replay");
+        Expect(!r.AttachGeometry(k,6,newer with { Identity=newer.Identity with { Body=4 } }),"changed body");
+        Expect(!r.AttachGeometry(k,6,newer with { Identity=newer.Identity with { Thread=2 } }),"changed thread");
+        Expect(r.AttachGeometry(k,6,newer),"new observation");
         Expect(!r.AttachGeometry(k,6,geometry),"duplicate frame");
         Expect(r.State.Legacy==LegacyCorrectionGroup.All&&r.State.Blockers!=0,"geometry not authority");
         Expect(r.Input(k,7,CoordinatedIntent.Active)&&r.State.Geometry==null,"fresh input retires sample");

@@ -33,23 +33,50 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static int _geometryAttempts;
     private static long _nextGeometry;
     private const int GeometryAttemptLimit=8;
+    private static int _geometryContextReported;
+    // Independent from the movement row budget. At most one terminal row
+    // per reserved attempt, plus one missing-context row per process.
+    private static void GeometryLog(string detail)
+    {
+        try { _log?.Info($"[wcs-coordinated] tick={System.Diagnostics.Stopwatch.GetTimestamp()} thread={Environment.CurrentManagedThreadId} {detail}"); }
+        catch(Exception){/* Observation only. */}
+    }
+    private static int ReserveGeometryAttempt()
+    {
+        while(true)
+        {
+            int n=System.Threading.Volatile.Read(ref _geometryAttempts);
+            if(n>=GeometryAttemptLimit)return 0;
+            if(System.Threading.Interlocked.CompareExchange(ref _geometryAttempts,n+1,n)==n)return n+1;
+        }
+    }
     internal static void NoteCoordinatedGeometry(nint actor,nint area,CX.Alloy.Db.DbId scene,
         CX.Alloy.Db.DbId body,System.Numerics.Vector3 root,long frame)
     {
-        if(_geometryBusy||_geometryAttempts>=GeometryAttemptLimit)return;
+        if(_geometryBusy||System.Threading.Volatile.Read(ref _geometryAttempts)>=GeometryAttemptLimit)return;
         long now=Environment.TickCount64;
         if(now<_nextGeometry)return;
+        int capture=0;long input=0;
+        string outcome="exception";
         try
         {
-            if(!CurrentCoordinated(actor,area)||_coordinated.State.Input<=0)return;
-            var key=_coordKey;long input=_coordinated.State.Input;
+            if(!CurrentCoordinated(actor,area)||_coordinated.State.Input<=0)
+            {
+                if(System.Threading.Interlocked.Exchange(ref _geometryContextReported,1)==0)
+                    GeometryLog($"event=actor_geometry_status status=no_local_input_context frame={frame} scene={scene.Value:x8} body={body.Value:x8}");
+                return;
+            }
+            var key=_coordKey;input=_coordinated.State.Input;
             // The preceding publication can arm one future step of this
             // exact DB actor. Never fabricate its start at publication.
             if(!_endpointPending&&CX.Alloy.Db.DbAnim.ArmPoseEndpoints(scene,body))
             { _endpointPending=true;return; }
             _endpointPending=false;
             CX.Alloy.Db.DbAnim.DisarmPoseEndpoints();
-            _geometryBusy=true;_geometryAttempts++;_nextGeometry=now+500;
+            capture=ReserveGeometryAttempt();
+            if(capture==0)return;
+            _geometryBusy=true;_nextGeometry=now+500;
+            var identity=new CoordinatedGeometryIdentity(capture,Environment.CurrentManagedThreadId,scene.Value,body.Value);
             var poseBefore=CX.Alloy.Db.DbAnim.ReadTemporalPose(body);
             long attachmentBefore=CX.Alloy.Db.DbAnim.AttachmentRevision;
             var before=CX.Alloy.Db.SceneDb.Objects.MarkClock;
@@ -58,7 +85,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             var stamp=SceneMutationStamp.Read();
             var resourceBefore=new System.Collections.Generic.List<ActorPoseReference.SkinIdentity>();
             var parts=ActorPoseReference.CaptureStable(scene,body,out var gaps,evidence:resourceBefore);
-            if(parts.Length==0||stamp!=SceneMutationStamp.Read())return;
+            if(parts.Length==0||stamp!=SceneMutationStamp.Read())
+            {outcome="actor_capture_unstable_or_empty";return;}
             // Same observed object handles as the pose capture. Read the
             // real run/binding once per owner; equipment's local tree does
             // not attest the external anchor or the skin palette chain.
@@ -147,12 +175,14 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             System.Numerics.Vector3 lo=new(float.MaxValue),hi=new(float.MinValue);
             foreach(var part in parts)
             {
-                if(!CameraRegionalSweep.Bounds(part.Center,part.Center,part.Radius,out var a,out var b))return;
+                if(!CameraRegionalSweep.Bounds(part.Center,part.Center,part.Radius,out var a,out var b))
+                {outcome="invalid_actor_bounds";return;}
                 lo=System.Numerics.Vector3.Min(lo,a);hi=System.Numerics.Vector3.Max(hi,b);
             }
             var world=new SceneSpatialReference((ulong)key.ControllerEpoch,scene,lo,hi);
             var revision=world.Refresh();
-            if(revision==default||stamp!=SceneMutationStamp.Read())return;
+            if(revision==default||stamp!=SceneMutationStamp.Read())
+            {outcome="point_world_unstable";return;}
             var scratch=new SpatialTriangle[1024];
             var sample=world.ReviewActorSample(revision,body.Value,parts,gaps,scratch,65536);
             var resourceAfter=new System.Collections.Generic.List<ActorPoseReference.SkinIdentity>();
@@ -161,10 +191,13 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 gaps!=afterGaps||!parts.AsSpan().SequenceEqual(recapture)||
                 !System.Linq.Enumerable.SequenceEqual(resourceBefore,resourceAfter)||
                 !CurrentCoordinated(actor,area)||_coordKey!=key||
-                _coordinated.State.Input!=input||new CNWCObject(actor).Position!=root)return;
+                _coordinated.State.Input!=input||new CNWCObject(actor).Position!=root)
+            {outcome="recapture_or_owner_changed";return;}
             var poseAfter=CX.Alloy.Db.DbAnim.ReadTemporalPose(body);
-            var association=poseBefore!=poseAfter||!AttachmentContinuity.Same(attachmentBefore,
-                CX.Alloy.Db.DbAnim.AttachmentRevision)?TemporalPoseResult.Changed:
+            long attachmentAfter=CX.Alloy.Db.DbAnim.AttachmentRevision;
+            if(poseBefore!=poseAfter||attachmentBefore!=attachmentAfter)
+            {outcome="pose_or_attachment_changed";return;}
+            var association=!AttachmentContinuity.Same(attachmentBefore,attachmentAfter)?TemporalPoseResult.Changed:
                 _temporal.Associate(key,input,frame,Environment.CurrentManagedThreadId,PoseTemporalClock.Next(),
                     scene.Value,body.Value,root,poseAfter);
             var integrated=IntegratedSkinTemporal.Review(association,poseAfter,parts,resourceAfter,gaps);
@@ -188,6 +221,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             var shapes=new System.Collections.Generic.List<ChordPart>();
             var endpoints=CX.Alloy.Db.DbAnim.ReviewPoseEndpoints(association,poseAfter,out var endpoint,forward:true,finalShapes:shapes);
             var chordReview=ChordReference.Unknown(gaps);
+            GeometryRevision chordRevision=default;
             var chordShapes=System.Runtime.InteropServices.CollectionsMarshal.AsSpan(shapes);
             bool chordObserved=_temporal.TryTakeChord(key,input,poseAfter,out var chord);
             if(chordObserved&&endpoints==CX.Alloy.Db.PoseEndpointResult.ObservedEndpoints&&endpoint.AfterRoot==root&&
@@ -196,22 +230,32 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 // Final-pose translated counterfactual, NOT the native trajectory.
                 // Capture its entire region independently of the point query.
                 var chordWorld=new SceneSpatialReference((ulong)key.ControllerEpoch,scene,chordLo,chordHi);
-                var chordRevision=chordWorld.Refresh();
+                chordRevision=chordWorld.Refresh();
                 if(chordRevision!=default&&stamp==SceneMutationStamp.Read())
                     chordReview=chordWorld.ReviewObservedChord(chordRevision,body.Value,chord,chordShapes,gaps,scratch,65536);
             }
             if(stamp!=SceneMutationStamp.Read()||!CurrentCoordinated(actor,area)||_coordKey!=key||
-                _coordinated.State.Input!=input||new CNWCObject(actor).Position!=root)return;
+                _coordinated.State.Input!=input||new CNWCObject(actor).Position!=root||
+                poseAfter!=CX.Alloy.Db.DbAnim.ReadTemporalPose(body)||
+                attachmentAfter!=CX.Alloy.Db.DbAnim.AttachmentRevision)
+            {outcome="final_observation_changed";return;}
             var interval=new ActorMotionReview(ActorMotionContact.Unknown,
                 sample.Gaps|GeometryGap.Dynamic|GeometryGap.SceneInventory,0);
             double ms=System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             long bytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
-            var result=new CoordinatedGeometrySample(frame,revision,parts.Length,sample,interval,ms,bytes);
-            if(_coordinated.AttachGeometry(key,input,result)&&_coordRows<CoordLimit)
-                CoordLog($"event=actor_geometry input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} declared_skin={declaredSkin} declared_skin_refused={declaredSkinRefused} declared_skin_radius={declaredSkinRadius:F4} declared_work={declaredWork} declared_rigid={declaredRigid} declared_rigid_refused={declaredRigidRefused} declared_rigid_radius={declaredRigidRadius:F4} rigid_work={rigidWork} temporal={association} integrated_skin={integrated} executed_range={executedRange} executed_from={executed.From:R} executed_to={executed.To:R} executed_local_radius={executed.Radius:F4} executed_work={executedWork} executed_rigid={rigidExecuted} executed_rigid_refused={rigidExecutedRefused} executed_rigid_world_radius={rigidExecutedRadius:F4} executed_rigid_work={rigidExecutedWork} unified={unified} unified_skin={envelope.SkinParts} unified_rigid={envelope.RigidParts} unified_radius={envelope.Radius:F4} unified_numeric_sample={envelope.NumericSample} unified_sample_radius={envelope.SampleRadius:F4} unified_sample_covered={envelope.NumericSample&&envelope.SampleRadius<=envelope.Radius} unified_work={unifiedWork} endpoints={endpoints} endpoint_before_radius={endpoint.BeforeRadius:F4} endpoint_after_radius={endpoint.AfterRadius:F4} endpoint_parts={endpoint.Parts} endpoint_work={endpoint.Work} forward_rigid={endpoint.Forward.RigidParts} forward_radius={endpoint.Forward.RigidRadius:F4} graft_rigid={endpoint.Forward.GraftRigidParts} graft_skin={endpoint.Forward.GraftSkinParts} graft_cross={endpoint.Forward.CrossInfluences} graft_ideal_radius={endpoint.Forward.GraftIdealRadius:F4} forward_work={endpoint.Forward.Work} endpoint_clip_covered={endpoints==CX.Alloy.Db.PoseEndpointResult.ObservedEndpoints&&unified==CX.Alloy.Db.UnifiedEnvelopeResult.ObservedInventory&&Math.Max(endpoint.BeforeRadius,endpoint.AfterRadius)<=envelope.Radius} chord_observed={chordObserved} chord_start={chord.Start} chord_end={chord.End} chord_final_pose_reference={chordReview.Contact} chord_gaps={chordReview.Gaps} chord_first={chordReview.FirstImpact:R} chord_work={chordReview.Work} chord_parts={chordReview.Parts} chord_max_part_radius={chordReview.MaxPartRadius:F4} chord_common_radius={chordReview.CommonRadius:F4} body_translation={chordReview.Body.Disposition} body_initial_contacts={chordReview.Body.InitialContacts} body_relief_contacts={chordReview.Body.ReliefContacts} body_new_contacts={chordReview.Body.NewContacts} body_box_complete={chordReview.Precision.Complete} body_box_parts={chordReview.Precision.Parts} body_box_initial={chordReview.Precision.Initial} body_box_impact={chordReview.Precision.Impact} body_sphere_only={chordReview.Precision.SphereOnly} swept_reference=NotDeclared pose_begin={poseAfter.Begin} pose_end={poseAfter.End} pose_steps={poseAfter.Attempts} pose_writers={poseAfter.Writers} run_generation={poseAfter.RunGeneration} attachment_revision={poseAfter.AttachmentRevision} attach_observed={attachmentObserved} attach_refused={attachmentRefused} attach_opaque={attachmentOpaque} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
+            var result=new CoordinatedGeometrySample(identity,frame,revision,parts.Length,sample,interval,ms,bytes);
+            if(!_coordinated.AttachGeometry(key,input,result))
+            {outcome="association_refused";return;}
+            outcome="attached";
+            GeometryLog($"event=actor_geometry capture={capture} point_revision={revision.Revision} chord_revision={chordRevision.Revision} epoch={key.ControllerEpoch} actor={key.Actor:x8} area={key.Area:x8} input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} declared_skin={declaredSkin} declared_skin_refused={declaredSkinRefused} declared_skin_radius={declaredSkinRadius:F4} declared_work={declaredWork} declared_rigid={declaredRigid} declared_rigid_refused={declaredRigidRefused} declared_rigid_radius={declaredRigidRadius:F4} rigid_work={rigidWork} temporal={association} integrated_skin={integrated} executed_range={executedRange} executed_from={executed.From:R} executed_to={executed.To:R} executed_local_radius={executed.Radius:F4} executed_work={executedWork} executed_rigid={rigidExecuted} executed_rigid_refused={rigidExecutedRefused} executed_rigid_world_radius={rigidExecutedRadius:F4} executed_rigid_work={rigidExecutedWork} unified={unified} unified_skin={envelope.SkinParts} unified_rigid={envelope.RigidParts} unified_radius={envelope.Radius:F4} unified_numeric_sample={envelope.NumericSample} unified_sample_radius={envelope.SampleRadius:F4} unified_sample_covered={envelope.NumericSample&&envelope.SampleRadius<=envelope.Radius} unified_work={unifiedWork} endpoints={endpoints} endpoint_before_radius={endpoint.BeforeRadius:F4} endpoint_after_radius={endpoint.AfterRadius:F4} endpoint_parts={endpoint.Parts} endpoint_work={endpoint.Work} forward_rigid={endpoint.Forward.RigidParts} forward_radius={endpoint.Forward.RigidRadius:F4} graft_rigid={endpoint.Forward.GraftRigidParts} graft_skin={endpoint.Forward.GraftSkinParts} graft_cross={endpoint.Forward.CrossInfluences} graft_ideal_radius={endpoint.Forward.GraftIdealRadius:F4} forward_work={endpoint.Forward.Work} endpoint_clip_covered={endpoints==CX.Alloy.Db.PoseEndpointResult.ObservedEndpoints&&unified==CX.Alloy.Db.UnifiedEnvelopeResult.ObservedInventory&&Math.Max(endpoint.BeforeRadius,endpoint.AfterRadius)<=envelope.Radius} chord_observed={chordObserved} chord_start={chord.Start} chord_end={chord.End} chord_final_pose_reference={chordReview.Contact} chord_gaps={chordReview.Gaps} chord_first={chordReview.FirstImpact:R} chord_work={chordReview.Work} chord_parts={chordReview.Parts} chord_max_part_radius={chordReview.MaxPartRadius:F4} chord_common_radius={chordReview.CommonRadius:F4} body_translation={chordReview.Body.Disposition} body_initial_contacts={chordReview.Body.InitialContacts} body_relief_contacts={chordReview.Body.ReliefContacts} body_new_contacts={chordReview.Body.NewContacts} body_box_complete={chordReview.Precision.Complete} body_box_parts={chordReview.Precision.Parts} body_box_initial={chordReview.Precision.Initial} body_box_impact={chordReview.Precision.Impact} body_sphere_only={chordReview.Precision.SphereOnly} swept_reference=NotDeclared pose_begin={poseAfter.Begin} pose_end={poseAfter.End} pose_steps={poseAfter.Attempts} pose_writers={poseAfter.Writers} run_generation={poseAfter.RunGeneration} attachment_revision={poseAfter.AttachmentRevision} attach_observed={attachmentObserved} attach_refused={attachmentRefused} attach_opaque={attachmentOpaque} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
         }
-        catch(Exception){/* Observation only. */}
-        finally{_geometryBusy=false;}
+        catch(Exception ex){outcome="exception_"+ex.GetType().Name;}
+        finally
+        {
+            _geometryBusy=false;
+            if(capture>0&&outcome!="attached")
+                GeometryLog($"event=actor_geometry_status capture={capture} input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} status={outcome}");
+        }
     }
     private static void BeginCoordinated(nint actor,nint area,uint actorId,uint areaId,
         DriveInputAssociation input,bool filteredStop)
