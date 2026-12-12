@@ -3,7 +3,6 @@ using CX.Alloy.Db;
 
 namespace CX.Services.WorldCollision;
 
-internal enum ActorAttachmentKind { Unknown,DirectBody,ComposedPiece,IndependentAttachment,EffectAttachment }
 internal readonly record struct ActorAttachmentEvidence(DbId Object,DbId Parent,DbId Anchor,
     string? AnchorName,ActorAttachmentKind Kind);
 

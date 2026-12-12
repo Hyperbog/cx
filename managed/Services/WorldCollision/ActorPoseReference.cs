@@ -40,6 +40,69 @@ internal static class ActorPoseReference
         return first;
     }
 
+    // Cold opt-in sample of effective arena bounds, independently of the
+    // existing spheres. Refused shapes remain in the list with no box.
+    private const int CompoundBudget=1048576;
+    internal static ActorCompoundSample? CaptureCompound(DbId scene,DbId actor,
+        ActorPartEnvelope[] expected,IReadOnlyList<SkinIdentity> resources,GeometryGap gaps)
+    {
+        if(!SceneDb.Scenes.Valid(scene)||!SceneDb.Objects.Valid(actor)||
+            SceneDb.ObjScene[actor.Index]!=scene||expected.Length>ActorClearanceReference.MaxParts)return null;
+        var stamp=Stamp();long attach=DbAnim.AttachmentRevision;
+        var origin=SceneDb.ObjWorld[actor.Index].Translation;
+        var skins=new Dictionary<uint,SkinIdentity>();
+        foreach(var s in resources)if(!skins.TryAdd(s.Part,s))return null;
+        var rows=new ActorCompoundPart[expected.Length];int work=0;
+        Span<Matrix4x4> palette=stackalloc Matrix4x4[64];
+        for(int i=0;i<expected.Length;i++)
+        {
+            var e=expected[i];var id=new DbId(e.Part);var owner=new DbId(e.Object);
+            if(!SceneDb.Parts.Valid(id)||!SceneDb.Objects.Valid(owner)||
+                SceneDb.ObjScene[owner.Index]!=scene||SceneDb.PartObj[id.Index]!=owner)return null;
+            int p=id.Index,n=SceneDb.PartNode[p];var model=SceneDb.PartModel[p];
+            if(model==null||(uint)n>=(uint)model.Nodes.Length)return null;
+            var node=model.Nodes[n];bool skin=node.Kind==NodeKind.Skin;
+            var topology=ActorAttachmentPolicy.Observe(scene,actor,owner);
+            var world=SceneDb.PartWorld[p];int recipe=SceneDb.PartRecipe[p];
+            var row=new ActorCompoundPart(e.Object,e.Part,topology.Kind,topology.Parent.Value,
+                topology.Anchor.Value,model.Name,node.Name,topology.AnchorName,skin,world,
+                recipe,0,-1,0,default,GeometryGap.DrawBounds);
+            rows[i]=row;
+            if(!DrawRecipe.Held(recipe)||model.Refusals!=0)continue;
+            uint gen=DrawRecipe.Gen(recipe);int range=DrawRecipe.Range(recipe);
+            row=row with { RecipeGeneration=gen,Range=range };rows[i]=row;
+            var flags=DrawRecipe.Flags(recipe);var mtr=SceneDb.PartMtr[p];
+            if((flags&(RecipeFlag.Dangly|RecipeFlag.AnimMesh|RecipeFlag.Wash|RecipeFlag.Beaming))!=0||
+                ((flags&RecipeFlag.Skinned)!=0)!=skin||
+                (mtr!=null&&(mtr.ShaderVs.Length!=0||mtr.ShaderFs.Length!=0||mtr.ShaderGs.Length!=0))||
+                (!skin&&(node.Kind!=NodeKind.TriMesh||SceneDb.PartBoneBase[p]>=0||
+                    !ReferenceEquals(DrawRecipe.Mesh(recipe),SceneDb.PartMeshDef[p]))))continue;
+            SkinIdentity sid=default;
+            if(skin&&(!skins.TryGetValue(e.Part,out sid)||sid.Recipe!=recipe||sid.RecipeGeneration!=gen||
+                sid.Range!=range||sid.BoneBase!=SceneDb.PartBoneBase[p]||
+                !AlloyRenderer.CopyDbSkinPalette(sid.BoneBase,palette)||
+                !AlloyRenderer.DbBoneEvidenceMatches(sid.BoneBase,sid.Palette,palette)))continue;
+            if(!MeshArena.HostNumericBounds(range,skin,palette,world,origin,ref work,CompoundBudget,
+                out _,out int rg,out var lo,out var hi))
+            {
+                if(work>=CompoundBudget)rows[i]=row with { Gaps=row.Gaps|GeometryGap.Budget };
+                continue;
+            }
+            var box=new SampleBodyBox(lo,hi,true);
+            if(!box.Supported||!SceneDb.Parts.Valid(id)||!SceneDb.Objects.Valid(owner)||
+                SceneDb.PartObj[p]!=owner||SceneDb.PartWorld[p]!=world||
+                SceneDb.PartRecipe[p]!=recipe||!DrawRecipe.Held(recipe)||DrawRecipe.Gen(recipe)!=gen||
+                DrawRecipe.Range(recipe)!=range||!MeshArena.HostRangeMatches(range,rg)||
+                topology!=ActorAttachmentPolicy.Observe(scene,actor,owner)||
+                (skin&&(rg!=sid.RangeGeneration||SceneDb.PartBoneBase[p]!=sid.BoneBase||
+                    !AlloyRenderer.DbBoneEvidenceMatches(sid.BoneBase,sid.Palette,palette))))return null;
+            rows[i]=row with { Bounds=box,RangeGeneration=rg,Gaps=GeometryGap.None };
+        }
+        if(stamp!=Stamp()||attach!=DbAnim.AttachmentRevision||
+            !SceneDb.Objects.Valid(actor)||SceneDb.ObjWorld[actor.Index].Translation!=origin)return null;
+        return ActorCompoundSample.Create(actor.Value,origin,expected,rows,work,gaps);
+    }
+
     internal static ActorPartEnvelope[] Capture(DbId scene,DbId actor,out GeometryGap gaps,
         List<SkinIdentity>? identities=null,List<ActorAttachmentEvidence>? attachments=null)
     {

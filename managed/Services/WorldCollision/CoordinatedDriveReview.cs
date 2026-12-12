@@ -22,6 +22,7 @@ internal readonly record struct CoordinatedGeometrySample(CoordinatedGeometryIde
     ActorClearanceReview Sample,ActorMotionReview Interval,double Milliseconds,long Bytes)
 {
     internal PhysicalSurfaceSummary Physical { get; init; }=PhysicalSurfaceSummary.Unknown;
+    internal ActorCompoundSample? Compound { get; init; }
 }
 internal readonly record struct CoordinatedState(CoordinatedPhase Phase,CoordinatedIntent Intent,
     long Input,WalkBoundaryEvidence Evidence,bool DesiredEdited)
