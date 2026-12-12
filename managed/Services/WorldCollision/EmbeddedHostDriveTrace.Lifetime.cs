@@ -126,6 +126,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             else if(_lifetimeReady)Volatile.Write(ref _wire,null);
         }
         catch(Exception){Volatile.Write(ref _wire,null);}
+        ObserveCommandAttempt(area,heading,sequence,flags);
         _driveControl(message,position,area,heading,sequence,flags);
     }
 

@@ -43,6 +43,7 @@ ActorMotionBoundsFixture.Check();
 CollisionCostFixture.Check();
 NativeDriveOrderFixture.Check();
 NativePathLifetimeFixture.Check();
+NativeCommandBoundaryFixture.Check();
 HostReceiveFixture.Check();
 CoordinatedDriveFixture.Check();
 AnimationTrackRangeFixture.Check();

@@ -401,12 +401,20 @@ public sealed unsafe class CameraDriveService : IExtenderService
         {
 #if CX_CAMERA_MOTION_REVIEW
             long beforeSend=a.DriveLastSend;
-#endif
+            long command=EmbeddedHostDriveTrace.BeginCommandBoundary(app,beforeSend);
+            try
+            {
+                _orig(app);
+                // Do not dereference the old app after a native identity change.
+                if(CurrentDriveApp(app,a))
+                {
+                    EmbeddedHostDriveTrace.FinishCommandBoundary(command,app,a.DriveLastSend);
+                    EmbeddedHostDriveTrace.NoteClientReturn(beforeSend,a.DriveLastSend);
+                }
+            }
+            finally { EmbeddedHostDriveTrace.CancelCommandBoundary(command); }
+#else
             _orig(app);
-#if CX_CAMERA_MOTION_REVIEW
-            // Do not dereference the old app after a native identity change.
-            if(CurrentDriveApp(app,a))
-                EmbeddedHostDriveTrace.NoteClientReturn(beforeSend,a.DriveLastSend);
 #endif
         }
 #else
@@ -649,7 +657,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
         internal IntPtr Creature;
     }
 
-    private static int DriveTraceMask(CClientExoAppInternal a)
+    internal static int DriveTraceMask(CClientExoAppInternal a)
     {
         Span<int> k = a.DriveKeys;
         return (a.DriveWalk != 0 ? 1 : 0) |
