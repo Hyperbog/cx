@@ -123,7 +123,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         var input=new DriveInputAssociation(Interlocked.Increment(ref _inputSerial),held,releaseGrace);
         Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion,input));
         _client = new(player,areaPtr,motion,input);
-        WatchLifetime(player,areaPtr,input.Active);
+        WatchLifetime(player,areaPtr,input.Active,input.ReleaseGrace);
         BeginCoordinated(player,areaPtr,actorId,areaId,input,filteredStop);
         if(AuditAvailable)Audit($"event=client_begin input={input.Serial} actor={actorId:x8} area={areaId:x8} held={held} grace={releaseGrace} active={input.Active}");
 #else

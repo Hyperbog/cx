@@ -194,7 +194,14 @@ public sealed unsafe class StepGuardService : IExtenderService
         IntPtr prediction=c.Waypoints;
         uint actorId=actor.Id,areaId=area.Id;
         Vector3 endpoint = *(Vector3*)prediction;
-        bool Current()=>CameraService.PlayerCreature()==c.Ptr&&actor.Id==actorId&&actor.AreaPtr==area.Ptr&&area.Id==areaId&&
+#if CX_CAMERA_MOTION_REVIEW
+        var fence=EmbeddedHostDriveTrace.CapturePathFence(c.Ptr,area.Ptr);
+#endif
+        bool Current()=>
+#if CX_CAMERA_MOTION_REVIEW
+            NativePathFence.AllowsLegacyWrite(fence,EmbeddedHostDriveTrace.CapturePathFence(c.Ptr,area.Ptr))&&
+#endif
+            CameraService.PlayerCreature()==c.Ptr&&actor.Id==actorId&&actor.AreaPtr==area.Ptr&&area.Id==areaId&&
             CameraDriveService.M11KeyboardPath(c.Ptr,area.Ptr,out bool stillStop)&&stillStop==stop&&
             c.Driving==1&&c.PathFromServer==0&&c.CorrectionMs==0&&c.WaypointCount==1&&
             c.Waypoints==prediction&&c.WaypointCursor==prediction&&c.Pathfind.Ptr==path.Ptr&&
@@ -300,6 +307,11 @@ public sealed unsafe class StepGuardService : IExtenderService
         var player = new CNWCObject(cre);
         uint playerId = player.Id;
         bool localGround = LocalGroundDrive(creature, area);
+#if CX_CAMERA_MOTION_REVIEW
+        var pathFence=localGround?EmbeddedHostDriveTrace.CapturePathFence(cre,area.Ptr):default;
+        bool PathUnchanged()=>NativePathFence.AllowsLegacyWrite(pathFence,
+            EmbeddedHostDriveTrace.CapturePathFence(cre,area.Ptr));
+#endif
         Vector3 actualBefore = localGround ? player.Position : default;
 #if CX_CONTACT_CAPTURE
         using var capture = NativeContactTrace.Begin(creature, area, "walk_prepare", false, default);
@@ -324,7 +336,7 @@ public sealed unsafe class StepGuardService : IExtenderService
         // Fix14D-D5 OBSERVER END.
         int r = (*_next)(cre);
         if (CameraService.App() != app || new CClientExoApp(app).Internal.Ptr != intern.Ptr ||
-            intern.PlayerCreatureId != playerId || CameraService.Module() != module ||
+            intern.PlayerCreatureId != playerId || CameraService.PlayerCreature()!=cre || CameraService.Module() != module ||
             new CNWCModule(module).CurrentArea.Ptr != area.Ptr)
         {
 #if CX_CONTACT_CAPTURE
@@ -347,6 +359,17 @@ public sealed unsafe class StepGuardService : IExtenderService
 #endif
                 TraceBoundary(ownership,playerId,area.Id,r,outcome,ownBefore,ownPrepared,ownNative,final);
             }
+        }
+#endif
+#if CX_CAMERA_MOTION_REVIEW
+        // The installer can overwrite the same buffer; cursor advance
+        // also belongs to native. Do not restore or rewind an old command
+        // across positively observed mutation, even if pointers match.
+        if(localGround&&!PathUnchanged())
+        {
+            NativeContactTrace.Note("native_path_mutation_no_legacy_edit");
+            Ownership("native_path_mutation");
+            return r;
         }
 #endif
         RestoreLocalRedirect(creature, redirect);
@@ -412,6 +435,14 @@ public sealed unsafe class StepGuardService : IExtenderService
         }
         // A query can itself cross an ownership boundary. Never apply
         // a local rollback to a changed root, desired point or takeover.
+#if CX_CAMERA_MOTION_REVIEW
+        if(localGround&&!PathUnchanged())
+        {
+            NativeContactTrace.Note("post_query_path_mutation_no_rewind");
+            // The query may have changed identity; do not read stale roots.
+            return r;
+        }
+#endif
         if(localGround&&(!CameraDriveService.M11KeyboardPath(cre,area.Ptr,out _)||
             creature.PathFromServer!=0||creature.CorrectionMs!=0||JumpPositionService.AirborneFor(cre)||
             player.Position!=actualAfter||creature.DesiredPos!=after))

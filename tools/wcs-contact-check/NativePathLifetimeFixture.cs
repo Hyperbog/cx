@@ -19,6 +19,37 @@ internal static class NativePathLifetimeFixture
         path.Begin(5);Expect(!path.Complete(5,false)&&path.Generation==0,"clear or failed readback");
         path.Begin(6);path.Retire();Expect(!path.Complete(6,true),"revoked");
         path.Begin(0);Expect(!path.Complete(0,true),"invalid serial");
+        // A release can observe the existing path but cannot establish a
+        // new path watch. Negative fence evidence cannot authorize motion.
+        int fenceStart=n;
+        Expect(NativePathFence.KeepWatch(true,false,false),"new active watch");
+        Expect(NativePathFence.KeepWatch(false,true,true),"same scope residual watch");
+        Expect(!NativePathFence.KeepWatch(false,true,false),"no fresh release watch");
+        Expect(!NativePathFence.KeepWatch(false,false,true),"grace ended");
+        path.Retire();
+        NativePathFence F()=>new(10,11,path.Mutation,false);
+        var prior=F();
+        Expect(NativePathFence.AllowsLegacyWrite(prior,F()),"unchanged observed scope");
+        Expect(NativePathFence.AllowsLegacyWrite(default,default),"unavailable observer historical fallback");
+        Expect(!NativePathFence.AllowsLegacyWrite(prior,default),"lost watch");
+        Expect(!NativePathFence.AllowsLegacyWrite(default,prior),"new scope during native call");
+        Expect(!NativePathFence.AllowsLegacyWrite(prior,prior with { Epoch=12 }),"controller replaced");
+        Expect(!NativePathFence.AllowsLegacyWrite(prior,prior with { Watch=12 }),"watch replaced");
+        var busy=prior with { Busy=true };
+        Expect(!NativePathFence.AllowsLegacyWrite(prior,busy)&&
+            !NativePathFence.AllowsLegacyWrite(busy,busy),"in-flight writer");
+        path.Begin(20);Expect(!NativePathFence.AllowsLegacyWrite(prior,F()),"same buffer installer entry veto");
+        var installed=F();
+        Expect(path.Complete(20,true)&&F()==installed,"completion retains mutation");
+        path.Advanced(21);Expect(path.Generation==20&&!NativePathFence.AllowsLegacyWrite(installed,F()),"cursor advance veto");
+        var advanced=F();
+        path.Begin(22);Expect(!path.Complete(22,false)&&path.Generation==0&&
+            !NativePathFence.AllowsLegacyWrite(advanced,F()),"clear/failed readback veto");
+        var failed=F();
+        path.InvalidateObservation();Expect(F()==failed,"failed observation retains mutation evidence");
+        path.Begin(23);path.Begin(24);
+        Expect(!path.Complete(23,true)&&path.Mutation==24&&path.Complete(24,true),"nested writer preserves latest mutation");
+        Console.WriteLine($"EFP_NATIVE_PATH_FENCE_SELFCHECK_PASS ({n-fenceStart} assertions, stale legacy edit veto, residual watch, no movement authorization)");
         var a=new NativeWireAttempt(7,8,9,10,255,1,1000);
         Expect(a.Candidate(9,10,255,1000,250),"same byte");
         Expect(!a.Candidate(9,10,0,1001,250),"no modulo inference");

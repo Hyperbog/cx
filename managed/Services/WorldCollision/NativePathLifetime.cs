@@ -7,15 +7,37 @@ internal struct NativePathLifetime
 {
     private long _pending;
     internal long Generation { get; private set; }
-    internal void Retire(){_pending=0;Generation=0;}
-    internal void Begin(long serial){Retire();if(serial>0)_pending=serial;}
+    // Entry to the installer is mutation evidence even if the observed
+    // result is an empty path or a failed readback. Completion cannot
+    // erase it. Generation remains the narrower successful-install label.
+    internal long Mutation { get; private set; }
+    internal void InvalidateObservation(){_pending=0;Generation=0;}
+    internal void Retire(){InvalidateObservation();Mutation=0;}
+    internal void Begin(long serial)
+    {
+        InvalidateObservation();
+        if(serial>0){Mutation=serial;_pending=serial;}
+    }
     internal bool Complete(long serial,bool observed)
     {
         if(serial<=0||_pending!=serial)return false;
-        Retire();
+        InvalidateObservation();
         if(observed)Generation=serial;
         return observed;
     }
+    internal void Advanced(long serial)
+    {if(serial>Mutation)Mutation=serial;}
+}
+
+// Negative authority only: an observed mutation, scope change, or in-flight
+// writer vetoes a legacy edit. Equal stamps do NOT prove all native writers
+// were observed. No stamp on either side preserves the historical fallback.
+internal readonly record struct NativePathFence(long Watch,long Epoch,long Mutation,bool Busy)
+{
+    internal static bool KeepWatch(bool active,bool drain,bool same)
+        =>active||(drain&&same);
+    internal static bool AllowsLegacyWrite(NativePathFence before,NativePathFence after)
+        =>before==after&&!before.Busy;
 }
 internal readonly record struct NativeWireAttempt(long Serial,long Input,uint Actor,uint Area,
     byte Sequence,byte Flags,long Tick)

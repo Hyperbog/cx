@@ -18,6 +18,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static long _lifetimeSerial;
     [ThreadStatic] private static nint _watchedActor,_watchedArea;
     [ThreadStatic] private static NativePathLifetime _pathLifetime;
+    [ThreadStatic] private static long _watchSerial,_watchEpoch;
+    [ThreadStatic] private static int _pathWriterDepth;
     private sealed record WirePublication(NativeWireAttempt Attempt,long ControllerEpoch);
     private static WirePublication? _wire;
 
@@ -35,16 +37,32 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         if(_lifetimeReady)InstallDelivery(log,hooks);
     }
 
-    private static void WatchLifetime(nint actor,nint area,bool active)
+    private static void WatchLifetime(nint actor,nint area,bool active,bool drain=false)
     {
-        if(!_lifetimeReady||!active||actor==0||area==0||
-            actor!=_watchedActor||area!=_watchedArea)
+        long epoch=StableControllerEpoch();
+        bool same=_watchSerial>0&&epoch>0&&epoch==_watchEpoch&&
+            actor==_watchedActor&&area==_watchedArea;
+        bool keep=_lifetimeReady&&epoch>0&&actor!=0&&area!=0&&
+            NativePathFence.KeepWatch(active,drain,same);
+        if(!keep||!same)
         {
             _pathLifetime.Retire();
-            Volatile.Write(ref _wire,null);
+            _watchSerial=keep?Interlocked.Increment(ref _lifetimeSerial):0;
+            _watchEpoch=keep?epoch:0;
         }
-        _watchedActor=active&&_lifetimeReady?actor:0;
-        _watchedArea=active&&_lifetimeReady?area:0;
+        // Draining tracks the existing local path, not a fresh drive or
+        // a retained wire association. Never extend the caller's grace.
+        if(!active||!keep||!same)Volatile.Write(ref _wire,null);
+        _watchedActor=keep?actor:0;
+        _watchedArea=keep?area:0;
+    }
+
+    internal static NativePathFence CapturePathFence(nint actor,nint area)
+    {
+        if(!_lifetimeReady||!_deliveryReady||_watchSerial<=0||
+            actor==0||area==0||actor!=_watchedActor||area!=_watchedArea||
+            _watchEpoch!=StableControllerEpoch())return default;
+        return new(_watchSerial,_watchEpoch,_pathLifetime.Mutation,_pathWriterDepth!=0);
     }
 
     [UnmanagedCallersOnly]
@@ -52,30 +70,40 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     {
         bool watch=_lifetimeReady&&actor!=0&&actor==_watchedActor;
         long serial=watch?Interlocked.Increment(ref _lifetimeSerial):0;
-        if(watch)_pathLifetime.Begin(serial);
-        _installPath(actor,count,points);
-        if(!watch)return;
+        long scope=_watchSerial;
+        if(!watch){_installPath(actor,count,points);return;}
+        _pathLifetime.Begin(serial);
+        _pathWriterDepth++;
+        try{_installPath(actor,count,points);}
+        finally{_pathWriterDepth--;}
+        if(scope!=_watchSerial)return;
         try
         {
             // Reacquire current local identity before reading native state.
-            bool same=actor==_watchedActor&&CameraService.PlayerCreature()==actor&&
-                new CNWCObject(actor).AreaPtr==_watchedArea;
-            if(!same){_pathLifetime.Retire();return;}
+            bool same=actor==_watchedActor&&_watchEpoch==StableControllerEpoch()&&
+                CameraService.PlayerCreature()==actor&&new CNWCObject(actor).AreaPtr==_watchedArea;
+            if(!same){_pathLifetime.InvalidateObservation();return;}
             var c=new CNWCCreature(actor);
             bool observed=count>0&&c.WaypointCount==count&&c.Waypoints!=0&&c.WaypointCursor==c.Waypoints;
             bool completed=_pathLifetime.Complete(serial,observed);
             if(AuditAvailable)Audit($"event=path_install generation={serial} input={_client.Input.Serial} count_requested={count} count_actual={c.WaypointCount} path={c.Waypoints:x} cursor={c.WaypointCursor:x} observed={completed}");
         }
-        catch(Exception){_pathLifetime.Retire();}
+        catch(Exception){_pathLifetime.InvalidateObservation();}
     }
 
     [UnmanagedCallersOnly]
     private static int OnAdvancePath(nint actor)
     {
         bool watch=_lifetimeReady&&actor!=0&&actor==_watchedActor;
-        long generation=watch?_pathLifetime.Generation:0;
-        int result=_advancePath(actor);
-        if(watch&&AuditAvailable)
+        if(!watch)return _advancePath(actor);
+        long generation=_pathLifetime.Generation,scope=_watchSerial;
+        int result;
+        _pathWriterDepth++;
+        try{result=_advancePath(actor);}
+        finally{_pathWriterDepth--;}
+        if(scope==_watchSerial&&result!=0)
+            _pathLifetime.Advanced(Interlocked.Increment(ref _lifetimeSerial));
+        if(AuditAvailable)
             try{Audit($"event=path_advance generation={generation} current={_pathLifetime.Generation} input={_client.Input.Serial} native={result}");}
             catch(Exception){/* Observation only. */}
         return result;
