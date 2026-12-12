@@ -44,6 +44,7 @@ CollisionCostFixture.Check();
 NativeDriveOrderFixture.Check();
 NativePathLifetimeFixture.Check();
 NativeCommandBoundaryFixture.Check();
+NativeDrainFixture.Check();
 HostReceiveFixture.Check();
 CoordinatedDriveFixture.Check();
 AnimationTrackRangeFixture.Check();

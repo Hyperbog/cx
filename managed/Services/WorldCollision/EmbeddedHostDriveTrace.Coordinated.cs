@@ -22,7 +22,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         }
         catch(Exception){/* Observation only. */}
     }
-    private static void RevokeCoordinated(){_coordinated.Revoke();_coordKey=default;_temporal=default;
+    private static void RevokeCoordinated(){RevokeDrain();_coordinated.Revoke();_coordKey=default;_temporal=default;
         _endpointPending=false;CX.Alloy.Db.DbAnim.ResetPoseEndpoints();}
 
     // Cold, bounded readback of the real composed actor and observed world.
@@ -298,6 +298,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 input.Active?CoordinatedIntent.Active:CoordinatedIntent.Released;
             if(!_coordinated.Input(key,input.Serial,intent)){RevokeCoordinated();return;}
             _coordKey=key;
+            ObserveDrainIntent(key,input,intent);
             _temporal.Begin(key,input.Serial,CX.Alloy.Db.RenderSnapshot.FrameSeq,
                 Environment.CurrentManagedThreadId,PoseTemporalClock.Next());
             if(_coordRows<CoordLimit)CoordLog($"event=input input={input.Serial} actor={actorId:x8} area={areaId:x8} epoch={epoch} intent={intent} legacy={_coordinated.State.Legacy} blockers={_coordinated.State.Blockers}");
@@ -324,6 +325,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             var o=new CNWCObject(scope.Actor);
             WalkBoundary sample=new(o.Position,c.DesiredPos,(long)c.WaypointCount,c.Waypoints,
                 c.WaypointCursor,c.Driving,c.PathFromServer,(long)c.CorrectionMs);
+            ObserveDrainClient(sample,o.Animation,WalkBoundaryEvidence.None);
             if(_coordinated.Sample(_coordKey,sample,o.Animation)&&_coordRows<CoordLimit)
                 CoordLog($"event=client_readback input={scope.Input.Serial} phase={_coordinated.State.Phase} actual={sample.Actual} desired={sample.Desired} count={sample.Count} driving={sample.Driving} server={sample.Server} correction={sample.Correction} animation={o.Animation}");
         }
@@ -345,6 +347,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                     Environment.CurrentManagedThreadId,PoseTemporalClock.Next(),before,prepared,native,final);
             else _temporal=default;
             int animation=new CNWCObject(actor).Animation;
+            ObserveDrainClient(final,animation,e,prepared.Actual,native.Actual);
             if(_coordinated.Sample(_coordKey,final,animation,e,desiredEdited)&&_coordRows<CoordLimit)
                 CoordLog($"event=walk_readback input={_coordinated.State.Input} phase={_coordinated.State.Phase} evidence={e} desired_edited={desiredEdited} actual={final.Actual} count={final.Count} driving={final.Driving} correction={final.Correction} animation={animation}");
         }

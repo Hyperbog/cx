@@ -202,7 +202,14 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #if !CX_CAMERA_MOTION_REVIEW
             if (CanLog) Write(FormattableString.Invariant($"n={seq} event=host_begin area={hostArea:x8} actor={obj.Id:x8} root={root}"));
 #endif
+#if CX_CAMERA_MOTION_REVIEW
+            var drain=CaptureDrainHost(local);
+            uint drainActorId=obj.Id;
+#endif
             uint result = _ai(actor, action);
+#if CX_CAMERA_MOTION_REVIEW
+            ObserveDrainHost(drain,actor,area,controller,drainActorId,hostArea,seq,result,root);
+#endif
 #if !CX_CAMERA_MOTION_REVIEW
             if (CanLog) Write(FormattableString.Invariant($"n={seq} event=host_end result={result} root={obj.Position}"));
 #endif
