@@ -17,6 +17,7 @@ internal sealed class ActorCompoundSample
 {
     private readonly ActorCompoundPart[] _parts;
     internal ReadOnlySpan<ActorCompoundPart> Parts=>_parts;
+    internal uint Actor { get; }
     internal Vector3 Root { get; }
     internal int Numeric { get; }
     internal int Direct { get; }
@@ -27,13 +28,13 @@ internal sealed class ActorCompoundSample
     internal int Work { get; }
     internal GeometryGap Gaps { get; }
     private const GeometryGap Unresolved=GeometryGap.SceneInventory|GeometryGap.Material|GeometryGap.Dynamic;
-    private ActorCompoundSample(ActorCompoundPart[] parts,Vector3 root,int numeric,int direct,int composed,
+    private ActorCompoundSample(uint actor,ActorCompoundPart[] parts,Vector3 root,int numeric,int direct,int composed,
         int independent,int effects,int unknown,int work,GeometryGap gaps)
     {
-        _parts=parts;Root=root;Numeric=numeric;Direct=direct;Composed=composed;Independent=independent;
+        Actor=actor;_parts=parts;Root=root;Numeric=numeric;Direct=direct;Composed=composed;Independent=independent;
         Effects=effects;Unclassified=unknown;Work=work;Gaps=gaps|Unresolved;
     }
-    internal bool Same(ActorCompoundSample other)=>Root==other.Root&&Work==other.Work&&
+    internal bool Same(ActorCompoundSample other)=>Actor==other.Actor&&Root==other.Root&&Work==other.Work&&
         Gaps==other.Gaps&&Parts.SequenceEqual(other.Parts);
     internal static ActorCompoundSample? Create(uint actor,Vector3 root,ReadOnlySpan<ActorPartEnvelope> expected,
         ReadOnlySpan<ActorCompoundPart> parts,int work,GeometryGap gaps)
@@ -60,7 +61,7 @@ internal sealed class ActorCompoundSample
             else if(p.Owner!=actor&&p.Parent!=0&&p.Anchor!=0&&p.Kind==ActorAttachmentKind.EffectAttachment)effects++;
             else {unknown++;gaps|=GeometryGap.SceneInventory;}
         }
-        return new(parts.ToArray(),root,numeric,direct,composed,independent,effects,unknown,work,gaps);
+        return new(actor,parts.ToArray(),root,numeric,direct,composed,independent,effects,unknown,work,gaps);
     }
 }
 #endif

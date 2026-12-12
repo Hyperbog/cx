@@ -23,6 +23,8 @@ internal readonly record struct CoordinatedGeometrySample(CoordinatedGeometryIde
 {
     internal PhysicalSurfaceSummary Physical { get; init; }=PhysicalSurfaceSummary.Unknown;
     internal ActorCompoundSample? Compound { get; init; }
+    internal CompoundSweepResult CompoundPoint { get; init; }=CompoundSweepResult.Unknown();
+    internal CompoundSweepResult CompoundChord { get; init; }=CompoundSweepResult.Unknown();
 }
 internal readonly record struct CoordinatedState(CoordinatedPhase Phase,CoordinatedIntent Intent,
     long Input,WalkBoundaryEvidence Evidence,bool DesiredEdited)

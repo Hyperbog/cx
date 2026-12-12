@@ -141,6 +141,17 @@ internal sealed class SceneSpatialReference
         if(!Live||_stamp!=SceneMutationStamp.Read()){Refuse();return ChordReference.Unknown(r.Gaps,r.Work);}
         return r;
     }
+    internal CompoundSweepResult ReviewCompound(GeometryRevision revision,uint actor,ActorCompoundSample sample,
+        in CameraEnvelope camera,NativeRootChord chord,Span<SpatialTriangle> scratch,int budget)
+    {
+        if(!OnThread)return CompoundSweepResult.Unknown();
+        if(!Live||revision==default||revision!=_store.Revision||_stamp!=SceneMutationStamp.Read())
+        {Refuse();return CompoundSweepResult.Unknown();}
+        var result=CompoundSweepReference.Review(_store,revision,actor,sample,camera,chord,scratch,budget);
+        if(!Live||_stamp!=SceneMutationStamp.Read())
+        {Refuse();return CompoundSweepResult.Unknown(result.Gaps,result.Work);}
+        return result;
+    }
     internal SpatialQuery Query(GeometryRevision revision,Vector3 lo,Vector3 hi,
         Span<SpatialTriangle> output,int budget)
     {

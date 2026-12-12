@@ -34,6 +34,7 @@ CameraSpatialUpdateFixture.Check();
 CameraRegionalFixture.Check();
 ActorClearanceFixture.Check();
 ActorCompoundFixture.Check();
+CompoundSweepFixture.Check();
 ActorRuntimeFixture.Check();
 NativeWalkBoundaryFixture.Check();
 ActorPolicyFixture.Check();
