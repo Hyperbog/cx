@@ -46,6 +46,7 @@ AnimationTrackRangeFixture.Check();
 FloatContainmentFixture.Check();
 UnifiedSweepFixture.Check();
 ChordReferenceFixture.Check();
+BodyTranslationFixture.Check();
 GroundInputFixture.Check();
 PosedIntervalFixture.Check();
 NativePoseTemporalFixture.Check();

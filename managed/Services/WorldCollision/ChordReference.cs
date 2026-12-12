@@ -16,7 +16,7 @@ internal readonly record struct ChordPart(ActorPartEnvelope Sphere,ChordPartRole
 internal enum ChordContact { None=0,BodyInitial=1,BodyImpact=2,GraftInitial=4,GraftImpact=8,
     RiderInitial=16,RiderImpact=32,Unknown=64 }
 internal readonly record struct ChordReview(ChordContact Contact,GeometryGap Gaps,double FirstImpact,
-    int Work,int Parts,double MaxPartRadius,double CommonRadius);
+    int Work,int Parts,double MaxPartRadius,double CommonRadius,BodyTranslationResult Body=default);
 
 internal static class ChordReference
 {
@@ -75,6 +75,7 @@ internal static class ChordReference
         }
         if(ActorIdentityTable.Probe(owners,actor,false,ref work,budget)!=1)return Unknown(gaps,work);
         ChordContact contact=0;double first=double.PositiveInfinity,max=0,common=0;
+        BodyTranslationAccumulator body=default;
         foreach(var p in parts)
         {
             var s=p.Sphere;
@@ -95,12 +96,14 @@ internal static class ChordReference
                 if(own!=0)return Unknown(gaps,work);
                 var hit=CameraSphere.Sweep(a,s.Center,r,t.Triangle,out double at);
                 if(hit==EnvelopeContact.Invalid)return Unknown(gaps|GeometryGap.Malformed,work);
+                if(p.Role==ChordPartRole.Body)
+                    body.Observe(hit,a,s.Center,r,t.Triangle);
                 int shift=p.Role==ChordPartRole.Body?0:p.Role==ChordPartRole.Graft?2:4;
                 if(hit==EnvelopeContact.InitialContact)contact|=(ChordContact)(1<<shift);
                 if(hit==EnvelopeContact.Impact){contact|=(ChordContact)(2<<shift);first=Math.Min(first,at);}
             }
         }
-        return new(contact,gaps,first,work,parts.Length,max,common);
+        return new(contact,gaps,first,work,parts.Length,max,common,body.Result);
     }
 }
 #endif
