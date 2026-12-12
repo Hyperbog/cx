@@ -74,6 +74,88 @@ internal static class CameraDrawReference
         return (ticket,result.Gaps,triangles.Length,owner.Review(snapshot,tick,tick,start,finish,radius));
     }
 
+    // Separate cold observation of the PRIMARY tile model's authored AABB faces.
+    // Standalone WOK objects, doors, placeables and native overrides are not
+    // attested here. Even identical render geometry does not prove solidity.
+    internal sealed class WalkmeshSample
+    {
+        private readonly WalkmeshFaceObservation[] _faces;
+        private readonly int _missing,_work;
+        internal GeometryGap Gaps { get; }
+        internal WalkmeshSample(List<WalkmeshFaceObservation> faces,int missing,int work,GeometryGap gaps)
+        { _faces=faces.ToArray();_missing=missing;_work=work;Gaps=gaps; }
+        internal bool Same(WalkmeshSample other)=>Gaps==other.Gaps&&_missing==other._missing&&
+            _work==other._work&&_faces.AsSpan().SequenceEqual(other._faces);
+        internal PhysicalSurfaceSummary CompareDraw(Result draw)
+        {
+            var keys=new HashSet<PhysicalFaceKey>();
+            foreach(var t in draw.Triangles)keys.Add(PhysicalSurfaceReference.Key(t.Object.Value,t.Triangle));
+            var ids=new HashSet<int>();int exact=0;
+            foreach(var f in _faces)
+            {
+                ids.Add(f.Surface);
+                if(keys.Contains(PhysicalSurfaceReference.Key(f.Owner,f.Triangle)))exact++;
+            }
+            return new(true,_faces.Length,exact,ids.Count,_missing,_work,Gaps);
+        }
+    }
+
+    internal static WalkmeshSample ScanTileWalkmesh(DbId scene,Vector3 lo,Vector3 hi)
+    {
+        var found=new List<WalkmeshFaceObservation>();
+        // Permanent gaps for native coverage, active surface columns and
+        // moving obstacles. A face inventory must not clear these.
+        GeometryGap gaps=GeometryGap.SceneInventory|GeometryGap.Material|GeometryGap.Dynamic;
+        int missing=0,work=0;
+        WalkmeshSample Finish()=>new(found,missing,work,gaps);
+        WalkmeshSample Budget(){gaps|=GeometryGap.Budget;return Finish();}
+        if(!SceneDb.Scenes.Valid(scene)||!SceneDb.SceneIsWorld[scene.Index]||!Ordered(lo,hi))
+        {gaps|=GeometryGap.Malformed;return Finish();}
+        for(int t=1;t<SceneDb.Tiles.High;t++)
+        {
+            if(++work>WorkBudget)return Budget();
+            if(!SceneDb.Tiles.LiveAt(t)||SceneDb.TileScene[t]!=scene||SceneDb.TileIsBorder[t])continue;
+            var owner=SceneDb.TileObj[t];var model=SceneDb.TileModel[t];
+            if(!SceneDb.Objects.Valid(owner)||SceneDb.ObjScene[owner.Index]!=scene||
+                model==null||model.Refusals!=0||!ReferenceEquals(model,SceneDb.ObjModel[owner.Index]))
+            {missing++;gaps|=GeometryGap.Malformed;continue;}
+            int first=SceneDb.ObjPartFirst[owner.Index],count=SceneDb.ObjPartCount[owner.Index];
+            if(first<=0||count<=0||(long)first+count>SceneDb.Parts.High)
+            {missing++;gaps|=GeometryGap.DrawBounds;continue;}
+            bool seen=false;
+            for(int p=first;p<first+count;p++)
+            {
+                if(++work>WorkBudget)return Budget();
+                if(!SceneDb.Parts.LiveAt(p)||SceneDb.PartObj[p]!=owner)
+                {gaps|=GeometryGap.Malformed;continue;}
+                int n=SceneDb.PartNode[p];
+                if(!ReferenceEquals(SceneDb.PartModel[p],model)||(uint)n>=(uint)model.Nodes.Length)
+                {gaps|=GeometryGap.SceneInventory;continue;}
+                var node=model.Nodes[n];
+                if(node.Kind!=NodeKind.Aabb)continue;
+                var mesh=node.Mesh;
+                if(mesh==null||!mesh.WalkMesh||mesh.Render||SceneDb.PartMerged[p]||mesh.Faces.Length==0)
+                {gaps|=GeometryGap.Malformed;continue;}
+                seen=true;
+                var world=SceneDb.PartWorld[p];
+                for(int f=0;f<mesh.Faces.Length;f++)
+                {
+                    if(++work>WorkBudget)return Budget();
+                    var face=mesh.Faces[f];
+                    if(!PhysicalSurfaceReference.TryFace(mesh.Positions,face.V0,face.V1,face.V2,
+                        face.Surface,world,out var triangle))
+                    {gaps|=GeometryGap.Malformed;continue;}
+                    if(!Touches(lo,hi,triangle.A,triangle.B,triangle.C))continue;
+                    if(found.Count>=CameraGeometrySnapshot.MaxTriangles)return Budget();
+                    found.Add(new(SceneDb.Tiles.IdAt(t).Value,owner.Value,SceneDb.Parts.IdAt(p).Value,
+                        f,face.Surface,SceneDb.PartEnabled[p],triangle));
+                }
+            }
+            if(!seen)missing++;
+        }
+        return Finish();
+    }
+
     private static Result ScanCore(DbId scene, Vector3 lo, Vector3 hi, bool obstacles)
     {
         var found = new List<DrawTriangle>();

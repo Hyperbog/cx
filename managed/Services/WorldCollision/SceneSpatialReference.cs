@@ -29,25 +29,30 @@ internal sealed class SceneSpatialReference
     private SpatialTriangle[][]? _observed;
     private ulong _revision;
     internal int LastRebuilt=>OnThread?_store.LastRebuilt:0;
+    private PhysicalSurfaceSummary _physical=PhysicalSurfaceSummary.Unknown;
+    internal PhysicalSurfaceSummary Physical=>OnThread?_physical:PhysicalSurfaceSummary.Unknown;
     private bool OnThread=>Environment.CurrentManagedThreadId==_thread;
     private bool Live=>SceneDb.Scenes.Valid(_scene)&&SceneDb.SceneIsWorld[_scene.Index];
     internal SceneSpatialReference(ulong session,DbId scene,Vector3 lo,Vector3 hi)
     { _session=session;_scene=scene;_lo=lo;_hi=hi;_store=new(session,scene.Value,lo,hi); }
     private GeometryRevision Refuse()
-    { _store.Invalidate();_observed=null;return default; }
+    { _store.Invalidate();_observed=null;_physical=PhysicalSurfaceSummary.Unknown;return default; }
 
-    internal GeometryRevision Refresh(Action? between=null)
+    internal GeometryRevision Refresh(Action? between=null,bool physical=false)
     {
         if(!OnThread)return default;
+        _physical=PhysicalSurfaceSummary.Unknown;
         if(!Live||_session==0||_revision==ulong.MaxValue)return Refuse();
         // HitFeed.Sync may compose on the first scan. The second must
         // reproduce the first without subsequent marked mutation.
         var first=CameraDrawReference.ScanObstacles(_scene,_lo,_hi);
         var inventory=CameraSceneInventory.Audit(_scene);
+        var walkBefore=physical?CameraDrawReference.ScanTileWalkmesh(_scene,_lo,_hi):null;
         var stamp=SceneMutationStamp.Read();
         between?.Invoke();
         var second=CameraDrawReference.ScanObstacles(_scene,_lo,_hi);
         var after=CameraSceneInventory.Audit(_scene);
+        var walkAfter=physical?CameraDrawReference.ScanTileWalkmesh(_scene,_lo,_hi):null;
         var gaps=first.Gaps|inventory.Gaps;
         if(!Live||stamp!=SceneMutationStamp.Read()||!first.SameObservedGeometry(second)||
             !inventory.SameObservation(after)||(gaps&GeometryGap.Budget)!=0)return Refuse();
@@ -73,6 +78,10 @@ internal sealed class SceneSpatialReference
             ?_store.Apply(current,revision,updates.ToArray(),gaps)
             :_store.Reset(revision,all,gaps);
         if(!ok||!Live||stamp!=SceneMutationStamp.Read())return Refuse();
+        if(walkBefore!=null&&walkAfter!=null&&walkBefore.Same(walkAfter)&&
+            (walkBefore.Gaps&GeometryGap.Budget)==0)
+            _physical=walkBefore.CompareDraw(first);
+        if(!Live||stamp!=SceneMutationStamp.Read())return Refuse();
         _observed=next;_stamp=stamp;return revision;
     }
 

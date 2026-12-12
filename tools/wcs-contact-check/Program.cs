@@ -25,6 +25,7 @@ CameraAuthorizationFixture.Check();
 CameraProjectionTransitionFixture.Check();
 CameraLifetimeFixture.Check();
 CameraMaterialFixture.Check();
+PhysicalSurfaceFixture.Check();
 CameraDynamicFixture.Check();
 CameraRuntimeFixture.Check();
 NativeGroundFixture.Check();

@@ -19,7 +19,10 @@ internal readonly record struct CoordinatedGeometryIdentity(long Capture,int Thr
     internal bool Matches(GeometryRevision world)=>Valid&&world.Scene==Scene&&world.Revision>0;
 }
 internal readonly record struct CoordinatedGeometrySample(CoordinatedGeometryIdentity Identity,long Frame,GeometryRevision World,int Parts,
-    ActorClearanceReview Sample,ActorMotionReview Interval,double Milliseconds,long Bytes);
+    ActorClearanceReview Sample,ActorMotionReview Interval,double Milliseconds,long Bytes)
+{
+    internal PhysicalSurfaceSummary Physical { get; init; }=PhysicalSurfaceSummary.Unknown;
+}
 internal readonly record struct CoordinatedState(CoordinatedPhase Phase,CoordinatedIntent Intent,
     long Input,WalkBoundaryEvidence Evidence,bool DesiredEdited)
 {
