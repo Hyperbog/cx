@@ -169,6 +169,19 @@ internal sealed class SceneSpatialReference
         {Refuse();return result with { Kind=ContactSlideKind.Unknown,End=sample.Root };}
         return result;
     }
+    internal ContactReliefResult ReviewRelief(GeometryRevision revision,uint actor,ActorCompoundSample sample,
+        CameraEnvelope camera,Vector3? declaredClearRoot,Vector3 target,Span<SpatialTriangle> scratch,int budget)
+    {
+        ContactReliefResult Unknown()=>new(ContactReliefKind.Unknown,sample.Root,0,0,0,0,0,0,0,
+            sample.Gaps|GeometryGap.SceneInventory|GeometryGap.Dynamic|GeometryGap.Material);
+        if(!OnThread)return Unknown();
+        if(!Live||revision==default||revision!=_store.Revision||_stamp!=SceneMutationStamp.Read())
+        {Refuse();return Unknown();}
+        var result=ContactReliefReference.Review(_store,revision,actor,sample,camera,declaredClearRoot,target,scratch,budget);
+        if(!Live||_stamp!=SceneMutationStamp.Read())
+        {Refuse();return result with { Kind=ContactReliefKind.Unknown,End=sample.Root };}
+        return result;
+    }
     internal SpatialQuery Query(GeometryRevision revision,Vector3 lo,Vector3 hi,
         Span<SpatialTriangle> output,int budget)
     {

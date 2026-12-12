@@ -172,6 +172,25 @@ internal readonly partial struct CameraEnvelope
         return EnvelopeContact.Impact;
     }
 
+    // Coordinate-plane support of the stored convex pyramid, without
+    // rounding world vertices to float. The recovery reference applies
+    // its own witness separation margin.
+    internal bool TryAxisSupport(int axis,out double lo,out double hi)
+    {
+        lo=hi=0;
+        if(!Valid||(uint)axis>=3)return false;
+        Span<Vector3> p=stackalloc Vector3[5];
+        Vertices(p);
+        lo=double.PositiveInfinity;hi=double.NegativeInfinity;
+        foreach(var v in p)
+        {
+            double x=(double)_eye[axis]+v[axis];
+            if(!double.IsFinite(x))return false;
+            lo=Math.Min(lo,Math.BitDecrement(x));hi=Math.Max(hi,Math.BitIncrement(x));
+        }
+        return true;
+    }
+
     // Only a previously verified clear envelope can establish which side
     // of a two-sided rendered triangle is safe. Winding, current eye, root
     // and nearest exit distance are not reliable evidence of that side.

@@ -180,9 +180,9 @@ public static unsafe partial class HitTestCheck
             return o;
         }
 
-        internal static DbId CameraWall(DbId scene, Vector3 pos, bool aligned, byte cls = 0, bool statics = true, bool includeDraw = true)
+        internal static DbId CameraWall(DbId scene, Vector3 pos, bool aligned, byte cls = 0, bool statics = true, bool includeDraw = true, float half = .5f)
         {
-            MeshDef mesh = Cube(.5f, 0);
+            MeshDef mesh = Cube(half, 0);
             mesh.Indices = new uint[mesh.Faces.Length * 3];
             for (int i = 0; i < mesh.Faces.Length; i++)
             {

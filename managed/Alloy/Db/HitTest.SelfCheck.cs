@@ -599,7 +599,7 @@ public static unsafe partial class HitTestCheck
         {
             Vector3 root=new(600,0,1);
             var actor=Fixture.CameraWall(scene,root,true,HitTest.ClassCharacter,false);
-            var wall=Fixture.CameraWall(scene,root+new Vector3(.9f,0,0),true);
+            var wall=Fixture.CameraWall(scene,root+new Vector3(1.4f,0,0),true,half:1);
             var floor=Fixture.PhysicalFloor(scene,root+new Vector3(0,0,-2));
             int ap=SceneDb.ObjPartFirst[actor.Index],fp=SceneDb.ObjPartFirst[floor.Index];
             var model=SceneDb.ObjModel[actor.Index]!;
@@ -644,7 +644,16 @@ public static unsafe partial class HitTestCheck
                 return Fail(log,$"production integrated compound {hit}");
             if(world.ReviewSlide(revision,actor.Value,sample,camera,root+Vector3.UnitY,scratch,65536).Kind
                 !=ContactSlideKind.InitialContact)return Fail(log,"slide initial overlap deferred");
-            Fixture.Move(wall,root+new Vector3(1.3f,.4f,0));
+            var relief=world.ReviewRelief(revision,actor.Value,sample,camera,root-Vector3.UnitX,
+                root-Vector3.UnitX,scratch,65536);
+            if(relief.Kind!=ContactReliefKind.Improving||relief.End!=root-Vector3.UnitX||
+                relief.Improving<2||relief.Gaps==GeometryGap.None)
+                return Fail(log,$"scene contact relief {relief}");
+            if(world.ReviewRelief(revision,actor.Value,sample,camera,root-Vector3.UnitX,
+                root+new Vector3(.125f,0,0),scratch,65536).Kind!=ContactReliefKind.Inward)
+                return Fail(log,"scene inward contact");
+            log.Info("EFP_CONTACT_RELIEF_SCENE_PASS (real sampled camera and body, declared witness only)");
+            Fixture.Move(wall,root+new Vector3(1.8f,.4f,0));
             revision=world.Refresh(physical:true);
             var slide=world.ReviewSlide(revision,actor.Value,sample,camera,root+new Vector3(1,1,0),scratch,65536);
             if(slide.Kind!=ContactSlideKind.Tangent||slide.End!=root+Vector3.UnitY||
