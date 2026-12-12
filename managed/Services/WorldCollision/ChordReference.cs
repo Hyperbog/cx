@@ -11,12 +11,12 @@ internal readonly record struct NativeRootChord(Vector3 Start,Vector3 End,bool V
     internal bool Supported=>Valid&&FiniteWallFace.Finite(Start)&&FiniteWallFace.Finite(End);
 }
 internal enum ChordPartRole { Body,Graft,Rider }
-internal readonly record struct ChordPart(ActorPartEnvelope Sphere,ChordPartRole Role);
+internal readonly record struct ChordPart(ActorPartEnvelope Sphere,ChordPartRole Role,SampleBodyBox Box=default);
 [Flags]
 internal enum ChordContact { None=0,BodyInitial=1,BodyImpact=2,GraftInitial=4,GraftImpact=8,
     RiderInitial=16,RiderImpact=32,Unknown=64 }
 internal readonly record struct ChordReview(ChordContact Contact,GeometryGap Gaps,double FirstImpact,
-    int Work,int Parts,double MaxPartRadius,double CommonRadius,BodyTranslationResult Body=default);
+    int Work,int Parts,double MaxPartRadius,double CommonRadius,BodyTranslationResult Body=default,BodyBoxResult Precision=default);
 
 internal static class ChordReference
 {
@@ -76,9 +76,12 @@ internal static class ChordReference
         if(ActorIdentityTable.Probe(owners,actor,false,ref work,budget)!=1)return Unknown(gaps,work);
         ChordContact contact=0;double first=double.PositiveInfinity,max=0,common=0;
         BodyTranslationAccumulator body=default;
+        bool boxesComplete=true;int boxParts=0,boxInitial=0,boxImpact=0,sphereOnly=0;
         foreach(var p in parts)
         {
             var s=p.Sphere;
+            bool box=p.Role==ChordPartRole.Body&&p.Box.Matches(s);
+            if(p.Role==ChordPartRole.Body){boxesComplete&=box;if(box)boxParts++;}
             if(!Translate(c,s,out var a,out double r)||!CameraRegionalSweep.Bounds(a,s.Center,r,out var lo,out var hi))
                 return Unknown(gaps,work);
             if(work>=budget)return Unknown(gaps|GeometryGap.Budget,work);
@@ -98,12 +101,23 @@ internal static class ChordReference
                 if(hit==EnvelopeContact.Invalid)return Unknown(gaps|GeometryGap.Malformed,work);
                 if(p.Role==ChordPartRole.Body)
                     body.Observe(hit,a,s.Center,r,t.Triangle);
+                if(box)
+                {
+                    if(budget-work<BodyBoxSweep.AxisWork)return Unknown(gaps|GeometryGap.Budget,work);
+                    work+=BodyBoxSweep.AxisWork;
+                    var tighter=BodyBoxSweep.Classify(c,p.Box,t.Triangle);
+                    if(tighter==EnvelopeContact.Invalid)boxesComplete=false;
+                    else if(tighter==EnvelopeContact.InitialContact)boxInitial++;
+                    else if(tighter==EnvelopeContact.Impact)boxImpact++;
+                    else if(hit!=EnvelopeContact.Clear)sphereOnly++;
+                }
                 int shift=p.Role==ChordPartRole.Body?0:p.Role==ChordPartRole.Graft?2:4;
                 if(hit==EnvelopeContact.InitialContact)contact|=(ChordContact)(1<<shift);
                 if(hit==EnvelopeContact.Impact){contact|=(ChordContact)(2<<shift);first=Math.Min(first,at);}
             }
         }
-        return new(contact,gaps,first,work,parts.Length,max,common,body.Result);
+        var precision=boxesComplete&&boxParts>0?new BodyBoxResult(true,boxParts,boxInitial,boxImpact,sphereOnly):default;
+        return new(contact,gaps,first,work,parts.Length,max,common,body.Result,precision);
     }
 }
 #endif

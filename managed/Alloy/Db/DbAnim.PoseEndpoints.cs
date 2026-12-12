@@ -153,7 +153,7 @@ public static unsafe partial class DbAnim
             if(!ActorClearanceReference.Envelope(e.Owner,e.Part,e.Owner==actor.Value?ActorPartRole.Body:ActorPartRole.Attachment,
                 lo,hi,out var sphere))return null;
             var role=e.Owner==actor.Value?ChordPartRole.Body:Grafted(new DbId(e.Owner).Index)?ChordPartRole.Graft:ChordPartRole.Rider;
-            var m=new EndpointMesh(e,gen,at,palette,matrices,chains,weight,radius,new(sphere,role));
+            var m=new EndpointMesh(e,gen,at,palette,matrices,chains,weight,radius,new(sphere,role,new SampleBodyBox(lo,hi,true)));
             if(!MeshCurrent(m))return null;
             meshes[i]=m;max=Math.Max(max,radius);
         }

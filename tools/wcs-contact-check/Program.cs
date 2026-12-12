@@ -47,6 +47,7 @@ FloatContainmentFixture.Check();
 UnifiedSweepFixture.Check();
 ChordReferenceFixture.Check();
 BodyTranslationFixture.Check();
+BodyBoxFixture.Check();
 GroundInputFixture.Check();
 PosedIntervalFixture.Check();
 NativePoseTemporalFixture.Check();
