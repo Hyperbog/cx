@@ -405,7 +405,7 @@ public static unsafe partial class HitTestCheck
             if(compound==null||compound.Actor!=actor.Value||compound.Numeric!=1||compound.Direct!=1||
                 !compound.Parts[0].Skin||compound.Parts[0].Bounds.Lo.X>601.5f||
                 compound.Parts[0].Bounds.Hi.X<602.5f||compound.Gaps==GeometryGap.None)
-                return Fail(log,"actual skin compound numeric producer");
+                return Fail(log,$"actual skin compound numeric producer present={compound!=null} numeric={compound?.Numeric} direct={compound?.Direct} range_generation={(compoundResources.Count==1?compoundResources[0].RangeGeneration:-1)} gaps={compound?.Gaps} bounds={(compound!=null&&compound.Parts.Length==1?compound.Parts[0].Bounds.ToString():"unavailable")}");
             log.Info("EFP_COMPOUND_SKIN_PRODUCER_PASS (effective arena and observed palette, sampled only)");
             AlloyRenderer.DbBonePublish();
             skinWork=0;

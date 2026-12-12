@@ -40,3 +40,18 @@ CI must execute both new producer markers before this phase is
 accepted. EFP-6C may develop ownership/retirement contracts and
 reference tests; runtime activation is blocked until all premises
 are supported. Preserve EFP-5D and separate cursor-release validation.
+
+## First qualification failure and correction
+
+Run 49028381642 failed at actual skin compound numeric producer, before
+the combined scene check. Source audit found that MeshArena.NewRange
+uses generation zero for a fresh range, incrementing on slot reuse.
+ActorCompoundSample.Create incorrectly rejected RangeGeneration <= 0.
+Accept zero for a valid numeric box, still reject negative generations,
+retain all producer-side recipe/range/palette identity checks and
+HostRangeMatches. The engine-free fixture now covers generation zero,
+changed generation and negative refusal. Improve failed skin fixture
+diagnostics without relaxing its positive geometry requirements.
+This is a source-confirmed validation mismatch; a new CI run must
+confirm whether it explains the failed fixture and whether the rest
+of the integrated scene checks pass.

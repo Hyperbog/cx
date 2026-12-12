@@ -50,7 +50,10 @@ internal sealed class ActorCompoundSample
             gaps|=p.Gaps;
             if(p.Bounds.Valid)
             {
-                if(!p.Bounds.Supported||p.Recipe<0||p.Range<0||p.RecipeGeneration==0||p.RangeGeneration<=0)
+                // MeshArena.NewRange starts fresh slots at generation 0.
+                // The actual producer verifies HostRangeMatches and recipe
+                // identity; the numeric box is never a lease on its own.
+                if(!p.Bounds.Supported||p.Recipe<0||p.Range<0||p.RecipeGeneration==0||p.RangeGeneration<0)
                     return null;
                 numeric++;
             }
