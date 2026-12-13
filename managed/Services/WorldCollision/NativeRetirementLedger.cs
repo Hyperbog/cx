@@ -23,6 +23,16 @@ internal enum RetirementEdge
 internal readonly record struct RetirementEvent(RetirementScope Scope,long Ordinal,int Thread,
     RetirementEdge Edge,long Id=0,long Related=0,int Code=0);
 internal enum RetirementFault { None, Scope, Order, Sequence, Budget, Revoked, Takeover, Lost }
+internal readonly record struct DeclaredActionLineage(long Node,long Parent,long Attempt,long Input,int Wire,bool Retired)
+{
+    internal bool Valid=>Node>0&&Attempt>0&&Input>0&&Wire is >=0 and <=255;
+    internal bool NativeAttested=>false;
+}
+internal enum RetirementReceiveMatch { None, Candidate, Ambiguous, Invalid }
+internal readonly record struct RetirementReceiveCandidate(RetirementReceiveMatch Kind,long Attempt)
+{
+    internal bool DeliveryAttested=>false;
+}
 internal readonly record struct RetirementReview(bool DeclaredComplete,RetirementFault Fault,
     int PendingAttempts,int LiveActions,int PendingUpdates,bool PathPending,int RootChangedReturns)
 {
@@ -37,11 +47,11 @@ internal readonly record struct RetirementReview(bool DeclaredComplete,Retiremen
 internal sealed class NativeRetirementLedger
 {
     internal const int MaxEvents=256,MaxAttempts=16,MaxActions=32,MaxUpdates=32;
-    private sealed class AttemptEntry(int wire)
-    { internal readonly int Wire=wire; internal bool Resolved,Inserted; }
+    private sealed class AttemptEntry(long input,int wire)
+    { internal readonly long Input=input; internal readonly int Wire=wire; internal bool Resolved,Inserted; }
     private enum NodeState { Queued,Executing,Returned,Retired }
-    private sealed class Node
-    { internal NodeState State; internal int Result; internal bool Child,Aborted; }
+    private sealed class Node(long attempt,long parent)
+    { internal readonly long Attempt=attempt,Parent=parent; internal NodeState State; internal int Result; internal bool Child,Aborted; }
     private sealed class Update
     { internal bool Applied,Pending; }
     private readonly RetirementScope _scope;
@@ -65,6 +75,27 @@ internal sealed class NativeRetirementLedger
             foreach(var v in _updates.Values)if(!v.Applied||v.Pending)u++;
             return new(_clientSealed&&_fault==0,_fault,a,n,u,_path!=0,_changed);
         }
+    }
+    // A candidate is never a transport identity, even when unique.
+    // Include all unresolved attempts; a latest-attempt rule loses older work.
+    internal RetirementReceiveCandidate Candidate(RetirementScope scope,int wire)
+    {
+        if(_fault!=0||scope!=_scope||wire is <0 or >255||_hostSealed)
+            return new(RetirementReceiveMatch.Invalid,0);
+        long id=0;
+        foreach(var p in _attempts)
+        {
+            if(p.Value.Resolved||p.Value.Wire!=wire)continue;
+            if(id!=0)return new(RetirementReceiveMatch.Ambiguous,0);
+            id=p.Key;
+        }
+        return id==0?default:new(RetirementReceiveMatch.Candidate,id);
+    }
+    internal DeclaredActionLineage Lineage(long id)
+    {
+        if(!_nodes.TryGetValue(id,out var node)||!_attempts.TryGetValue(node.Attempt,out var attempt))
+            return default;
+        return new(id,node.Parent,node.Attempt,attempt.Input,attempt.Wire,node.State==NodeState.Retired);
     }
     private bool Fail(RetirementFault f){if(_fault==0)_fault=f;return false;}
     private static bool Client(RetirementEdge e)=>e is RetirementEdge.Input or RetirementEdge.Attempt or
@@ -99,7 +130,7 @@ internal sealed class NativeRetirementLedger
             case RetirementEdge.Attempt:
                 if(_input==0||e.Related!=_input||e.Id<=_lastAttempt||e.Code is <0 or >255)break;
                 if(_attempts.Count>=MaxAttempts)return Fail(RetirementFault.Budget);
-                _attempts.Add(e.Id,new(e.Code));_lastAttempt=e.Id;return true;
+                _attempts.Add(e.Id,new(_input,e.Code));_lastAttempt=e.Id;return true;
             case RetirementEdge.InputEnd:
                 if(_input==0||e.Id!=_input)break;
                 _input=0;return true;
@@ -115,7 +146,7 @@ internal sealed class NativeRetirementLedger
             case RetirementEdge.Insert:
                 if(_receive==0||e.Related!=_receive||e.Id<=_lastNode||_attempts[_receive].Inserted)break;
                 if(_nodes.Count>=MaxActions)return Fail(RetirementFault.Budget);
-                _nodes.Add(e.Id,new());_lastNode=e.Id;_attempts[_receive].Inserted=true;return true;
+                _nodes.Add(e.Id,new(_receive,0));_lastNode=e.Id;_attempts[_receive].Inserted=true;return true;
             case RetirementEdge.ReceiveEnd:
                 if(_receive==0||e.Id!=_receive||e.Code!=(_attempts[_receive].Inserted?1:0))break;
                 _attempts[_receive].Resolved=true;_receive=0;return true;
@@ -126,7 +157,7 @@ internal sealed class NativeRetirementLedger
                 if(_executing==0||e.Related!=_executing||e.Id<=_lastNode||
                     _nodes[_executing].Child||_nodes[_executing].Aborted)break;
                 if(_nodes.Count>=MaxActions)return Fail(RetirementFault.Budget);
-                _nodes[_executing].Child=true;_nodes.Add(e.Id,new());_lastNode=e.Id;return true;
+                _nodes[_executing].Child=true;_nodes.Add(e.Id,new(_nodes[_executing].Attempt,_executing));_lastNode=e.Id;return true;
             case RetirementEdge.AiEnd:
                 if(_executing==0||e.Id!=_executing||e.Code is <1 or >3||e.Related is <0 or >1)break;
                 var end=_nodes[e.Id];if(end.Child&&e.Code!=2)break;

@@ -25,6 +25,10 @@ internal static class NativeRetirementFixture
         ReceiveNode(11,21,255);ReceiveNode(13,22,0);
         E(AiBegin,21);E(Continuation,23,21);E(AiEnd,21,1,2);E(DispatchRetire,21);
         Expect(l.Review.LiveActions==2&&!l.Review.DeclaredComplete,"parent retirement leaves child and second command");
+        var lineage=l.Lineage(23);
+        Expect(lineage.Valid&&lineage.Parent==21&&lineage.Attempt==11&&lineage.Input==10&&lineage.Wire==255&&
+            !lineage.Retired&&!lineage.NativeAttested&&l.Lineage(21).Retired,"persistent continuation provenance");
+        Expect(l.Lineage(22).Parent==0&&l.Lineage(22).Attempt==13&&l.Lineage(22).Wire==0,"independent command lineage");
         E(Abort,0);E(Abort,23);E(QuietLocal);
         Expect(l.Review.LiveActions==2&&l.Review.PathPending,"abort and quiet do not retire");
         Retire(22);E(AiBegin,23);E(AiEnd,23,0,1);E(DispatchRetain,23);
@@ -65,6 +69,22 @@ internal static class NativeRetirementFixture
         for(int i=1;i<=NativeRetirementLedger.MaxAttempts;i++)E(Attempt,i,10,i);
         Expect(!Add(Attempt,17,10,17)&&l.Review.Fault==RetirementFault.Budget,"bounded attempt capacity");
         Reset();Expect(!l.Add(new(scope with { Epoch=9 },1,6,Input,10))&&l.Review.Fault==RetirementFault.Scope,"stale epoch");
+        Reset();Send(10,11,0);Send(12,13,0);
+        Expect(l.Candidate(scope,0).Kind==RetirementReceiveMatch.Ambiguous&&
+            l.Candidate(scope,0).Attempt==0,"duplicate wire byte cannot select latest");
+        E(NotSent,11);
+        var candidate=l.Candidate(scope,0);
+        Expect(candidate.Kind==RetirementReceiveMatch.Candidate&&candidate.Attempt==13&&
+            !candidate.DeliveryAttested,"unique byte still candidate only");
+        Expect(l.Candidate(scope,255).Kind==RetirementReceiveMatch.None,"no matching attempt");
+        Expect(l.Candidate(scope with { Watch=8 },0).Kind==RetirementReceiveMatch.Invalid,"wrong watch");
+        ReceiveNode(13,21,0);
+        Expect(l.Candidate(scope,0).Kind==RetirementReceiveMatch.None,"resolved attempt no longer pending");
+        E(AiBegin,21);E(Continuation,22,21);E(AiEnd,21,code:2);E(DispatchRetire,21);
+        E(AiBegin,22);E(Continuation,23,22);E(AiEnd,22,code:2);E(DispatchRetire,22);
+        Expect(l.Lineage(23).Parent==22&&l.Lineage(23).Attempt==13&&l.Lineage(23).Input==12&&
+            l.Lineage(22).Retired&&!l.Lineage(23).Retired,"multi-generation ancestry");
+        Expect(!l.Lineage(99).Valid,"unknown node");
         Expect(!default(RetirementReview).ReplacementEnabled&&default(RetirementReview).Legacy==LegacyCorrectionGroup.All,"default retains legacy");
         Console.WriteLine($"EFP_NATIVE_RETIREMENT_LEDGER_PASS ({n} assertions, declared edges only, no authority)");
     }
