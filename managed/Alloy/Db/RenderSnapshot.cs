@@ -51,11 +51,17 @@ public static class RenderSnapshot
         /// <summary>Every ENGINE read the draw would do, done once on the game thread at the fold and carried
         /// across by value. See <see cref="FrameHoist"/>.</summary>
         public FrameHoist Hoist;
+#if CX_CONTACT_CAPTURE
+        internal readonly FramePublicationEvidence Evidence = new();
+#endif
 
         public void Reset(long index)
         {
             ViewCount = 0;
             Index = index;
+#if CX_CONTACT_CAPTURE
+            Evidence.Reset();
+#endif
         }
     }
 
@@ -69,6 +75,27 @@ public static class RenderSnapshot
     private static long _frames, _dropped, _waits, _waitTicks;
     private static ExtenderLog? _log;
     private static bool _saidFull;
+#if CX_CONTACT_CAPTURE
+    private static long _evidenceEpoch = 1;
+    private static FramePublicationReceipt _lastEvidence;
+    internal static FramePublicationReceipt LastEvidence
+    { get { lock (_gate) return _lastEvidence; } }
+    internal static void BeginOrderedEvidence(Frame f)
+    {
+        lock (_gate) if (ReferenceEquals(f, _published))
+            f.Evidence.BeginDraw(_evidenceEpoch, f.Index);
+    }
+    internal static void NoteOrderedEvidence(Frame f, int index, bool passReturned)
+    {
+        lock (_gate) if (ReferenceEquals(f, _published))
+            f.Evidence.Note(_evidenceEpoch, f.Index, index, in f.Views[index], passReturned);
+    }
+    internal static void EndOrderedEvidence(Frame f, bool completed)
+    {
+        lock (_gate) if (ReferenceEquals(f, _published))
+            f.Evidence.EndDraw(_evidenceEpoch, f.Index, completed);
+    }
+#endif
 
     internal static void Attach(ExtenderLog log) => _log = log;
 
@@ -87,12 +114,18 @@ public static class RenderSnapshot
     public static void RequestView(DbId scene, DbId camera)
     {
         Frame f = _building;
+#if CX_CONTACT_CAPTURE
+        f.Evidence.Begin(Volatile.Read(ref _evidenceEpoch), f.Index);
+#endif
         // The frame's window state is latched at its first view, because every view's rect and aspect come
         // off it and the game issues them all before the present boundary.
         if (f.ViewCount == 0) Seam.SeamFrame.Latch();
         if (f.ViewCount >= MaxViews)
         {
             _dropped++;
+#if CX_CONTACT_CAPTURE
+            f.Evidence.Omit();
+#endif
             if (!_saidFull)
             {
                 _saidFull = true;
@@ -111,7 +144,12 @@ public static class RenderSnapshot
         Seam.GuiUpscale.Ask(camera, vx, vy, vw, vh, gui, out DbCamera.ViewUpscale up);
         if (!DbCamera.BuildView(camera, vx, vy, vw, vh, Seam.SeamFrame.ScreenW, Seam.SeamFrame.ScreenH, in up,
                                 out AlloyView v))
+        {
+#if CX_CONTACT_CAPTURE
+            f.Evidence.Omit();
+#endif
             return;   // a degenerate rect: the engine skips such a view too, and an invalid one is not recorded
+        }
         DbCamera.SetViewVolume(camera, v);
         if (DbCamera.HasGuiModel(in up)) v.View = DbCamera.GuiModel(in up) * v.View;
         r.View = v.View; r.Proj = v.Proj;
@@ -144,6 +182,9 @@ public static class RenderSnapshot
     public static Frame Publish()
     {
         Frame f = _building;
+#if CX_CONTACT_CAPTURE
+        f.Evidence.Begin(Volatile.Read(ref _evidenceEpoch), f.Index);
+#endif
         // CX-188: the frame's ENGINE reads, FIRST -- before seam-feed's fold, which is where the records the
         // renderer draws are written, and before anything hands the frame across. Every read below is of
         // memory the game thread owns, so this is the only moment in the frame at which it may happen.
@@ -160,7 +201,14 @@ public static class RenderSnapshot
         CX.Services.WorldCollision.WallFrameTrace.Match(f);
 #endif
         JumpFramingTrace.Published(f);
+#if CX_CONTACT_CAPTURE
+        var fold = Fold;
+        f.Evidence.BeforeFold();
+        fold?.Invoke(f);
+        f.Evidence.AfterFold(fold != null);
+#else
         Fold?.Invoke(f);
+#endif
 #if CX_CAMERA_MOTION_REVIEW
         CX.Services.WorldCollision.CameraMotionReview.Publish(f);
 #endif
@@ -191,6 +239,9 @@ public static class RenderSnapshot
             // right.
             _building = ReferenceEquals(f, _a) ? _b : _a;
             _published = f;
+#if CX_CONTACT_CAPTURE
+            f.Evidence.Seal(_evidenceEpoch, f, _stopping);
+#endif
             Monitor.PulseAll(_gate);
         }
         _frames++;
@@ -223,6 +274,9 @@ public static class RenderSnapshot
         {
             while (_published == null && !_stopping) Monitor.Wait(_gate);
             Frame? f = _published;
+#if CX_CONTACT_CAPTURE
+            if (!_stopping && f != null) f.Evidence.Unsupported();
+#endif
             return _stopping ? null : f;
         }
     }
@@ -234,6 +288,9 @@ public static class RenderSnapshot
     {
         lock (_gate)
         {
+#if CX_CONTACT_CAPTURE
+            if (_published is { } f) _lastEvidence = f.Evidence.Release(_evidenceEpoch, f.Index);
+#endif
             _published = null;
             Monitor.PulseAll(_gate);
         }
@@ -248,6 +305,10 @@ public static class RenderSnapshot
         lock (_gate)
         {
             _stopping = true;
+#if CX_CONTACT_CAPTURE
+            ++_evidenceEpoch;
+            _lastEvidence = default;
+#endif
             Monitor.PulseAll(_gate);
         }
     }
@@ -258,6 +319,10 @@ public static class RenderSnapshot
         lock (_gate)
         {
             _stopping = false;
+#if CX_CONTACT_CAPTURE
+            ++_evidenceEpoch;
+            _lastEvidence = default;
+#endif
             _published = null;
         }
     }
@@ -267,7 +332,13 @@ public static class RenderSnapshot
     internal static Frame? Drain()
     {
         Frame? f;
-        lock (_gate) f = _published;
+        lock (_gate)
+        {
+            f = _published;
+#if CX_CONTACT_CAPTURE
+            f?.Evidence.Unsupported();
+#endif
+        }
         return f;
     }
 

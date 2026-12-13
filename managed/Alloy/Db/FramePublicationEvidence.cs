@@ -1,0 +1,113 @@
+#if CX_CONTACT_CAPTURE
+using System;
+using System.Numerics;
+
+namespace CX.Alloy.Db;
+
+[Flags]
+internal enum FramePublicationGap
+{
+    None=0, Scope=1, Omitted=2, Fold=4, WorldView=8, Order=16,
+    PassMissing=32, DrawIncomplete=64, UnsupportedPath=128
+}
+
+// Retrospective CPU-side receipt only. A delegate returning is not a GPU
+// submission, presentation, collision clearance or future movement permit.
+internal readonly record struct FramePublicationReceipt(long Epoch, long Frame,
+    int Views, int WorldViews, int PassReturns, FramePublicationGap Gaps, bool Released)
+{
+    internal bool OrderedPassReturnsObserved => Released && Epoch>0 &&
+        WorldViews>0 && PassReturns==WorldViews && Gaps==0;
+    internal bool RendererAuthority => false;
+    internal bool EnforcementEnabled => false;
+}
+
+internal sealed class FramePublicationEvidence
+{
+    private readonly record struct View(uint Scene,uint Camera,bool World,bool Perspective,
+        Vector3 Eye, Matrix4x4 Matrix,Matrix4x4 Projection,int X,int Y,int W,int H)
+    {
+        internal static View Of(in RenderSnapshot.ViewRec v) =>
+            new(v.Scene.Value,v.Camera.Value,v.World,v.Perspective,v.CamPos,v.View,v.Proj,v.X,v.Y,v.W,v.H);
+    }
+    private readonly View[] _views = new View[RenderSnapshot.MaxViews];
+    private long _epoch,_frame;
+    private int _thread,_count,_world,_returns,_next;
+    private bool _foldStarted,_foldReturned,_sealed,_drawing,_ended;
+    private FramePublicationGap _gaps;
+
+    internal void Reset()
+    {
+        _epoch=0; _frame=0; _thread=_count=_world=_returns=_next=0;
+        _foldStarted=_foldReturned=_sealed=_drawing=_ended=false; _gaps=0;
+    }
+    private bool Current(long epoch,long frame) =>
+        _epoch>0 && _epoch==epoch && _frame==frame && _thread==Environment.CurrentManagedThreadId;
+    internal void Begin(long epoch,long frame)
+    {
+        if(_epoch==0)
+        { _epoch=epoch; _frame=frame; _thread=Environment.CurrentManagedThreadId; }
+        if(!Current(epoch,frame)||_sealed) _gaps|=FramePublicationGap.Scope;
+    }
+    internal void Omit()=>_gaps|=FramePublicationGap.Omitted;
+    internal void Unsupported()=>_gaps|=FramePublicationGap.UnsupportedPath;
+    internal void BeforeFold()
+    {
+        if(_foldStarted) _gaps|=FramePublicationGap.Fold;
+        _foldStarted=true;
+    }
+    internal void AfterFold(bool returned)
+    {
+        _foldReturned=_foldStarted&&returned;
+        if(!_foldReturned) _gaps|=FramePublicationGap.Fold;
+    }
+    internal void Seal(long epoch,RenderSnapshot.Frame f,bool stopping)
+    {
+        if(!Current(epoch,f.Index)||stopping||_sealed) _gaps|=FramePublicationGap.Scope;
+        if(!_foldReturned) _gaps|=FramePublicationGap.Fold;
+        _sealed=true;
+        if(f.ViewCount<0||f.ViewCount>_views.Length)
+        { _gaps|=FramePublicationGap.Order; return; }
+        _count=f.ViewCount;
+        for(int i=0;i<_count;i++)
+        {
+            var v=_views[i]=View.Of(in f.Views[i]);
+            if(!v.World)continue;
+            _world++;
+            if(!v.Perspective||v.Scene==0||v.Camera==0||v.W<=0||v.H<=0)
+                _gaps|=FramePublicationGap.WorldView;
+        }
+        if(_world==0) _gaps|=FramePublicationGap.WorldView;
+    }
+    internal void BeginDraw(long epoch,long frame)
+    {
+        if(!Current(epoch,frame)||!_sealed||_drawing||_ended)
+        { _gaps|=FramePublicationGap.Scope; return; }
+        _drawing=true;
+    }
+    internal void Note(long epoch,long frame,int index,in RenderSnapshot.ViewRec v,bool passReturned)
+    {
+        if(!Current(epoch,frame)||!_drawing||_ended)
+        { _gaps|=FramePublicationGap.Scope; return; }
+        if(index!=_next||index<0||index>=_count||_views[index]!=View.Of(in v))
+        { _gaps|=FramePublicationGap.Order; return; }
+        _next++;
+        if(!v.World)return;
+        if(passReturned)_returns++;else _gaps|=FramePublicationGap.PassMissing;
+    }
+    internal void EndDraw(long epoch,long frame,bool completed)
+    {
+        if(!Current(epoch,frame)||!_drawing||_ended)
+            _gaps|=FramePublicationGap.Scope;
+        _ended=true;
+        if(!completed||_next!=_count) _gaps|=FramePublicationGap.DrawIncomplete;
+    }
+    internal FramePublicationReceipt Release(long epoch,long frame)
+    {
+        if(_epoch!=epoch||_frame!=frame||!_sealed) return default;
+        if(!Current(epoch,frame)) _gaps|=FramePublicationGap.UnsupportedPath;
+        if(!_ended) _gaps|=FramePublicationGap.DrawIncomplete;
+        return new(_epoch,_frame,_count,_world,_returns,_gaps,true);
+    }
+}
+#endif

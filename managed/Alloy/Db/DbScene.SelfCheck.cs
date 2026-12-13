@@ -491,6 +491,9 @@ internal static unsafe class DbSceneSelfCheck
     /// neither side may allocate per frame.</summary>
     private static void PingPong(Checker check, ExtenderLog log)
     {
+#if CX_CONTACT_CAPTURE
+        PublicationEvidence(check);
+#endif
         const int Frames = 200;
         RenderSnapshot.Resume();
         int consumed = 0;
@@ -549,10 +552,47 @@ internal static unsafe class DbSceneSelfCheck
                      + $"({gcMid - gcWarm} and {gcEnd - gcMid} bytes over two blocks of {Frames / 4} publishes) -- "
                      + "a NativeAOT GC on the present boundary is a stutter");
 
+#if CX_CONTACT_CAPTURE
+        var receipt = RenderSnapshot.LastEvidence;
+        check.Expect(receipt.Released && !receipt.OrderedPassReturnsObserved &&
+            (receipt.Gaps & FramePublicationGap.UnsupportedPath)!=0,
+            "threaded Take/Release cannot attest the ordered world pass");
+#endif
         DbCamera.Destroy(cam);
         DbScene.Destroy(scene);
         RenderSnapshot.Resume();
     }
+
+#if CX_CONTACT_CAPTURE
+    private static void PublicationEvidence(Checker check)
+    {
+        var f=new RenderSnapshot.Frame { Index=10,ViewCount=2 };
+        f.Views[0]=new() { Scene=new DbId(1),Camera=new DbId(2),World=true,
+            Perspective=true,W=800,H=600,View=Matrix4x4.Identity,Proj=Matrix4x4.Identity };
+        f.Views[1]=default;
+        var e=f.Evidence;
+        void Seal(bool fold=true)
+        { e.Reset();e.Begin(1,10);e.BeforeFold();e.AfterFold(fold);e.Seal(1,f,false);e.BeginDraw(1,10); }
+        FramePublicationReceipt Finish(bool pass=true,bool complete=true)
+        { e.Note(1,10,0,in f.Views[0],pass);e.Note(1,10,1,in f.Views[1],false);
+          e.EndDraw(1,10,complete);return e.Release(1,10); }
+        Seal();var a=Finish();
+        check.Expect(a.OrderedPassReturnsObserved && !a.RendererAuthority && !a.EnforcementEnabled,
+            "ordered CPU pass return is not renderer authority");
+        Seal(false);check.Expect(!Finish().OrderedPassReturnsObserved,"missing fold refused");
+        Seal();check.Expect(!Finish(false).OrderedPassReturnsObserved,"missing world pass refused");
+        Seal();check.Expect(!Finish(true,false).OrderedPassReturnsObserved,"draw failure refused");
+        Seal();f.Views[0].Proj.M11=2;
+        check.Expect(!Finish().OrderedPassReturnsObserved,"post-seal projection mutation refused");
+        f.Views[0].Proj.M11=1;
+        Seal();e.Omit();check.Expect(!Finish().OrderedPassReturnsObserved,"omitted request refused");
+        Seal();e.Unsupported();check.Expect(!Finish().OrderedPassReturnsObserved,"unqualified draw path refused");
+        Seal();e.Note(1,10,1,in f.Views[1],false);
+        check.Expect(!Finish().OrderedPassReturnsObserved,"out of order refused");
+        Seal();check.Expect(!e.Release(2,10).Released,"stale lifecycle refused");
+        e.Reset();check.Expect(!e.Release(1,10).Released,"reused frame refused");
+    }
+#endif
 
     private static bool Near1(float a, float b) => MathF.Abs(a - b) < 1e-3f * MathF.Max(1f, MathF.Abs(b));
 

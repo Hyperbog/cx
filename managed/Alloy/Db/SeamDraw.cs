@@ -84,12 +84,31 @@ internal static class SeamDraw
         DbFeed.CloseViews();
         // try/finally: Publish waits on a held frame, so a throw that skipped Release would freeze the game thread on the next present.
         int nui = 0;
+#if CX_CONTACT_CAPTURE
+        bool viewsCompleted = false, guiCompleted = false;
+        try
+        {
+            RenderSnapshot.BeginOrderedEvidence(f);
+            nui = DrawViews(f);
+            viewsCompleted = true;
+        }
+        finally
+        {
+            try { DrawGuiLayers(nui); guiCompleted = true; }
+            finally
+            {
+                RenderSnapshot.EndOrderedEvidence(f, viewsCompleted && guiCompleted);
+                RenderSnapshot.Release();
+            }
+        }
+#else
         try { nui = DrawViews(f); }
         finally
         {
             try { DrawGuiLayers(nui); }
             finally { RenderSnapshot.Release(); }
         }
+#endif
     }
 
     /// <summary>The views of a frame, no GUI flush. Returns how many layers NUI had already recorded: they sit ahead
@@ -113,7 +132,12 @@ internal static class SeamDraw
         {
             ref RenderSnapshot.ViewRec v = ref f.Views[k];
             DbGui.LastWhy = 'W'; DbGui.LastIssued = 0;
+#if CX_CONTACT_CAPTURE
+            bool passReturned = PerViewWithState(v.Scene, v.Camera, in v, in f.Hoist);
+            RenderSnapshot.NoteOrderedEvidence(f, k, passReturned);
+#else
             PerViewWithState(v.Scene, v.Camera, in v, in f.Hoist);
+#endif
             if (!say || k >= RenderSnapshot.MaxViews) continue;
             _why[k] = DbGui.LastWhy; _issued[k] = DbGui.LastIssued;
             sig = (sig ^ v.Scene.Value) * 1099511628211;
@@ -175,7 +199,7 @@ internal static class SeamDraw
     /// the SNAPSHOT's matrices, not from a fresh read of the camera record: the game thread may already have
     /// moved the camera for frame N+1, and a pass that re-derived its own view would then draw frame N's
     /// geometry through frame N+1's camera.</summary>
-    private static void PerViewWithState(DbId scene, DbId camera, in RenderSnapshot.ViewRec v,
+    private static bool PerViewWithState(DbId scene, DbId camera, in RenderSnapshot.ViewRec v,
                                          in FrameHoist h)
     {
         _views++;
@@ -192,12 +216,12 @@ internal static class SeamDraw
             Perspective = v.Perspective, Valid = true,
         };
         AlloyRenderer.DbViewValid = true;
-        try { DrawView(scene, camera, in v, in h); }
+        try { return DrawView(scene, camera, in v, in h); }
         finally { AlloyRenderer.DbViewValid = false; }
     }
 
     /// <summary>One view's draw, with <see cref="AlloyRenderer.DbView"/> already latched.</summary>
-    private static void DrawView(DbId scene, DbId camera, in RenderSnapshot.ViewRec v, in FrameHoist h)
+    private static bool DrawView(DbId scene, DbId camera, in RenderSnapshot.ViewRec v, in FrameHoist h)
     {
         if (!v.World)
         {
@@ -213,13 +237,15 @@ internal static class SeamDraw
             long tGui = FrameZones.Now;
             _guiText += DbGui.Draw(scene, in v, (uint)Environment.TickCount);
             FrameZones.Add(FrameZones.Zone.DbGuiDraw, tGui);
-            return;
+            return false;
         }
-        if (Pass == null) { Refuse(); return; }
+        var pass = Pass;
+        if (pass == null) { Refuse(); return false; }
 #if CX_CONTACT_CAPTURE
         using var contact = CX.Services.WorldCollision.WallFrameTrace.Start(in v);
 #endif
-        Pass(scene, camera, in h);
+        pass(scene, camera, in h);
+        return true;
     }
 
     private static long _guiViews, _guiText;
