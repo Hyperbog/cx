@@ -38,6 +38,8 @@ internal readonly record struct CoordinatedState(CoordinatedPhase Phase,Coordina
     internal LegacyCorrectionGroup ObservedEdits { get; init; }
     internal bool CommandRecorded { get; init; }
     internal bool WalkObserved { get; init; }
+    // Keep hazards for this input even if a later sample appears quiet.
+    internal MovementHandoffGap ObservedHazards { get; init; }
     internal MovementHandoffReview Handoff=>MovementHandoffReference.Assess(this);
     internal LegacyCorrectionGroup Legacy=>Handoff.Legacy;
     internal ActorRuntimeBlocker Blockers=>ActorRuntimeEligibility.HardBlockers;
@@ -113,7 +115,14 @@ internal struct CoordinatedDriveReview
             phase=CoordinatedPhase.QuietClientSample;
         // Quiet is a single local readback, never host retirement or an
         // authorization to restart. Recovery/host work can still be pending.
-        _state=_state with { Phase=phase,Evidence=evidence,DesiredEdited=desiredEdited };
+        var hazards=_state.ObservedHazards;
+        if(phase==CoordinatedPhase.Invalid)hazards|=MovementHandoffGap.Scope;
+        if(phase==CoordinatedPhase.NativeTakeover||(evidence&WalkBoundaryEvidence.OwnershipChanged)!=0)
+            hazards|=MovementHandoffGap.Takeover;
+        if(desiredEdited||(evidence&(WalkBoundaryEvidence.PreparationChanged|WalkBoundaryEvidence.LegacyPathChanged|
+            WalkBoundaryEvidence.LegacyRootChanged|WalkBoundaryEvidence.LegacyRewind))!=0)
+            hazards|=MovementHandoffGap.LegacyEdits;
+        _state=_state with { Phase=phase,Evidence=evidence,DesiredEdited=desiredEdited,ObservedHazards=hazards };
         return true;
     }
 }

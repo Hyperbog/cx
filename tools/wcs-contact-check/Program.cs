@@ -50,6 +50,7 @@ NativeDrainFixture.Check();
 HostReceiveFixture.Check();
 CoordinatedDriveFixture.Check();
 MovementHandoffFixture.Check();
+IntegratedNativeMovementFixture.Check();
 AnimationTrackRangeFixture.Check();
 FloatContainmentFixture.Check();
 UnifiedSweepFixture.Check();

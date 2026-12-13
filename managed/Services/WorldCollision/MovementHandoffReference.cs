@@ -26,7 +26,7 @@ internal static class MovementHandoffReference
     {
         // No producer attests residual host retirement or actual native
         // route yet. No amount of same-input observations clears these.
-        var g=MovementHandoffGap.ResidualUnattested|MovementHandoffGap.RouteUnattested;
+        var g=MovementHandoffGap.ResidualUnattested|MovementHandoffGap.RouteUnattested|s.ObservedHazards;
         if(s.Input<=0||s.Phase is CoordinatedPhase.Unobserved or CoordinatedPhase.Invalid)
             g|=MovementHandoffGap.Scope;
         if(s.Phase==CoordinatedPhase.NativeTakeover||
