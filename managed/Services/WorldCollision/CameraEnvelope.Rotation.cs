@@ -20,9 +20,9 @@ internal readonly partial struct CameraEnvelope
         return SweepPose(next,triangle,ref budget);
     }
 
-    internal PoseSweep SweepPose(in CameraEnvelope next,in MotionTriangle triangle,ref int budget)
+    internal PoseSweep SweepPose(in CameraEnvelope next,in MotionTriangle triangle,ref int budget,float padding=0f)
     {
-        if (budget<=0) return PoseSweep.Unresolved;
+        if (budget<=0 || !float.IsFinite(padding) || padding<0f) return PoseSweep.Unresolved;
         budget--;
         if (!Valid || !next.Valid || !TryBasis(out var q0) || !next.TryBasis(out var q1))
             return PoseSweep.Unresolved;
@@ -41,12 +41,12 @@ internal readonly partial struct CameraEnvelope
         }
         float speed=Vector3.Distance(_eye,next._eye)+radius*angleBound+morph;
         if (!float.IsFinite(speed)) return PoseSweep.Unresolved;
-        var start=SweepTriangle(triangle.A,triangle.B,triangle.C,Vector3.Zero,out _);
-        var end=next.SweepTriangle(triangle.A,triangle.B,triangle.C,Vector3.Zero,out _);
+        var start=SweepTriangle(triangle.A,triangle.B,triangle.C,Vector3.Zero,out _,padding);
+        var end=next.SweepTriangle(triangle.A,triangle.B,triangle.C,Vector3.Zero,out _,padding);
         if (start==EnvelopeContact.Invalid || end==EnvelopeContact.Invalid) return PoseSweep.Unresolved;
         if (start!=EnvelopeContact.Clear || end!=EnvelopeContact.Clear) return PoseSweep.Contact;
         int allowance=Math.Min(RotationBudget,budget), remaining=allowance;
-        var result=Interval(_eye,next._eye,q0,q1,a,b,triangle,speed,0f,1f,0,ref remaining);
+        var result=Interval(_eye,next._eye,q0,q1,a,b,triangle,speed,0f,1f,0,ref remaining,padding);
         budget-=allowance-Math.Max(0,remaining);
         return result;
     }
@@ -72,7 +72,7 @@ internal readonly partial struct CameraEnvelope
 
     private static PoseSweep Interval(Vector3 eye0,Vector3 eye1,Quaternion q0,Quaternion q1,
         ReadOnlySpan<Vector3> a,ReadOnlySpan<Vector3> b,in MotionTriangle triangle,float speed,
-        float lo,float hi,int depth,ref int budget)
+        float lo,float hi,int depth,ref int budget,float padding)
     {
         if (budget--<=0) return PoseSweep.Unresolved;
         float mid=(lo+hi)*.5f;
@@ -84,17 +84,17 @@ internal readonly partial struct CameraEnvelope
         // Each point of this convex pyramid moves at most speed*dt from
         // its corresponding midpoint point. SAT with padded supports is
         // a sufficient separation certificate, not a sampled-only check.
-        float pad=speed*(hi-lo)*.5f+RotationRoundoff;
+        float pad=speed*(hi-lo)*.5f+RotationRoundoff+padding;
         var bound=pose.SweepTriangle(triangle.A,triangle.B,triangle.C,Vector3.Zero,out _,pad);
         if (bound==EnvelopeContact.Clear) return PoseSweep.Clear;
         if (bound==EnvelopeContact.Invalid) return PoseSweep.Unresolved;
-        var exact=pose.SweepTriangle(triangle.A,triangle.B,triangle.C,Vector3.Zero,out _);
+        var exact=pose.SweepTriangle(triangle.A,triangle.B,triangle.C,Vector3.Zero,out _,padding);
         if (exact==EnvelopeContact.Invalid) return PoseSweep.Unresolved;
         if (exact!=EnvelopeContact.Clear) return PoseSweep.Contact;
         if (depth>=RotationDepth) return PoseSweep.Unresolved;
-        var left=Interval(eye0,eye1,q0,q1,a,b,triangle,speed,lo,mid,depth+1,ref budget);
+        var left=Interval(eye0,eye1,q0,q1,a,b,triangle,speed,lo,mid,depth+1,ref budget,padding);
         if (left!=PoseSweep.Clear) return left;
-        return Interval(eye0,eye1,q0,q1,a,b,triangle,speed,mid,hi,depth+1,ref budget);
+        return Interval(eye0,eye1,q0,q1,a,b,triangle,speed,mid,hi,depth+1,ref budget,padding);
     }
 }
 #endif

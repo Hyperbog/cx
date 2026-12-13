@@ -653,6 +653,17 @@ public static unsafe partial class HitTestCheck
             var cameraSlide=world.ReviewCameraTranslation(revision,shortCamera,new(1,1,0),0,scratch,65536);
             if(cameraSlide.Kind!=CameraTranslationKind.Tangent||cameraSlide.Delta!=Vector3.UnitY)
                 return Fail(log,$"scene camera translation {cameraSlide}");
+            // Same DB world, declared matrix path: stationary eye, lens
+            // enlargement alone reaches the wall. No body query involved.
+            var view=Matrix4x4.CreateTranslation(-eye)*Matrix4x4.CreateRotationY(MathF.PI*.5f);
+            Matrix4x4 Lens(float n)=>new(2,0,0,0,0,2,0,0,0,0,-(100+n)/(100-n),-1,
+                0,0,-200*n/(100-n),0);
+            var narrow=new CameraProjectionSample(eye,view,Lens(.125f));
+            var wide=new CameraProjectionSample(eye,view,Lens(.5f));
+            var reserve=world.ReviewCameraView(revision,narrow,narrow,CameraViewPath.AllAnglesLinearLensScale,0,scratch,65536);
+            var expansion=world.ReviewCameraView(revision,narrow,wide,CameraViewPath.AllAnglesLinearLensScale,0,scratch,65536);
+            if(reserve.Kind!=CameraViewSweepKind.NoCandidateContact||expansion.Kind!=CameraViewSweepKind.PotentialContact||
+                reserve.Blockers==0)return Fail(log,$"camera view reserve {reserve} {expansion}");
             if(world.ReviewSlide(revision,actor.Value,sample,camera,root+Vector3.UnitY,scratch,65536).Kind
                 !=ContactSlideKind.InitialContact)return Fail(log,"slide initial overlap deferred");
             var relief=world.ReviewRelief(revision,actor.Value,sample,camera,root-Vector3.UnitX,
@@ -686,6 +697,9 @@ public static unsafe partial class HitTestCheck
                 !=CompoundReviewKind.Unknown)return Fail(log,"production stale compound");
             if(world.ReviewCameraTranslation(fresh,shortCamera,Vector3.UnitY,0,scratch,65536).Kind
                 !=CameraTranslationKind.Unknown)return Fail(log,"production stale camera translation");
+            if(world.ReviewCameraView(fresh,narrow,wide,CameraViewPath.AllAnglesLinearLensScale,0,scratch,65536).Kind
+                !=CameraViewSweepKind.Unknown)return Fail(log,"production stale view");
+            log.Info("EFP_CAMERA_VIEW_SWEEP_SCENE_PASS (sampled draw geometry, declared lens and all-angle reserve, stale refused)");
             log.Info("EFP_CAMERA_TRANSLATION_SCENE_PASS (sampled draw geometry, camera independent of body, stale refused)");
             log.Info("EFP_PRODUCTION_FOUNDATION_SCENE_PASS (tile AABB, effective rigid arena, integrated camera/body, changed surface and stale revision refused, no authorization)");
             return true;

@@ -193,6 +193,17 @@ internal sealed class SceneSpatialReference
         {Refuse();return CameraTranslationReference.Unknown(result.Gaps,result.Tests,result.Work,result.RequestedContact);}
         return result;
     }
+    internal CameraViewSweepResult ReviewCameraView(GeometryRevision revision,CameraProjectionSample a,
+        CameraProjectionSample b,CameraViewPath path,float skin,Span<SpatialTriangle> scratch,int budget)
+    {
+        if(!OnThread)return CameraViewSweepReference.Unknown(path);
+        if(!Live||revision==default||revision!=_store.Revision||_stamp!=SceneMutationStamp.Read())
+        {Refuse();return CameraViewSweepReference.Unknown(path);}
+        var result=CameraViewSweepReference.Review(_store,revision,a,b,path,skin,scratch,budget);
+        if(!Live||_stamp!=SceneMutationStamp.Read())
+        {Refuse();return CameraViewSweepReference.Unknown(path,result.Gaps,result.Work,result.Candidates,result.Reserve);}
+        return result;
+    }
     internal SpatialQuery Query(GeometryRevision revision,Vector3 lo,Vector3 hi,
         Span<SpatialTriangle> output,int budget)
     {

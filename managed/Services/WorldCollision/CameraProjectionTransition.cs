@@ -50,6 +50,42 @@ internal static class CameraProjectionTransition
             n>0 && x>0 && y>0;
     }
 
+    // Alloy view = translation * proper rotation * positive XY scale.
+    // Columns, not rows, carry these scale factors. This checks endpoints
+    // of an ideal declared path, not actual intermediate viewport writes.
+    private static bool Scales(Matrix4x4 m,out double x,out double y)
+    {
+        x=y=0;
+        if(m.M14!=0||m.M24!=0||m.M34!=0||m.M44!=1)return false;
+        Vector3 a=new(m.M11,m.M21,m.M31),b=new(m.M12,m.M22,m.M32),c=new(m.M13,m.M23,m.M33);
+        static double Norm(Vector3 v)=>Math.Sqrt((double)v.X*v.X+(double)v.Y*v.Y+(double)v.Z*v.Z);
+        double sx=Norm(a),sy=Norm(b),sz=Norm(c);
+        if(!(sx>=.125&&sx<=16&&sy>=.125&&sy<=16&&Math.Abs(sz-1)<=1e-5))return false;
+        a/=(float)sx;b/=(float)sy;c/=(float)sz;
+        if(Math.Abs(Vector3.Dot(a,b))>1e-5||Math.Abs(Vector3.Dot(a,c))>1e-5||
+            Math.Abs(Vector3.Dot(b,c))>1e-5||Math.Abs(Vector3.Dot(Vector3.Cross(a,b),c)-1)>1e-5)return false;
+        // Conservative scale allowance for the endpoint float reconstruction.
+        x=Math.BitDecrement(sx*(1-1e-5));y=Math.BitDecrement(sy*(1-1e-5));
+        return x>0&&y>0;
+    }
+
+    // Declared linear near, lens slopes and positive viewport XY scales;
+    // arbitrary proper rotation; straight eye. Independent maxima/minima
+    // enclose products and ratios at intermediate times, not just endpoints.
+    internal static bool TryScaledReserve(CameraProjectionSample a,CameraProjectionSample b,
+        double skin,out double radius)
+    {
+        radius=double.NaN;
+        if(!double.IsFinite(skin)||skin<0||!Scales(a.View,out double asx,out double asy)||
+            !Scales(b.View,out double bsx,out double bsy)||
+            !Parameters(a.Projection,out double an,out double ax,out double ay)||
+            !Parameters(b.Projection,out double bn,out double bx,out double by))return false;
+        double n=Math.Max(an,bn),x=Up(Math.Max(ax,bx)/Math.Min(asx,bsx)),
+            y=Up(Math.Max(ay,by)/Math.Min(asy,bsy));
+        radius=Up(Up(n*Up(Math.Sqrt(Up(Up(1d+Up(x*x))+Up(y*y)))))+skin);
+        return double.IsFinite(radius)&&radius>0&&radius<=float.MaxValue;
+    }
+
     private static double Up(double v) => Math.BitIncrement(v);
 
     // The local corner at any t is (±n(t)*x(t), ±n(t)*y(t), -n(t)).

@@ -37,6 +37,7 @@ ActorCompoundFixture.Check();
 CompoundSweepFixture.Check();
 ContactSlideFixture.Check();
 CameraTranslationFixture.Check();
+CameraViewSweepFixture.Check();
 ContactReliefFixture.Check();
 ActorRuntimeFixture.Check();
 NativeWalkBoundaryFixture.Check();
