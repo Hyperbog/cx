@@ -55,6 +55,7 @@ NativeCommandBoundaryFixture.Check();
 NativeDrainFixture.Check();
 NativeRetirementFixture.Check();
 HostActionLifetimeFixture.Check();
+HostQueueInventoryFixture.Check();
 HostReceiveFixture.Check();
 CoordinatedDriveFixture.Check();
 MovementHandoffFixture.Check();
