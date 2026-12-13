@@ -53,6 +53,7 @@ NativeDriveOrderFixture.Check();
 NativePathLifetimeFixture.Check();
 NativeCommandBoundaryFixture.Check();
 NativeDrainFixture.Check();
+NativeRetirementFixture.Check();
 HostReceiveFixture.Check();
 CoordinatedDriveFixture.Check();
 MovementHandoffFixture.Check();
