@@ -601,6 +601,8 @@ internal static unsafe class DbSceneSelfCheck
         Seal();check.Expect(!e.Release(2,10).Released,"stale lifecycle refused");
         e.Reset();check.Expect(!e.Release(1,10).Released,"reused frame refused");
 
+        // Nonzero clip w is essential: identity would exercise no jitter shear.
+        f.Views[0].Proj=new Matrix4x4(1,0,0,0,0,1,0,0,0,0,-1.002f,-1,0,0,-.2002f,0);
         var v=f.Views[0];var gl=v.Proj;
         const float jx=.01f,jy=-.02f;
         gl.M31+=jx*gl.M34;gl.M32+=jy*gl.M34;
@@ -615,7 +617,14 @@ internal static unsafe class DbSceneSelfCheck
             return WorldSubmitEvidence.End();
         }
         var accepted=Submission();
-        check.Expect(accepted.Accepted&&accepted.EffectiveProjection==effective,"main list accepted, effective projection");
+        check.Expect(accepted.Accepted&&accepted.EffectiveProjection==effective&&
+            effective.M31!=v.Proj.M31&&effective.M32!=v.Proj.M32,"main list accepted, effective nonzero jitter projection");
+        WorldSubmitEvidence.Begin(in v);
+        WorldSubmitEvidence.Source(in v.View,in v.Proj,true);
+        var unjittered=WorldDepth.Fold(in v.Proj);
+        WorldSubmitEvidence.Prepared(in v.View,in unjittered,jx,jy);
+        WorldSubmitEvidence.Submitted(in v.View,in unjittered);
+        check.Expect(!WorldSubmitEvidence.End().Accepted,"missing actual jitter refused");
         check.Expect(!Submission(submit:false).Accepted,"no queue acceptance");
         check.Expect(!Submission(source:false).Accepted,"no main source");
         check.Expect(!Submission(prepare:false).Accepted,"no prepared projection");
