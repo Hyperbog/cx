@@ -717,15 +717,17 @@ public static unsafe partial class HitTestCheck
 
     private static bool CameraSpatialUpdateCoverage(ExtenderLog log)
     {
-        var w=Fixture.Build();
+        // The picking fixture omits draw meshes; the regional owner audits
+        // the entire scene. Use an isolated composed draw inventory.
+        var scene=Fixture.NewScene();
         try
         {
-            var door=Fixture.CameraWall(w.Scene,new(600,0,1),true,HitTest.ClassDoor,false);
-            Fixture.CameraWall(w.Scene,new(604,0,1),true);
+            var door=Fixture.CameraWall(scene,new(600,0,1),true,HitTest.ClassDoor,false);
+            Fixture.CameraWall(scene,new(604,0,1),true);
             var lo=new Vector3(598,-2,-1); var hi=new Vector3(610,2,3);
             SpatialTriangle[] Capture(out GeometryGap gaps)
             {
-                var scan=CameraDrawReference.ScanObstacles(w.Scene,lo,hi);
+                var scan=CameraDrawReference.ScanObstacles(scene,lo,hi);
                 gaps=scan.Gaps;
                 var items=new SpatialTriangle[scan.Triangles.Length];
                 for(int i=0;i<items.Length;i++)
@@ -735,11 +737,11 @@ public static unsafe partial class HitTestCheck
                 }
                 return items;
             }
-            var r=new GeometryRevision(43,w.Scene.Value,1);
+            var r=new GeometryRevision(43,scene.Value,1);
             var store=new CameraSpatialStore(r.Session,r.Scene,lo,hi);
             var initial=Capture(out var gaps);
             if(initial.Length!=24||!store.Reset(r,initial,gaps))return Fail(log,"spatial update initial");
-            var owner=new SceneSpatialReference(44,w.Scene,lo,hi);
+            var owner=new SceneSpatialReference(44,scene,lo,hi);
             var observed=owner.Refresh();
             var motions=new DeclaredObstacleMotion[initial.Length];
             for(int i=0;i<initial.Length;i++)
@@ -752,7 +754,7 @@ public static unsafe partial class HitTestCheck
             const float near=.0625f,far=100;
             var projection=new CameraProjectionSample(eye,Matrix4x4.CreateTranslation(-eye),
                 new(2,0,0,0,0,2,0,0,0,0,-(far+near)/(far-near),-1,0,0,-2*far*near/(far-near),0));
-            var declared=new DeclaredCameraAnimation(new(44,w.Scene.Value,0x7fffffffu,1,1),
+            var declared=new DeclaredCameraAnimation(new(44,scene.Value,0x7fffffffu,1,1),
                 new(eye,eye,eye,eye),new(0,0,0,0,false,0),projection,projection,0,0);
             var relativeScratch=new SpatialTriangle[64];
             var relative=owner.ReviewCameraRelative(observed,declared,1,2,motions,relativeScratch,65536);
@@ -782,7 +784,15 @@ public static unsafe partial class HitTestCheck
             var updated=owner.Refresh();
             if(updated==default||owner.ReviewCameraRelative(observed,declared,1,2,motions,relativeScratch,65536).Kind
                 !=RelativeSweepKind.Unknown)return Fail(log,"relative stale revision");
-            log.Info("EFP_CAMERA_RELATIVE_SCENE_PASS (observed door faces, declared translation, missing and stale refused)");
+            // Missing draw outside the region still invalidates a positive
+            // whole-scene observation. Do not weaken the inventory gate.
+            Fixture.CameraWall(scene,new(620,0,1),true,includeDraw:false);
+            var incomplete=owner.Refresh();
+            if(incomplete==default)return Fail(log,"relative missing draw refresh");
+            var absent=owner.ReviewCameraRelative(incomplete,declared,1,2,motions,relativeScratch,65536);
+            if(absent.Kind!=RelativeSweepKind.Unknown||(absent.Gaps&GeometryGap.DrawBounds)==0)
+                return Fail(log,$"relative missing draw {absent}");
+            log.Info("EFP_CAMERA_RELATIVE_SCENE_PASS (observed door faces, declared translation, missing draw and stale refused)");
             log.Info("EFP_SPATIAL_UPDATE_SCENE_SELFCHECK_PASS (unmarked door recapture, replaced shard, retained geometry)");
             return true;
         }

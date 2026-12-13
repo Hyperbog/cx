@@ -38,3 +38,13 @@ authority. Rotating doors, platforms, skinning and changing topology
 need real continuous bounds; no new producer attestation. No live
 movement response or guaranteed close approach. All blockers retained.
 CI required before next integrated camera qualification.
+
+## EFP-6D.5A — first CI correction
+Run 49075621639: managed reference 21 assertions passed, scene failed
+with DrawBounds (work 46). The existing picking semantics fixture
+intentionally has missing draw meshes outside the regional query.
+SceneSpatialReference also audits whole-scene inventory, so Unknown
+was correct. Use the existing isolated NewScene fixture pattern for
+both spatial update and positive relative-motion checks; explicitly
+add an out-of-region missing-draw object afterward and require Unknown
+with DrawBounds. No production predicate or algorithm changed.
