@@ -54,6 +54,7 @@ NativePathLifetimeFixture.Check();
 NativeCommandBoundaryFixture.Check();
 NativeDrainFixture.Check();
 NativeRetirementFixture.Check();
+HostActionLifetimeFixture.Check();
 HostReceiveFixture.Check();
 CoordinatedDriveFixture.Check();
 MovementHandoffFixture.Check();
