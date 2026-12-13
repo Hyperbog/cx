@@ -642,6 +642,17 @@ public static unsafe partial class HitTestCheck
             if(hit.Kind!=CompoundReviewKind.PotentialContact||!hit.CameraEndOverlap||
                 hit.Contacts!=(CompoundContact.Camera|CompoundContact.Direct)||hit.Gaps==GeometryGap.None)
                 return Fail(log,$"production integrated compound {hit}");
+            Span<Vector3> shortNear=stackalloc Vector3[4] { eye+new Vector3(.125f,-.0625f,-.0625f),
+                eye+new Vector3(.125f,.0625f,-.0625f),eye+new Vector3(.125f,.0625f,.0625f),
+                eye+new Vector3(.125f,-.0625f,.0625f) };
+            if(!CameraEnvelope.TryCreate(eye,shortNear,out var shortCamera))return Fail(log,"camera translation projection");
+            var cameraOnly=world.ReviewCameraTranslation(revision,shortCamera,Vector3.Zero,0,scratch,65536);
+            var bodyOnly=world.ReviewCompound(revision,actor.Value,sample,shortCamera,new(root,root),scratch,65536);
+            if(cameraOnly.Kind!=CameraTranslationKind.Requested||bodyOnly.Contacts!=CompoundContact.Direct||
+                cameraOnly.Blockers==0)return Fail(log,$"camera and body independence {cameraOnly} {bodyOnly}");
+            var cameraSlide=world.ReviewCameraTranslation(revision,shortCamera,new(1,1,0),0,scratch,65536);
+            if(cameraSlide.Kind!=CameraTranslationKind.Tangent||cameraSlide.Delta!=Vector3.UnitY)
+                return Fail(log,$"scene camera translation {cameraSlide}");
             if(world.ReviewSlide(revision,actor.Value,sample,camera,root+Vector3.UnitY,scratch,65536).Kind
                 !=ContactSlideKind.InitialContact)return Fail(log,"slide initial overlap deferred");
             var relief=world.ReviewRelief(revision,actor.Value,sample,camera,root-Vector3.UnitX,
@@ -673,6 +684,9 @@ public static unsafe partial class HitTestCheck
             if(world.Physical.Observed)return Fail(log,"production stale physical summary");
             if(world.ReviewCompound(fresh,actor.Value,sample,camera,new(root,root),scratch,65536).Kind
                 !=CompoundReviewKind.Unknown)return Fail(log,"production stale compound");
+            if(world.ReviewCameraTranslation(fresh,shortCamera,Vector3.UnitY,0,scratch,65536).Kind
+                !=CameraTranslationKind.Unknown)return Fail(log,"production stale camera translation");
+            log.Info("EFP_CAMERA_TRANSLATION_SCENE_PASS (sampled draw geometry, camera independent of body, stale refused)");
             log.Info("EFP_PRODUCTION_FOUNDATION_SCENE_PASS (tile AABB, effective rigid arena, integrated camera/body, changed surface and stale revision refused, no authorization)");
             return true;
         }

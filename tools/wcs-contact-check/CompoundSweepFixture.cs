@@ -38,6 +38,14 @@ internal static class CompoundSweepFixture
         var stationary=Run(Read(),new(root,root));
         Expect(stationary.Kind==CompoundReviewKind.PotentialContact&&stationary.CameraEndOverlap&&
             stationary.Contacts==(CompoundContact.Camera|CompoundContact.Direct|CompoundContact.Composed|CompoundContact.Independent),"saved root stationary candidate hits");
+        Vector3[] away=[eye+new Vector3(-.06f,.14f,-.05f),eye+new Vector3(.06f,.14f,-.05f),
+            eye+new Vector3(.06f,.14f,.05f),eye+new Vector3(-.06f,.14f,.05f)];
+        Expect(CameraEnvelope.TryCreate(eye,away,out var awayCamera),"camera away from saved wall");
+        var cameraOnly=CameraTranslationReference.Review(store,rev,awayCamera,Vector3.Zero,0,scratch,65536);
+        var equipmentContact=CompoundSweepReference.Review(store,rev,1,Read(),awayCamera,new(root,root),scratch,65536);
+        Expect(cameraOnly.Kind==CameraTranslationKind.Requested&&cameraOnly.RequestedContact==EnvelopeContact.Clear&&
+            equipmentContact.Contacts==(CompoundContact.Direct|CompoundContact.Composed|CompoundContact.Independent),
+            "camera candidate absence independent of body and equipment contacts");
         var chord=Run(Read(),new(root+Vector3.UnitY,root));
         Expect(chord.Kind==CompoundReviewKind.PotentialContact&&chord.Contacts==stationary.Contacts,"translated contact");
         Expect(Run(Read(),new(root,root+Vector3.UnitY)).Kind==CompoundReviewKind.Unknown,"wrong final root");
