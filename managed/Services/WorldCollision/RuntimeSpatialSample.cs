@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.Numerics;
 using CX.Alloy.Db;
+using CX.Framework;
 
 namespace CX.Services.WorldCollision;
 
@@ -10,7 +11,12 @@ namespace CX.Services.WorldCollision;
 // native write, future interval, or reuse of a prior frame's geometry.
 internal sealed class RuntimeSpatialSample
 {
-    private static readonly bool Enabled=Environment.GetEnvironmentVariable("CX_EFP_SPATIAL_REVIEW")=="1";
+    internal static readonly KnobGroup G=KnobGroup.Declare("efpreview","Controls","Enhanced First Person",
+        order: 521,title: "Final-view diagnostic review");
+    internal static readonly Knob<bool> SpatialReview=G.Toggle("spatial","Sample folded spatial geometry",
+        false,Tier.ChatOnly,Effect.Restart,
+        help: "Diagnostic only: one attempted sample per evidence lifecycle. May briefly hitch. Never authorizes movement.");
+    private static bool Enabled=>SpatialReview.Boot;
     private static long _attemptEpoch;
     private SceneSpatialReference? _owner;
     private FinalViewReview _review;

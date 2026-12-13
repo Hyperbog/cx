@@ -28,6 +28,9 @@ internal static class CameraKnobs
     internal static void Declare()
     {
         _ = CameraModes.ByMode; _ = FreeCam.G; _ = TabTarget.G; _ = AnimationCameraSettings.G; _ = FirstPersonVisibility.G; _ = FirstPersonWorldGuard.G; _ = HeadBoneCamera.G;
+#if CX_CONTACT_CAPTURE
+        _ = CX.Services.WorldCollision.RuntimeSpatialSample.G;
+#endif
     }
 
     internal const float FovMin = 10f, FovMax = 120f;
@@ -40,6 +43,12 @@ internal static class CameraKnobs
     {
         var check = new Checker(log);
         Declare();
+#if CX_CONTACT_CAPTURE
+        var spatial=KnobGroup.Find("efpreview.spatial") as Knob<bool>;
+        check.Expect(spatial==CX.Services.WorldCollision.RuntimeSpatialSample.SpatialReview&&
+            spatial is { Default:false, Tier:Tier.ChatOnly, Effect:Effect.Restart },
+            "spatial review is a default-off restart diagnostic");
+#endif
         string[] order = { "chase", "topdown", "driving", "free", "tabtarget" };
         int at = -1;
         foreach (string g in order)
