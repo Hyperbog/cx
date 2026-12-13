@@ -739,6 +739,27 @@ public static unsafe partial class HitTestCheck
             var store=new CameraSpatialStore(r.Session,r.Scene,lo,hi);
             var initial=Capture(out var gaps);
             if(initial.Length!=24||!store.Reset(r,initial,gaps))return Fail(log,"spatial update initial");
+            var owner=new SceneSpatialReference(44,w.Scene,lo,hi);
+            var observed=owner.Refresh();
+            var motions=new DeclaredObstacleMotion[initial.Length];
+            for(int i=0;i<initial.Length;i++)
+            {
+                var f=initial[i];var t=f.Triangle;
+                Vector3 delta=f.Object==door.Value?new(8,0,0):Vector3.Zero;
+                motions[i]=new(f,new(t.A+delta,t.B+delta,t.C+delta),ObstacleMotionPath.LinearVertices);
+            }
+            Vector3 eye=new(602,0,1);
+            const float near=.0625f,far=100;
+            var projection=new CameraProjectionSample(eye,Matrix4x4.CreateTranslation(-eye),
+                new(2,0,0,0,0,2,0,0,0,0,-(far+near)/(far-near),-1,0,0,-2*far*near/(far-near),0));
+            var declared=new DeclaredCameraAnimation(new(44,w.Scene.Value,0x7fffffffu,1,1),
+                new(eye,eye,eye,eye),new(0,0,0,0,false,0),projection,projection,0,0);
+            var relativeScratch=new SpatialTriangle[64];
+            var relative=owner.ReviewCameraRelative(observed,declared,1,2,motions,relativeScratch,65536);
+            if(relative.Kind!=RelativeSweepKind.PotentialContact||relative.MovingContacts<=0||
+                relative.FixedContacts!=0||relative.Blockers==0)return Fail(log,$"relative scene {relative}");
+            if(owner.ReviewCameraRelative(observed,declared,1,2,motions.AsSpan(1),relativeScratch,65536).Kind
+                !=RelativeSweepKind.Unknown)return Fail(log,"relative missing face");
             int p=SceneDb.ObjPartFirst[door.Index];
             var m=SceneDb.PartWorld[p]; m.Translation+=new Vector3(8,0,0);
             SceneDb.PartWorld[p]=m; // deliberately unmarked; recapture supplies the delta
@@ -758,6 +779,10 @@ public static unsafe partial class HitTestCheck
             if(q.Kind!=SpatialQueryKind.Candidates||q.Count!=0)return Fail(log,"spatial update old door");
             q=store.Query(n,new(607,-1,0),new(609,1,2),output,1000);
             if(q.Kind!=SpatialQueryKind.Candidates||q.Count!=12)return Fail(log,"spatial update moved door");
+            var updated=owner.Refresh();
+            if(updated==default||owner.ReviewCameraRelative(observed,declared,1,2,motions,relativeScratch,65536).Kind
+                !=RelativeSweepKind.Unknown)return Fail(log,"relative stale revision");
+            log.Info("EFP_CAMERA_RELATIVE_SCENE_PASS (observed door faces, declared translation, missing and stale refused)");
             log.Info("EFP_SPATIAL_UPDATE_SCENE_SELFCHECK_PASS (unmarked door recapture, replaced shard, retained geometry)");
             return true;
         }

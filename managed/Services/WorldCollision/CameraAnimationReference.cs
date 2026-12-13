@@ -44,24 +44,33 @@ internal static class CameraAnimationReference
     }
     internal static CameraAnimationResult Unknown(GeometryGap gaps=0,int work=0)=>
         new(UnifiedSweepContact.Unknown,double.NaN,double.NaN,work,gaps|Permanent);
-    internal static CameraAnimationResult Review(CameraSpatialStore store,GeometryRevision rev,
-        DeclaredCameraAnimation d,Span<SpatialTriangle> scratch,int budget)
+    // Shared declared reserve for stationary or moving sampled worlds.
+    internal static bool TryReserve(GeometryRevision rev,DeclaredCameraAnimation d,
+        out double eye,out double radius,out GeometryGap gaps)
     {
-        if(rev==default||rev!=store.Revision||d.Key.Session!=rev.Session||d.Key.Scene!=rev.Scene||
-            d.Key.Actor==0||d.Key.Rig==0||d.Key.Pose==0||budget<=0||
-            !EyeRadius(d.Reach,out double eye)||!Magnitude(d.Residual)||!Magnitude(d.Skin)||
+        eye=radius=double.NaN;gaps=0;
+        if(rev==default||d.Key.Session!=rev.Session||d.Key.Scene!=rev.Scene||
+            d.Key.Actor==0||d.Key.Rig==0||d.Key.Pose==0||
+            !EyeRadius(d.Reach,out eye)||!Magnitude(d.Residual)||!Magnitude(d.Skin)||
             d.Skin>1||!ActorMotionReference.ChordReserve(d.Root,out double curve)||
             !CameraEnvelope.TryProjected(d.Start.Eye,d.Start.View,d.Start.Projection,out var a)||
             !CameraEnvelope.TryProjected(d.Finish.Eye,d.Finish.View,d.Finish.Projection,out var b)||
             !a.TryRotationReserve(0,out double ar)||!b.TryRotationReserve(0,out double br)||
             !CameraProjectionTransition.TryScaledReserve(d.Start,d.Finish,0,out double lens))
-            return Unknown();
+            return false;
         // Samples can falsify a declaration; agreement does not prove it.
         if(Distance(d.Start.Eye,d.Root.A)>eye+Cushion||Distance(d.Finish.Eye,d.Root.D)>eye+Cushion)
-            return Unknown(GeometryGap.Transform);
+        {gaps=GeometryGap.Transform;return false;}
         double view=Up(Up(Up(eye+Cushion)+Math.Max(lens,Math.Max(ar,br)))+d.Skin);
-        double radius=Up(Up(view+curve)+d.Residual);
-        if(!Magnitude(radius)||!CameraRegionalSweep.Bounds(d.Root.A,d.Root.D,radius,out var lo,out var hi))
+        radius=Up(Up(view+curve)+d.Residual);
+        return Magnitude(radius);
+    }
+    internal static CameraAnimationResult Review(CameraSpatialStore store,GeometryRevision rev,
+        DeclaredCameraAnimation d,Span<SpatialTriangle> scratch,int budget)
+    {
+        if(rev==default||rev!=store.Revision||budget<=0)return Unknown();
+        if(!TryReserve(rev,d,out double eye,out double radius,out var reserveGaps))return Unknown(reserveGaps);
+        if(!CameraRegionalSweep.Bounds(d.Root.A,d.Root.D,radius,out var lo,out var hi))
             return Unknown();
         for(int i=0;i<3;i++)if(lo[i]<-Limit||hi[i]>Limit)return Unknown();
         var q=store.Query(rev,lo,hi,scratch,budget);
