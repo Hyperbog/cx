@@ -35,6 +35,21 @@ internal readonly partial struct CameraEnvelope
     // inversion, retaining the complete linear transform and GL projection.
     internal static bool TryProjected(Vector3 eye, Matrix4x4 view, Matrix4x4 projection,
         out CameraEnvelope envelope)
+        => TryProjectedDepth(eye,view,projection,-1f,out envelope);
+
+    // WorldDepth.Fold produces reversed [0,1] clip depth: near=1.
+    // Refuse other projection families rather than guessing their convention.
+    internal static bool TryProjectedReversedZ(Vector3 eye,Matrix4x4 view,Matrix4x4 projection,
+        out CameraEnvelope envelope)
+    {
+        envelope=default;
+        if(projection.M34!=-1f||projection.M44!=0f||projection.M14!=0f||projection.M24!=0f||
+            projection.M13!=0f||projection.M23!=0f||!(projection.M33>=0f)||!(projection.M43>0f))
+            return false;
+        return TryProjectedDepth(eye,view,projection,1f,out envelope);
+    }
+    private static bool TryProjectedDepth(Vector3 eye,Matrix4x4 view,Matrix4x4 projection,float depth,
+        out CameraEnvelope envelope)
     {
         envelope=default;
         if (!FiniteWallFace.Finite(eye) || view.M14!=0f || view.M24!=0f ||
@@ -43,7 +58,7 @@ internal readonly partial struct CameraEnvelope
         if (!FiniteWallFace.Finite(origin) || origin.LengthSquared()>1e-6f) return false;
         view.Translation=Vector3.Zero;
         Span<Vector3> offsets=stackalloc Vector3[4];
-        return FiniteWallFace.NearQuad(view*projection,-1f,offsets) &&
+        return FiniteWallFace.NearQuad(view*projection,depth,offsets) &&
             TryCreateRelative(eye,offsets,out envelope);
     }
 

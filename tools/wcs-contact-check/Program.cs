@@ -8,6 +8,7 @@ Console.WriteLine("WCS_CONTACT_SELFCHECK_PASS");
 FiniteWallFixture.Check();
 PeninsulaClearanceFixture.Check();
 CameraEnvelopeFixture.Check();
+FinalViewEnvelopeFixture.Check();
 CameraMotionFixture.Check();
 CameraHistoryFixture.Check();
 CameraRotationFixture.Check();

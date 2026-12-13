@@ -6,31 +6,6 @@ using CX.Alloy.Db;
 
 namespace CX.Services.WorldCollision;
 
-[Flags]
-internal enum FinalViewBlocker
-{
-    None=0, NativeUnattested=1, GeometryIncomplete=2, SpatialMissing=4, Association=8,
-    Submission=16, TimeBudget=32, AllocationBudget=64, InvalidRegion=128, CaptureFault=256
-}
-internal readonly record struct FinalViewReview(long Epoch,long Frame,GeometryRevision Revision,
-    GeometryGap Gaps,Vector3 Lo,Vector3 Hi,double Ms,long Bytes,FinalViewBlocker Blockers)
-{
-    internal bool RendererAuthority=>false;
-    internal bool EnforcementEnabled=>false;
-    internal static FinalViewBlocker Assess(bool associated,bool submitted,GeometryRevision revision,
-        GeometryGap gaps,double ms,long bytes)
-    {
-        var b=FinalViewBlocker.NativeUnattested;
-        if(gaps!=0)b|=FinalViewBlocker.GeometryIncomplete;
-        if(revision==default)b|=FinalViewBlocker.SpatialMissing;
-        if(!associated)b|=FinalViewBlocker.Association;
-        if(!submitted)b|=FinalViewBlocker.Submission;
-        if(!double.IsFinite(ms)||ms<0||ms>1)b|=FinalViewBlocker.TimeBudget;
-        if(bytes<0||bytes>65536)b|=FinalViewBlocker.AllocationBudget;
-        return b;
-    }
-}
-
 // Cold, opt-in diagnostic. One attempted capture per lifecycle; no sync,
 // native write, future interval, or reuse of a prior frame's geometry.
 internal sealed class RuntimeSpatialSample
@@ -82,11 +57,39 @@ internal sealed class RuntimeSpatialSample
         return s;
     }
     internal FinalViewReview Sample=>_review;
-    internal FinalViewReview Retire(in FramePublicationReceipt frame)
+    internal FinalViewReview Retire(in FramePublicationReceipt frame,ReadOnlySpan<EffectiveViewReceipt> views)
     {
-        bool associated=_owner!=null&&_owner.MatchesRetiredGeometry(_review.Revision,in frame);
-        return _review with { Blockers=_review.Blockers|FinalViewReview.Assess(associated,
-            frame.WorldListAcceptanceObserved,_review.Revision,_review.Gaps,_review.Ms,_review.Bytes) };
+        try
+        {
+            bool associated=_owner!=null&&_owner.MatchesRetiredGeometry(_review.Revision,in frame);
+            var blockers=_review.Blockers|FinalViewReview.Assess(associated,
+                frame.WorldListAcceptanceObserved,_review.Revision,_review.Gaps,_review.Ms,_review.Bytes);
+            if(!CoversAll(in frame,views))blockers|=FinalViewBlocker.EffectiveEnvelope;
+            return _review with { Blockers=blockers };
+        }
+        catch(Exception)
+        {
+            return _review with { Blockers=_review.Blockers|FinalViewReview.Assess(false,false,
+                _review.Revision,_review.Gaps,_review.Ms,_review.Bytes)|
+                FinalViewBlocker.CaptureFault|FinalViewBlocker.EffectiveEnvelope };
+        }
+    }
+    private bool CoversAll(in FramePublicationReceipt frame,ReadOnlySpan<EffectiveViewReceipt> views)
+    {
+        if(_review.Revision==default||!frame.WorldListAcceptanceObserved||!frame.Intent.Associated||
+            frame.Epoch!=_review.Epoch||frame.Frame!=_review.Frame||
+            frame.Views<=0||frame.Views>views.Length)return false;
+        var intent=frame.Intent.Value;int n=0;
+        for(int i=0;i<frame.Views;i++)
+        {
+            var v=views[i];if(!v.Valid)continue;
+            if(v.Epoch!=frame.Epoch||v.Frame!=frame.Frame||v.Index!=i||
+                v.Scene!=intent.Scene.Value||v.Camera!=intent.Camera.Value||v.Eye!=intent.Eye||
+                !FinalViewReview.CoversEffective(_review.Lo,_review.Hi,v.Eye,v.EffectiveView,v.EffectiveProjection))
+                return false;
+            n++;
+        }
+        return n>0&&n==frame.WorldViews;
     }
 }
 #endif
