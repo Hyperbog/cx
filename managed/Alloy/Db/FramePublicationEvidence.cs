@@ -1,6 +1,7 @@
 #if CX_CONTACT_CAPTURE
 using System;
 using System.Numerics;
+using CX.Services.WorldCollision;
 
 namespace CX.Alloy.Db;
 
@@ -28,10 +29,10 @@ internal readonly record struct FramePublicationReceipt(long Epoch, long Frame,
 internal sealed class FramePublicationEvidence
 {
     private readonly record struct View(uint Scene,uint Camera,bool World,bool Perspective,
-        Vector3 Eye, Matrix4x4 Matrix,Matrix4x4 Projection,int X,int Y,int W,int H)
+        Vector3 Eye,Quaternion Rotation,float Fovy,Matrix4x4 Matrix,Matrix4x4 Projection,int X,int Y,int W,int H)
     {
         internal static View Of(in RenderSnapshot.ViewRec v) =>
-            new(v.Scene.Value,v.Camera.Value,v.World,v.Perspective,v.CamPos,v.View,v.Proj,v.X,v.Y,v.W,v.H);
+            new(v.Scene.Value,v.Camera.Value,v.World,v.Perspective,v.CamPos,v.CamRot,v.Fovy,v.View,v.Proj,v.X,v.Y,v.W,v.H);
     }
     private readonly View[] _views = new View[RenderSnapshot.MaxViews];
     private readonly EffectiveViewReceipt[] _effective = new EffectiveViewReceipt[RenderSnapshot.MaxViews];
@@ -44,6 +45,9 @@ internal sealed class FramePublicationEvidence
     private FoldedGeometryMarks _geometry;
     private bool _geometryStable;
     private CameraIntentObservation _intent;
+    internal RuntimeSpatialSample? SpatialSample { get; private set; }
+    internal void CaptureSpatial(RenderSnapshot.Frame f)
+    { if(_foldReturned&&_geometryStable)SpatialSample=RuntimeSpatialSample.TryCapture(_intent.Receipt,f); }
     internal void BeginIntent()=>_intent.Begin();
     internal void RecordIntent(CameraIntentValue v)=>_intent.Record(v,_epoch,_frame);
     internal void CheckIntentNative()
@@ -59,7 +63,7 @@ internal sealed class FramePublicationEvidence
         _epoch=0; _frame=0; _thread=_count=_world=_returns=_next=0;
         _foldStarted=_foldReturned=_sealed=_drawing=_ended=false; _gaps=0;
         _accepted=0; _submissionGaps=0;
-        _geometry=default;_geometryStable=false;_intent=default;
+        _geometry=default;_geometryStable=false;_intent=default;SpatialSample=null;
     }
     private bool Current(long epoch,long frame) =>
         _epoch>0 && _epoch==epoch && _frame==frame && _thread==Environment.CurrentManagedThreadId;

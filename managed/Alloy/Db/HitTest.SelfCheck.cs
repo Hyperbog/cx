@@ -747,6 +747,25 @@ public static unsafe partial class HitTestCheck
             if(initial.Length!=24||!store.Reset(r,initial,gaps))return Fail(log,"spatial update initial");
             var owner=new SceneSpatialReference(44,scene,lo,hi);
             var observed=owner.Refresh();
+            var before=SceneMutationStamp.Read();long sync=HitFeed.SyncFolds;
+            var folded=CameraDrawReference.ScanFoldedObstacles(scene,lo,hi);
+            var foldedOwner=new SceneSpatialReference(45,scene,lo,hi);
+            var foldedRevision=foldedOwner.Refresh(foldedOnly:true);
+            if(folded.Triangles.Length!=initial.Length||foldedRevision==default||
+                SceneMutationStamp.Read()!=before||HitFeed.SyncFolds!=sync||
+                (foldedOwner.ObservedGaps&GeometryGap.SceneInventory)==0)
+                return Fail(log,"folded-only spatial sample changed source or lost coverage gaps");
+            var blockers=FinalViewReview.Assess(true,true,foldedRevision,foldedOwner.ObservedGaps,2,65537);
+            if((blockers&(FinalViewBlocker.NativeUnattested|FinalViewBlocker.GeometryIncomplete|
+                FinalViewBlocker.TimeBudget|FinalViewBlocker.AllocationBudget))!=
+                (FinalViewBlocker.NativeUnattested|FinalViewBlocker.GeometryIncomplete|
+                FinalViewBlocker.TimeBudget|FinalViewBlocker.AllocationBudget))
+                return Fail(log,"final view blockers lost");
+            if((FinalViewReview.Assess(false,false,default,0,0,0)&
+                (FinalViewBlocker.Association|FinalViewBlocker.Submission|FinalViewBlocker.SpatialMissing))!=
+                (FinalViewBlocker.Association|FinalViewBlocker.Submission|FinalViewBlocker.SpatialMissing))
+                return Fail(log,"missing final view evidence");
+            log.Info("EFP_FOLDED_SPATIAL_REFERENCE_PASS (real DB, no picking sync, explicit authority blockers)");
             var motions=new DeclaredObstacleMotion[initial.Length];
             for(int i=0;i<initial.Length;i++)
             {

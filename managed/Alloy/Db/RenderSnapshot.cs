@@ -78,6 +78,9 @@ public static class RenderSnapshot
 #if CX_CONTACT_CAPTURE
     private static long _evidenceEpoch = 1;
     private static FramePublicationReceipt _lastEvidence;
+    private static CX.Services.WorldCollision.FinalViewReview _lastSpatial;
+    internal static CX.Services.WorldCollision.FinalViewReview LastSpatialReview
+    { get { lock(_gate)return _lastSpatial; } }
     private static readonly EffectiveViewReceipt[] _lastEffective=new EffectiveViewReceipt[MaxViews];
     private static FramePresentationTracker _presentation;
     private static readonly GraphicsRetirementHistory _retirement=new();
@@ -255,6 +258,7 @@ public static class RenderSnapshot
         f.Evidence.AfterFold(fold != null);
         f.Evidence.MarkFoldedGeometry(FoldedGeometryMarks.Read(f.Index));
         f.Evidence.CheckIntentNative();
+        f.Evidence.CaptureSpatial(f);
 #else
         Fold?.Invoke(f);
 #endif
@@ -347,6 +351,7 @@ public static class RenderSnapshot
                 var screen=f.Evidence.CopyEffective(in _lastEvidence,_lastEffective);
                 _presentation.Arm(in _lastEvidence,screen);
                 _retirement.Arm(in _lastEvidence,screen,_lastEffective);
+                _lastSpatial=f.Evidence.SpatialSample is { } sample?sample.Retire(in _lastEvidence):default;
             }
 #endif
             _published = null;
@@ -366,6 +371,7 @@ public static class RenderSnapshot
 #if CX_CONTACT_CAPTURE
             ++_evidenceEpoch;
             _lastEvidence = default;
+            _lastSpatial=default;
             _presentation=default;
             _retirement.Reset();
 #endif
@@ -382,6 +388,7 @@ public static class RenderSnapshot
 #if CX_CONTACT_CAPTURE
             ++_evidenceEpoch;
             _lastEvidence = default;
+            _lastSpatial=default;
             _presentation=default;
             _retirement.Reset();
 #endif

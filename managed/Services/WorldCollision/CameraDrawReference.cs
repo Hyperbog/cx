@@ -57,6 +57,8 @@ internal static class CameraDrawReference
     // Expanded obstacle observation uses the SAME draw enumeration. Keep
     // old static comparison scope for diagnosing legacy picking omissions.
     internal static Result ScanObstacles(DbId scene, Vector3 lo, Vector3 hi) => ScanCore(scene,lo,hi,true);
+    // Final-fold observation: do not refresh the picking feed or query its grid.
+    internal static Result ScanFoldedObstacles(DbId scene,Vector3 lo,Vector3 hi) => ScanCore(scene,lo,hi,true,false);
 
     // Fresh, synchronous reference review. Never expose a reusable live
     // snapshot or infer a future validity interval from an observed frame.
@@ -156,17 +158,20 @@ internal static class CameraDrawReference
         return Finish();
     }
 
-    private static Result ScanCore(DbId scene, Vector3 lo, Vector3 hi, bool obstacles)
+    private static Result ScanCore(DbId scene, Vector3 lo, Vector3 hi, bool obstacles,bool syncGrid=true)
     {
         var found = new List<DrawTriangle>();
         if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index] ||
             !Ordered(lo,hi))
             return new(found,GeometryGap.SceneInventory,false,0,0);
-        HitFeed.Sync();
-        var candidates = new int[HitGrid.MaxQuery];
-        int n = HitGrid.QueryBox(lo,hi,candidates,out bool gridComplete);
-        var indexed = new HashSet<int>();
-        for (int k=0;k<n;k++) indexed.Add(candidates[k]);
+        var indexed = new HashSet<int>();bool gridComplete=false;
+        if(syncGrid)
+        {
+            HitFeed.Sync();
+            var candidates=new int[HitGrid.MaxQuery];
+            int n=HitGrid.QueryBox(lo,hi,candidates,out gridComplete);
+            for(int k=0;k<n;k++)indexed.Add(candidates[k]);
+        }
         GeometryGap gaps = GeometryGap.None;
         int missing = 0, outside = 0, tested = 0;
         for (int o=0;o<SceneDb.Objects.High;o++)
@@ -250,7 +255,8 @@ internal static class CameraDrawReference
                     if (found.Count>=CameraGeometrySnapshot.MaxTriangles)
                         return new(found,gaps|GeometryGap.Budget,gridComplete,missing,outside);
                     found.Add(new(owner,SceneDb.Parts.IdAt(p),k/3,new(x,y,z),evidence));
-                    if (!indexed.Contains(o)) missing++;
+                    if(syncGrid&&!indexed.Contains(o))missing++;
+                    if(!syncGrid)continue;
                     Vector3 pl=SceneDb.HitPartBMin[p], ph=SceneDb.HitPartBMax[p];
                     Vector3 ol=SceneDb.HitObjBMin[o], oh=SceneDb.HitObjBMax[o];
                     if (!Contains(pl,ph,a)||!Contains(pl,ph,b)||!Contains(pl,ph,c)||
