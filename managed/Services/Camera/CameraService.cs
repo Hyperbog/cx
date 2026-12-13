@@ -410,6 +410,9 @@ public sealed unsafe class CameraService : IExtenderService
         CamSink c = CamSink.Of(cam);
         if (!c.Ok)
         {
+#if CX_CONTACT_CAPTURE
+            RenderSnapshot.BeginCameraIntent(); // unresolved ownership refuses this frame
+#endif
             if (!_noSinkSaid)
             {
                 _noSinkSaid = true;
@@ -419,6 +422,9 @@ public sealed unsafe class CameraService : IExtenderService
             return;
         }
         Gate g = Check(self, cam, out int mode);
+#if CX_CONTACT_CAPTURE
+        if(g!=Gate.NotWorldCamera)RenderSnapshot.BeginCameraIntent();
+#endif
         _gate = g; _mode = mode;
         // The engine changes follow yaw/pitch for NPC dialogue. Lock the player's last
         // first-person look while its conversation UI is visible, including the exit edge.
@@ -579,6 +585,11 @@ public sealed unsafe class CameraService : IExtenderService
                         FirstPersonVisibility.TrackedBody, actor, new CNWCCreature(player).DesiredPos, finalEye);
 #endif
                 c.PublishLegacyEye(final);
+#if CX_CONTACT_CAPTURE
+                if(mode==2&&!fpDialog&&!airborne&&!FreeCameraService.Active&&writeFov)
+                    RenderSnapshot.RecordCameraIntent(player,c.DbCameraId,FirstPersonVisibility.TrackedBody,
+                        actor,finalEye,finalRotation,eyeFov);
+#endif
                 _pos = finalEye;
                 _offsetOn = false;
                 _wantNoCollision = true;

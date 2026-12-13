@@ -265,6 +265,18 @@ internal sealed class SceneSpatialReference
         }
         return result;
     }
+    // Cold owner-thread association only. A revision must have been observed
+    // in the SAME producer frame; normalizing a later scan into an older
+    // frame would create fictitious provenance. No refresh or authorization.
+    internal bool MatchesRetiredGeometry(GeometryRevision revision,in FramePublicationReceipt receipt)
+    {
+        if(!OnThread||!Live||!receipt.WorldListAcceptanceObserved||!receipt.MarkedGeometryStable||
+            !receipt.Intent.Associated||receipt.Intent.Value.Scene!=_scene||revision==default||
+            revision!=_store.Revision||_observed==null||_stamp!=receipt.Geometry.Scene||
+            RenderSnapshot.FrameSeq!=receipt.Frame+1)return false;
+        var latest=RenderSnapshot.LastEvidence;
+        return latest==receipt&&FoldedGeometryMarks.Read(receipt.Frame)==receipt.Geometry;
+    }
     internal SpatialQuery Query(GeometryRevision revision,Vector3 lo,Vector3 hi,
         Span<SpatialTriangle> output,int budget)
     {

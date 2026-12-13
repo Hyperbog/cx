@@ -101,12 +101,27 @@ public static class RenderSnapshot
     { lock (_gate) _presentation.Observe(screen,outcome,boundary); }
     internal static FramePublicationReceipt LastEvidence
     { get { lock (_gate) return _lastEvidence; } }
+    // CameraService's game-thread producer; no native pointers retained.
+    internal static void BeginCameraIntent()
+    {
+        var f=_building;
+        f.Evidence.Begin(Volatile.Read(ref _evidenceEpoch),f.Index);
+        f.Evidence.BeginIntent();
+    }
+    internal static void RecordCameraIntent(nint player,DbId camera,DbId body,Vector3 root,Vector3 eye,Quaternion rotation,float fovy)
+    {
+        var f=_building;
+        long epoch=Volatile.Read(ref _evidenceEpoch);
+        f.Evidence.Begin(epoch,f.Index);
+        f.Evidence.RecordIntent(CameraIntentValue.Capture(epoch,f.Index,player,camera,body,root,eye,rotation,fovy));
+    }
     internal static void BeginOrderedEvidence(Frame f)
     {
         lock (_gate) if (ReferenceEquals(f, _published))
         {
             f.Evidence.BeginDraw(_evidenceEpoch, f.Index);
             f.Evidence.CheckGeometry(FoldedGeometryMarks.Read(f.Index));
+            f.Evidence.CheckIntentDb(_evidenceEpoch,f.Index);
         }
     }
     internal static void NoteOrderedEvidence(Frame f, int index, bool passReturned, WorldSubmitReceipt submission)
@@ -115,6 +130,7 @@ public static class RenderSnapshot
         {
             f.Evidence.Note(_evidenceEpoch, f.Index, index, in f.Views[index], passReturned, submission);
             f.Evidence.CheckGeometry(FoldedGeometryMarks.Read(f.Index));
+            f.Evidence.CheckIntentDb(_evidenceEpoch,f.Index);
         }
     }
     internal static void EndOrderedEvidence(Frame f, bool completed)
@@ -123,6 +139,7 @@ public static class RenderSnapshot
         {
             f.Evidence.EndDraw(_evidenceEpoch, f.Index, completed);
             f.Evidence.CheckGeometry(FoldedGeometryMarks.Read(f.Index));
+            f.Evidence.CheckIntentDb(_evidenceEpoch,f.Index);
         }
     }
 #endif
@@ -237,6 +254,7 @@ public static class RenderSnapshot
         fold?.Invoke(f);
         f.Evidence.AfterFold(fold != null);
         f.Evidence.MarkFoldedGeometry(FoldedGeometryMarks.Read(f.Index));
+        f.Evidence.CheckIntentNative();
 #else
         Fold?.Invoke(f);
 #endif
@@ -274,6 +292,7 @@ public static class RenderSnapshot
             _presentation=default;
             f.Evidence.Seal(_evidenceEpoch, f, _stopping);
             f.Evidence.CheckGeometry(FoldedGeometryMarks.Read(f.Index));
+            f.Evidence.CheckIntentDb(_evidenceEpoch,f.Index);
 #endif
             Monitor.PulseAll(_gate);
         }

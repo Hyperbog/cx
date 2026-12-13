@@ -15,7 +15,7 @@ internal enum FramePublicationGap
 // submission, presentation, collision clearance or future movement permit.
 internal readonly record struct FramePublicationReceipt(long Epoch, long Frame,
     int Views, int WorldViews, int PassReturns, FramePublicationGap Gaps, bool Released,
-    int AcceptedWorldLists, WorldSubmitGap SubmissionGaps,FoldedGeometryMarks Geometry=default,bool MarkedGeometryStable=false)
+    int AcceptedWorldLists, WorldSubmitGap SubmissionGaps,FoldedGeometryMarks Geometry=default,bool MarkedGeometryStable=false,CameraIntentReceipt Intent=default)
 {
     internal bool OrderedPassReturnsObserved => Released && Epoch>0 &&
         WorldViews>0 && PassReturns==WorldViews && Gaps==0;
@@ -43,13 +43,23 @@ internal sealed class FramePublicationEvidence
     private WorldSubmitGap _submissionGaps;
     private FoldedGeometryMarks _geometry;
     private bool _geometryStable;
+    private CameraIntentObservation _intent;
+    internal void BeginIntent()=>_intent.Begin();
+    internal void RecordIntent(CameraIntentValue v)=>_intent.Record(v,_epoch,_frame);
+    internal void CheckIntentNative()
+    { if(_intent.Receipt.Associated)_intent.Check(_intent.Receipt.Value.NativeAtFold(),CameraIntentGap.Scope); }
+    internal void CheckIntentDb(long epoch,long frame)
+    {
+        if(_intent.Receipt.Associated)
+            _intent.Check(Current(epoch,frame)&&_intent.Receipt.Value.MatchesDb(),CameraIntentGap.Mutation);
+    }
 
     internal void Reset()
     {
         _epoch=0; _frame=0; _thread=_count=_world=_returns=_next=0;
         _foldStarted=_foldReturned=_sealed=_drawing=_ended=false; _gaps=0;
         _accepted=0; _submissionGaps=0;
-        _geometry=default;_geometryStable=false;
+        _geometry=default;_geometryStable=false;_intent=default;
     }
     private bool Current(long epoch,long frame) =>
         _epoch>0 && _epoch==epoch && _frame==frame && _thread==Environment.CurrentManagedThreadId;
@@ -89,10 +99,11 @@ internal sealed class FramePublicationEvidence
             var v=_views[i]=View.Of(in f.Views[i]);
             if(!v.World)continue;
             _world++;
+            _intent.Check(_intent.Receipt.Value.MatchesView(in f.Views[i]),CameraIntentGap.View);
             if(!v.Perspective||v.Scene==0||v.Camera==0||v.W<=0||v.H<=0)
                 _gaps|=FramePublicationGap.WorldView;
         }
-        if(_world==0) _gaps|=FramePublicationGap.WorldView;
+        if(_world==0) { _gaps|=FramePublicationGap.WorldView;_intent.Check(false,CameraIntentGap.View); }
     }
     internal void BeginDraw(long epoch,long frame)
     {
@@ -145,7 +156,8 @@ internal sealed class FramePublicationEvidence
         if(_epoch!=epoch||_frame!=frame||!_sealed) return default;
         if(!Current(epoch,frame)) _gaps|=FramePublicationGap.UnsupportedPath;
         if(!_ended) _gaps|=FramePublicationGap.DrawIncomplete;
-        return new(_epoch,_frame,_count,_world,_returns,_gaps,true,_accepted,_submissionGaps,_geometry,_geometryStable&&_gaps==0);
+        _intent.Check(_gaps==0&&_geometryStable,CameraIntentGap.Mutation);
+        return new(_epoch,_frame,_count,_world,_returns,_gaps,true,_accepted,_submissionGaps,_geometry,_geometryStable&&_gaps==0,_intent.Receipt);
     }
 }
 #endif

@@ -680,6 +680,24 @@ internal static unsafe class DbSceneSelfCheck
         check.Expect(!Finish().MarkedGeometryStable,"marked mutation remains a gap after quiet sample");
         Seal();e.MarkFoldedGeometry(marks);e.CheckGeometry(marks);
         check.Expect(Finish().MarkedGeometryStable,"matching marks only, not geometry authority");
+        var iv=new CameraIntentValue(1,10,11,12,v.Scene,v.Camera,new DbId(3),
+            Vector3.Zero,Vector3.Zero,v.CamPos,Quaternion.Identity,45);
+        v.CamRot=Quaternion.Identity;v.Fovy=45;
+        check.Expect(iv.MatchesView(in v)&&iv.MatchesNative(11,12,v.Scene.Value,Vector3.Zero),"intent full view and native values");
+        check.Expect(!iv.MatchesNative(11,13,v.Scene.Value,Vector3.Zero),"wrong native area");
+        check.Expect(!iv.MatchesNative(11,12,v.Scene.Value,Vector3.UnitX),"root changed");
+        v.Fovy=46;check.Expect(!iv.MatchesView(in v),"facade FOV difference");
+        v.Fovy=45;v.Camera=new DbId(v.Camera.Value+1);check.Expect(!iv.MatchesView(in v),"wrong camera handle");
+        CameraIntentObservation intent=default;
+        intent.Begin();intent.Record(iv,1,10);
+        check.Expect(intent.Receipt.Associated&&!intent.Receipt.GeometryAuthority&&!intent.Receipt.EnforcementEnabled,"intent is observation only");
+        intent.Check(false,CameraIntentGap.Mutation);intent.Check(true,CameraIntentGap.Mutation);
+        check.Expect(!intent.Receipt.Associated,"mutation sticky");
+        intent=default;intent.Begin();intent.Begin();intent.Record(iv,1,10);
+        check.Expect(intent.Receipt.Status==CameraIntentGap.Ambiguous,"multiple solves refused");
+        intent=default;intent.Begin();intent.Record(iv,2,10);
+        check.Expect(!intent.Receipt.Associated,"wrong lifecycle refused");
+        intent=default;intent.Begin();check.Expect(!intent.Receipt.Associated,"gate without write refused");
         e.Reset();check.Expect(!e.CopyEffective(in frame,copy).Valid&&!copy[0].Valid,"recycled projection refused");
     }
 #endif
