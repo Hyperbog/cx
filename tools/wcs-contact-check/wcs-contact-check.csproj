@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../../managed/Framework/HostQueueCopyReader.cs" Link="HostQueueCopyReader.cs" />
     <Compile Include="../../managed/Framework/HostQueueScopedCopySource.cs" Link="HostQueueScopedCopySource.cs" />
+    <Compile Include="../../managed/Framework/HostQueueInsertionProbe.cs" Link="HostQueueInsertionProbe.cs" />
     <Compile Include="../../managed/Services/Camera/EyeStateReview.cs" Link="EyeStateReview.cs" />
     <Compile Include="../../managed/Services/Camera/GroundInputPolicy.cs" Link="GroundInputPolicy.cs" />
     <Compile Include="../../managed/Services/Camera/CursorReleasePolicy.cs" Link="CursorReleasePolicy.cs" />

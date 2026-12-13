@@ -62,6 +62,22 @@ internal static class HostQueueScopedCopyFixture
             Start();s.Revoke();Expect(!s.TryStamp(out _)&&s.Fault==RetirementFault.Revoked,"revocation sticky");
             Start();t=s.Begin();Expect(!s.End(t+1)&&s.Fault==RetirementFault.Sequence,"wrong token");
             Start();t=s.Begin();Expect(s.Begin()==0&&s.Fault==RetirementFault.Sequence,"nested writer");
+            // Controlled insertion at the same call-local boundary.
+            list.AsSpan().Clear();
+            var probe=HostQueueInsertionProbe.Open(scope,layout,o,l,p);
+            Expect(probe!=null,"empty insertion probe opens");
+            BinaryPrimitives.WriteUInt64LittleEndian(list,w);
+            BinaryPrimitives.WriteUInt64LittleEndian(list.AsSpan(8),w);
+            BinaryPrimitives.WriteUInt32LittleEndian(list.AsSpan(16),1);
+            Expect(probe!.Complete(w)&&!probe.Complete(w),"one matching insertion, no reuse");
+            Expect(HostQueueInsertionProbe.Open(scope,layout,o,l,p)==null,"nonempty queue refuses");
+            list.AsSpan().Clear();
+            probe=HostQueueInsertionProbe.Open(scope,layout,o,l,p);
+            Expect(probe!=null&&!probe.Complete(0),"missing wrapper refuses");
+            list.AsSpan().Clear();
+            probe=HostQueueInsertionProbe.Open(scope,layout,o,l,p);
+            Expect(probe!=null,"second empty probe");
+            probe!.Close();Expect(!probe.Complete(w),"closed probe cannot publish");
             nint inaccessible=VirtualAlloc(0,4096,0x2000,0x01); // reserve only, not committed
             Expect(inaccessible!=0,"reserve unreadable test page");
             try

@@ -31,6 +31,9 @@ internal static class CameraKnobs
 #if CX_CONTACT_CAPTURE
         _ = CX.Services.WorldCollision.RuntimeSpatialSample.G;
 #endif
+#if CX_CAMERA_MOTION_REVIEW
+        _ = CX.Services.WorldCollision.EmbeddedHostDriveTrace.QueueReviewGroup;
+#endif
     }
 
     internal const float FovMin = 10f, FovMax = 120f;

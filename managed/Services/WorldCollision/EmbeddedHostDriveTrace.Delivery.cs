@@ -38,6 +38,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             EmbeddedDriveWindows.SetPlayerGameObject,(nint)(delegate* unmanaged<nint,nint,void>)&OnSetPlayer,"WCS host controller binding");
         _deliveryReady=_receiveDrive!=null&&_addDrive!=null&&_setPlayer!=null;
         log.Info(_deliveryReady?"[wcs-delivery] enabled observation only":"[wcs-delivery] incomplete hooks; observation disabled");
+        if(_deliveryReady)InstallQueueInsertion(log,hooks);
     }
 
     [UnmanagedCallersOnly]
@@ -121,7 +122,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 if(AuditAvailable)Audit($"event=drive_action_enter receive={receive} epoch={epoch} group={group} sequence={sequence} flags={flags} heading={heading} count={count} wire_candidate={candidate}");
             }
             catch(Exception){/* Observation only. */}
-        int native=_addDrive(actor,group,point,heading,sequence,flags,count);
+        int native=QueueObservedAddDrive(actor,group,point,heading,sequence,flags,count,observed,receive,epoch);
         if(observed&&AuditAvailable)
             try{Audit($"event=drive_action_leave receive={receive} native={native} epoch_stable={epoch==StableControllerEpoch()}");}
             catch(Exception){/* Observation only. */}

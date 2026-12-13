@@ -79,6 +79,16 @@ internal static unsafe class EmbeddedDriveWindows
     }
 
 #if CX_CAMERA_MOTION_REVIEW
+    internal static nint QueueAddTail { get; private set; }
+    internal static bool BindQueueInsertion(ExtenderLog log)
+    {
+        if(!OperatingSystem.IsWindows()||ClientBuilds.Current?.Name!="8193.37-17")return false;
+        if(Verified(log,"AddAction",0x48cb80,0x34d,
+            "582bfeb74bb8b885aa9e6d66a781e2b228c0a56caf13337475187bbd68617f9a")==0)return false;
+        QueueAddTail=Verified(log,"QueueAddTail",0x169030,0x73,
+            "42b95d7d06d1554539aa5e44df4ec057bb547ad2753494bbb9586578052fc635");
+        return QueueAddTail!=0;
+    }
     internal static nint ReceiveDriveControl { get; private set; }
     internal static nint AddDriveAction { get; private set; }
     internal static nint SetPlayerGameObject { get; private set; }
