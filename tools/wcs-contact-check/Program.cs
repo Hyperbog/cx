@@ -64,6 +64,7 @@ CoordinatedDriveFixture.Check();
 MovementHandoffFixture.Check();
 IntegratedNativeMovementFixture.Check();
 AnimationTrackRangeFixture.Check();
+AuthoredRigidChordFixture.Check();
 FloatContainmentFixture.Check();
 UnifiedSweepFixture.Check();
 ChordReferenceFixture.Check();
