@@ -6,6 +6,7 @@ on:
     paths:
       - 'managed/Services/WorldCollision/**'
       - 'managed/Framework/HostQueueCopyReader.cs'
+      - 'managed/Framework/HostQueueScopedCopySource.cs'
       - 'managed/Framework/EngineLayout.HostQueue.cs'
       - 'managed/Framework/Builds/8193.37-17.tsv'
       - 'managed/Services/Camera/CameraService.cs'

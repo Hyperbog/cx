@@ -3,10 +3,12 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefineConstants>$(DefineConstants);CX_CONTACT_CAPTURE;CX_CLEARANCE_PREVIEW</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../managed/Framework/HostQueueCopyReader.cs" Link="HostQueueCopyReader.cs" />
+    <Compile Include="../../managed/Framework/HostQueueScopedCopySource.cs" Link="HostQueueScopedCopySource.cs" />
     <Compile Include="../../managed/Services/Camera/EyeStateReview.cs" Link="EyeStateReview.cs" />
     <Compile Include="../../managed/Services/Camera/GroundInputPolicy.cs" Link="GroundInputPolicy.cs" />
     <Compile Include="../../managed/Services/Camera/CursorReleasePolicy.cs" Link="CursorReleasePolicy.cs" />

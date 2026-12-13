@@ -57,7 +57,7 @@ internal static class HostQueueCopyReader
     {
         p=default;
         if(a==0)return true;
-        if(!U32(s,a,l.Type,out uint type)||type!=0x33||!Id(s,HostQueueCopyKind.Payload,a,out var id))return false;
+        if(!Id(s,HostQueueCopyKind.Payload,a,out var id)||!U32(s,a,l.Type,out uint type)||type!=0x33)return false;
         p=new(id,type);return true;
     }
     private static HostQueueCopyStatus Scan(IHostQueueCopySource s,HostQueueCopyLayout l,HostQueueCopyStamp stamp,
