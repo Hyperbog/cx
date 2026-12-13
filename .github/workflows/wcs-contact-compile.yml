@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - 'managed/Services/WorldCollision/**'
+      - 'managed/Framework/HostQueueCopyReader.cs'
+      - 'managed/Framework/EngineLayout.HostQueue.cs'
+      - 'managed/Framework/Builds/8193.37-17.tsv'
       - 'managed/Services/Camera/CameraService.cs'
       - 'managed/Services/Camera/CameraDriveService.cs'
       - 'managed/Services/Camera/StepGuardService.cs'

@@ -1,0 +1,122 @@
+#if CX_CONTACT_CAPTURE
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using CX.Services.WorldCollision;
+
+namespace CX.Framework;
+
+internal readonly record struct HostQueueCopyLayout(int List,int Active,int Head,int Tail,int Count,
+    int Prev,int Next,int Payload,int Type)
+{
+    private static bool Fits(int offset,int width,int size)=>offset>=0&&offset<=size-width&&offset%width==0;
+    internal bool Valid=>Fits(List,8,0x248)&&Fits(Active,8,0x248)&&List!=Active&&
+        Fits(Head,8,24)&&Fits(Tail,8,24)&&Fits(Count,4,24)&&Head!=Tail&&
+        (Count<Head||Count>=Head+8)&&(Count<Tail||Count>=Tail+8)&&
+        Fits(Prev,8,24)&&Fits(Next,8,24)&&Fits(Payload,8,24)&&Prev!=Next&&Prev!=Payload&&Next!=Payload&&Fits(Type,4,160);
+}
+internal enum HostQueueCopyKind { Owner,List,Wrapper,Payload }
+internal readonly record struct HostQueueCopyStamp(HostQueueKey Key,int Thread,ulong Owner,long Mutation,bool Busy)
+{
+    internal bool Valid=>Key.Valid&&Thread==Key.Scope.HostThread&&Owner!=0&&Mutation>=0&&!Busy;
+}
+// Source owns actual lifetime, thread and writer guarantees. TryCopy must
+// fill the entire destination or return false; identities are supplied by
+// a separate generation producer, never synthesized from address equality.
+internal interface IHostQueueCopySource
+{
+    bool TryStamp(out HostQueueCopyStamp stamp);
+    bool TryCopy(ulong address,Span<byte> destination);
+    bool TryIdentity(HostQueueCopyKind kind,ulong address,out HostLifetimeId id);
+}
+internal enum HostQueueCopyStatus { Unavailable,Observed,Layout,Scope,Read,Inventory,Changed,Fault }
+
+internal static class HostQueueCopyReader
+{
+    private static bool Address(ulong a)=>a>=0x10000&&a<=0x00007fffffffffffUL&&(a&7)==0;
+    private static bool Read(IHostQueueCopySource source,ulong address,int offset,Span<byte> data)
+        =>Address(address)&&offset>=0&&address<=0x00007fffffffffffUL-(ulong)offset-(ulong)(data.Length-1)&&
+            source.TryCopy(address+(ulong)offset,data);
+    private static bool Ptr(IHostQueueCopySource s,ulong a,int off,out ulong value)
+    {
+        value=0;Span<byte> bytes=stackalloc byte[8];
+        if(!Read(s,a,off,bytes))return false;
+        value=BinaryPrimitives.ReadUInt64LittleEndian(bytes);return value==0||Address(value);
+    }
+    private static bool U32(IHostQueueCopySource s,ulong a,int off,out uint value)
+    {
+        value=0;Span<byte> bytes=stackalloc byte[4];
+        if(!Read(s,a,off,bytes))return false;
+        value=BinaryPrimitives.ReadUInt32LittleEndian(bytes);return true;
+    }
+    private static bool Id(IHostQueueCopySource s,HostQueueCopyKind kind,ulong a,out HostLifetimeId id)
+    {
+        id=default;return a==0||Address(a)&&s.TryIdentity(kind,a,out id)&&id.Valid;
+    }
+    private static bool Drive(IHostQueueCopySource s,HostQueueCopyLayout l,ulong a,out HostQueuePayload p)
+    {
+        p=default;
+        if(a==0)return true;
+        if(!U32(s,a,l.Type,out uint type)||type!=0x33||!Id(s,HostQueueCopyKind.Payload,a,out var id))return false;
+        p=new(id,type);return true;
+    }
+    private static HostQueueCopyStatus Scan(IHostQueueCopySource s,HostQueueCopyLayout l,HostQueueCopyStamp stamp,
+        Span<HostQueueRow> rows,out HostQueueHeader header)
+    {
+        header=default;
+        if(!Id(s,HostQueueCopyKind.Owner,stamp.Owner,out var owner)||owner!=stamp.Key.Owner||
+            !Ptr(s,stamp.Owner,l.List,out ulong list)||list==0||list==stamp.Owner||
+            !Id(s,HostQueueCopyKind.List,list,out var listId)||listId!=stamp.Key.List)
+            return HostQueueCopyStatus.Scope;
+        if(!Ptr(s,stamp.Owner,l.Active,out ulong active)||!Ptr(s,list,l.Head,out ulong head)||
+            !Ptr(s,list,l.Tail,out ulong tail)||!U32(s,list,l.Count,out uint count))return HostQueueCopyStatus.Read;
+        if(count>HostQueueInventoryReference.MaxRows||count>rows.Length||
+            (count==0?(head!=0||tail!=0):(head==0||tail==0)))return HostQueueCopyStatus.Inventory;
+        var addresses=new HashSet<ulong>{stamp.Owner,list};
+        var slots=new HashSet<long>{owner.Slot};
+        if(!slots.Add(listId.Slot))return HostQueueCopyStatus.Inventory;
+        if(active!=0&&!addresses.Add(active)||!Drive(s,l,active,out var activeId)||
+            (active!=0&&!slots.Add(activeId.Id.Slot)))return HostQueueCopyStatus.Inventory;
+        var wrappers=new HashSet<long>();var payloads=new HashSet<long>();
+        if(active!=0)payloads.Add(activeId.Id.Generation);
+        ulong prev=0,node=head;HostLifetimeId prevId=default,headId=default,tailId=default;
+        for(int i=0;i<(int)count;i++)
+        {
+            if(node==0||!addresses.Add(node)||!Id(s,HostQueueCopyKind.Wrapper,node,out var w)||
+                !slots.Add(w.Slot)||!wrappers.Add(w.Generation))return HostQueueCopyStatus.Inventory;
+            if(!Ptr(s,node,l.Prev,out ulong back)||!Ptr(s,node,l.Next,out ulong next)||
+                !Ptr(s,node,l.Payload,out ulong p))return HostQueueCopyStatus.Read;
+            if(back!=prev||p==0||!addresses.Add(p)||!Drive(s,l,p,out var payload)||
+                !slots.Add(payload.Id.Slot)||!payloads.Add(payload.Id.Generation)||
+                !Id(s,HostQueueCopyKind.Wrapper,next,out var nextId))return HostQueueCopyStatus.Inventory;
+            if(i>0&&rows[i-1].Next!=w)return HostQueueCopyStatus.Inventory;
+            rows[i]=new(w,payload,prevId,nextId);
+            if(i==0)headId=w;
+            tailId=w;prev=node;prevId=w;node=next;
+        }
+        if(node!=0||prev!=tail||!s.TryStamp(out var end)||end!=stamp)return HostQueueCopyStatus.Changed;
+        header=new(stamp.Key,(int)count,headId,tailId,activeId);return HostQueueCopyStatus.Observed;
+    }
+    // Two complete declared copies, not a lifetime or ABA proof. No partial
+    // publication; no native source, hooks, or authority at this checkpoint.
+    internal static HostQueueCopyStatus Capture(IHostQueueCopySource source,HostQueueCopyLayout layout,
+        out HostQueueHeader header,out HostQueueRow[] rows)
+    {
+        header=default;rows=Array.Empty<HostQueueRow>();
+        if(!layout.Valid)return HostQueueCopyStatus.Layout;
+        try
+        {
+            if(!source.TryStamp(out var stamp)||!stamp.Valid)return HostQueueCopyStatus.Scope;
+            Span<HostQueueRow> a=stackalloc HostQueueRow[HostQueueInventoryReference.MaxRows];
+            Span<HostQueueRow> b=stackalloc HostQueueRow[HostQueueInventoryReference.MaxRows];
+            var status=Scan(source,layout,stamp,a,out var first);
+            if(status!=HostQueueCopyStatus.Observed)return status;
+            status=Scan(source,layout,stamp,b,out var second);
+            if(status!=HostQueueCopyStatus.Observed)return status;
+            if(first!=second||!a[..first.Count].SequenceEqual(b[..second.Count]))return HostQueueCopyStatus.Changed;
+            rows=a[..first.Count].ToArray();header=first;return HostQueueCopyStatus.Observed;
+        }
+        catch(Exception){return HostQueueCopyStatus.Fault;}
+    }
+}
+#endif

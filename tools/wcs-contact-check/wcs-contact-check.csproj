@@ -6,6 +6,7 @@
     <DefineConstants>$(DefineConstants);CX_CONTACT_CAPTURE;CX_CLEARANCE_PREVIEW</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../managed/Framework/HostQueueCopyReader.cs" Link="HostQueueCopyReader.cs" />
     <Compile Include="../../managed/Services/Camera/EyeStateReview.cs" Link="EyeStateReview.cs" />
     <Compile Include="../../managed/Services/Camera/GroundInputPolicy.cs" Link="GroundInputPolicy.cs" />
     <Compile Include="../../managed/Services/Camera/CursorReleasePolicy.cs" Link="CursorReleasePolicy.cs" />
