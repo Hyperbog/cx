@@ -9,6 +9,9 @@ namespace CX.Alloy.Db;
 internal readonly record struct AnimationHierarchyObservation(string Clip,float From,float To,int Parts,
     int MissingChannels,double MaxTranslation,double MaxGain,int Work,PoseRangeLink[] Links);
 
+internal readonly record struct ExecutedEyeAnchorRange(TemporalPoseStamp Pose,uint Part,
+    float From,float To,double ModelLocalRadius,int MissingChannels);
+
 // Cold, game-thread observation of actual DB animation binding and run state.
 // Bounds are local to this object's root, not an actor/world interval.
 public static unsafe partial class DbAnim
@@ -19,6 +22,33 @@ public static unsafe partial class DbAnim
     internal static bool TryExecutedAnimationHierarchy(DbId obj,TemporalPoseStamp pose,
         ref int work,int budget,out AnimationHierarchyObservation result)
         =>TryAnimationHierarchyCore(obj,pose,ref work,budget,out result);
+
+    // Actual executed binding pivot chain, not a mesh or assumed head.
+    // Retrospective only: old pre-step locals and future transitions
+    // are NOT attested. Direct owner only, missing channels reported.
+    internal static bool TryExecutedEyeAnchorRange(DbId actor,DbId part,TemporalPoseStamp pose,
+        ref int work,int budget,out ExecutedEyeAnchorRange range)
+    {
+        range=default;
+        if(!SceneDb.Parts.Valid(part)||SceneDb.PartObj[part.Index]!=actor||
+            !TryExecutedAnimationHierarchy(actor,pose,ref work,budget,out var tree))return false;
+        uint next=part.Value;double radius=0;int missing=0,depth=0;
+        while(next!=0)
+        {
+            if(++depth>64)return false;
+            bool found=false;
+            foreach(var link in tree.Links)
+            {
+                if(work>=budget)return false;work++;
+                if(link.Part!=next)continue;
+                if(link.Owner!=actor.Value||!AnimationTrackRange.Radius(link.Range,radius,out double upper))return false;
+                radius=upper;missing+=link.Missing;next=link.Parent;found=true;break;
+            }
+            if(!found)return false;
+        }
+        if(!ExecutedRun(actor,pose,out _))return false;
+        range=new(pose,part.Value,tree.From,tree.To,radius,missing);return true;
+    }
 
     private static bool TryAnimationHierarchyCore(DbId obj,TemporalPoseStamp? pose,
         ref int work,int budget,out AnimationHierarchyObservation result)

@@ -115,6 +115,15 @@ public static unsafe partial class DbAnim
             var pose=ReadTemporalPose(actor);
             var association=review.Associate(key,1,frame,thread,PoseTemporalClock.Next(),scene.Value,actor.Value,Vector3.Zero,pose);
             int work=0;
+            bool pivot=TryExecutedEyeAnchorRange(actor,SceneDb.Parts.IdAt(ap),pose,ref work,65536,out var anchor);
+            check.Expect(pivot&&anchor.ModelLocalRadius>=2&&anchor.MissingChannels==0&&
+                anchor.Pose==pose&&anchor.Part==SceneDb.Parts.IdAt(ap).Value,
+                $"executed eye anchor range {pivot} {anchor}");
+            work=0;
+            check.Expect(!TryExecutedEyeAnchorRange(actor,SceneDb.Parts.IdAt(ip),pose,ref work,65536,out _),
+                "foreign pivot refused");
+            if(check.Ok)log.Info("EFP_EXECUTED_EYE_ANCHOR_SCENE_PASS (actual bound run, synthetic selected pivot, retrospective only)");
+            work=0;
             bool direct=TryExecutedRigidRange(association,pose,SceneDb.Parts.IdAt(ap),ref work,65536,out var a);
             check.Expect(direct&&a.Radius>=2+2*a.Mesh.Radius,$"direct rigid executed range {direct} {a.Radius:R} {association}");
             work=0;var id=SceneDb.Parts.IdAt(ip);
