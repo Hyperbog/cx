@@ -31,8 +31,10 @@ internal sealed class HostQueueInsertionProbe
         if(token==0){source.Revoke();return null;}
         return new(source,layout,inventory,payload,token);
     }
-    internal bool Complete(ulong wrapper)
+    internal bool Complete(ulong wrapper)=>Complete(wrapper,out _,out _);
+    internal bool Complete(ulong wrapper,out HostLifetimeId payloadId,out HostLifetimeId wrapperId)
     {
+        payloadId=wrapperId=default;
         if(_closed)return false;
         _closed=true;
         try
@@ -46,7 +48,8 @@ internal sealed class HostQueueInsertionProbe
             var before=new HostQueueHeader(_source.Key,0,default,default,default);
             long token=_inventory.Begin(before,Array.Empty<HostQueueRow>(),_source.Key.Scope.HostThread,
                 new(HostQueueWrite.Tail,rows[0].Payload));
-            return token>0&&_inventory.Finish(token,h,rows,_source.Key.Scope.HostThread,w);
+            if(token==0||!_inventory.Finish(token,h,rows,_source.Key.Scope.HostThread,w))return false;
+            payloadId=p;wrapperId=w;return true;
         }
         finally{_source.Revoke();} // no generation or pointer survives as a live receipt
     }

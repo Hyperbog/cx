@@ -58,6 +58,7 @@ HostActionLifetimeFixture.Check();
 HostQueueInventoryFixture.Check();
 HostQueueCopyFixture.Check();
 HostQueueScopedCopyFixture.Check();
+HostInsertionOverlapFixture.Check();
 HostReceiveFixture.Check();
 CoordinatedDriveFixture.Check();
 MovementHandoffFixture.Check();

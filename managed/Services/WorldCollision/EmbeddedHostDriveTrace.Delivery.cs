@@ -65,6 +65,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     [UnmanagedCallersOnly]
     private static int OnReceiveDrive(nint message,nint player)
     {
+        if(_queueCall!=null)_queueCall.Invalid=true;
         var previous=_receive;
         var previousClient=_receiveClient;
         _receive=default;_receiveClient=null;

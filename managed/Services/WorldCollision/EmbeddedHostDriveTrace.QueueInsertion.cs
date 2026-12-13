@@ -17,6 +17,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static HostQueueCopyLayout _queueLayout;
     private static bool _queueReady;
     private static int _queueAttempts;
+    private static readonly HostInsertionOverlap _queueOverlap=new();
+    private static readonly HostInsertionHistoryReference _queueHistory=new();
     [ThreadStatic] private static QueueCall? _queueCall;
     private sealed class QueueCall(nint actor,long receive,long epoch,ClientArea local)
     {
@@ -25,6 +27,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         internal readonly ClientArea Local=local;
         internal int Calls;
         internal bool Candidate,Invalid;
+        internal long TailMark;
+        internal HostInsertionHistory History;
     }
     private static void InstallQueueInsertion(ExtenderLog log,HookService hooks)
     {
@@ -37,7 +41,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     }
     private static bool QueueCurrent(QueueCall c)=>!c.Invalid&&_receive.Serial==c.Receive&&_receive.Actor==c.Actor&&
         _receive.Epoch==c.Epoch&&StableControllerEpoch()==c.Epoch&&
-        ReferenceEquals(_receiveClient,c.Local)&&ReferenceEquals(Volatile.Read(ref _area),c.Local)&&SinglePlayer();
+        ReferenceEquals(_receiveClient,c.Local)&&ReferenceEquals(Volatile.Read(ref _area),c.Local)&&
+        Environment.TickCount64-c.Local.Tick>=0&&Environment.TickCount64-c.Local.Tick<LeaseMs&&SinglePlayer();
     private static int QueueObservedAddDrive(nint actor,ushort group,Vector3* point,int heading,int sequence,int flags,int count,
         bool observed,long receive,long epoch)
     {
@@ -58,7 +63,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             if(call!=null)
                 try
                 {
-                    bool candidate=call.Candidate&&call.Calls==1&&result==1&&QueueCurrent(call);
+                    bool candidate=call.Candidate&&call.Calls==1&&result==1&&QueueCurrent(call)&&
+                        _queueOverlap.Quiet(call.TailMark)&&_queueHistory.Add(call.History);
                     _log?.Info($"[efp-queue] receive={receive} epoch={epoch} tail_calls={call.Calls} native={result} insertion_candidate={candidate} native_authority=false");
                 }
                 catch(Exception){/* Diagnostic only. */}
@@ -69,12 +75,22 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     [UnmanagedCallersOnly]
     private static nint OnQueueAddTail(nint list,nint payload)
     {
+        long entry=_queueOverlap.Enter();
         var call=_queueCall;
+        try{return ObserveQueueAddTail(list,payload,call,entry);}
+        finally
+        {
+            _queueOverlap.Leave();
+            if(call!=null&&call.Candidate&&entry>0)call.TailMark=entry+1;
+        }
+    }
+    private static nint ObserveQueueAddTail(nint list,nint payload,QueueCall? call,long entry)
+    {
         if(!_queueReady||call==null)return _queueAddTail(list,payload);
         HostQueueInsertionProbe? probe=null;
         try
         {
-            if(++call.Calls!=1||!QueueCurrent(call))call.Invalid=true;
+            if(++call.Calls!=1||!QueueCurrent(call)||!_queueOverlap.Isolated(entry))call.Invalid=true;
             else
             {
                 // Receive serial labels this isolated diagnostic, NOT a
@@ -92,8 +108,13 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             nint wrapper=_queueAddTail(list,payload); // exactly once, untouched
             try
             {
-                if(probe!=null&&call.Calls==1&&QueueCurrent(call))
-                    call.Candidate=probe.Complete((ulong)wrapper);
+                if(probe!=null&&call.Calls==1&&QueueCurrent(call)&&_queueOverlap.Isolated(entry)&&
+                    probe.Complete((ulong)wrapper,out var p,out var w)&&_queueOverlap.Isolated(entry))
+                {
+                    call.History=new(call.Receive,call.Epoch,call.Local.ActorId,call.Local.Id,
+                        call.Local.Thread,Environment.CurrentManagedThreadId,w,p);
+                    call.Candidate=true;
+                }
             }
             catch(Exception){call.Invalid=true;}
             return wrapper;
