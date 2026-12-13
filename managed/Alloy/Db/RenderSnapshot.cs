@@ -85,10 +85,10 @@ public static class RenderSnapshot
         lock (_gate) if (ReferenceEquals(f, _published))
             f.Evidence.BeginDraw(_evidenceEpoch, f.Index);
     }
-    internal static void NoteOrderedEvidence(Frame f, int index, bool passReturned)
+    internal static void NoteOrderedEvidence(Frame f, int index, bool passReturned, WorldSubmitReceipt submission)
     {
         lock (_gate) if (ReferenceEquals(f, _published))
-            f.Evidence.Note(_evidenceEpoch, f.Index, index, in f.Views[index], passReturned);
+            f.Evidence.Note(_evidenceEpoch, f.Index, index, in f.Views[index], passReturned, submission);
     }
     internal static void EndOrderedEvidence(Frame f, bool completed)
     {

@@ -67,6 +67,9 @@ internal static class VulkanFrame
             AlloyGate.Fail("the Vulkan frame's submit was refused (logged above)");
             return;
         }
+#if CX_CONTACT_CAPTURE
+        Db.WorldSubmitEvidence.Submitted(in view,in proj);
+#endif
         vk.FrameTimed();
         Matrix4x4 vpN = vp, projN = proj;
         UiScene.NoteVk(&vpN, &projN, viewport, AlloyRenderer.VkSceneDepth);

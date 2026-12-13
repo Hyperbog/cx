@@ -133,8 +133,13 @@ internal static class SeamDraw
             ref RenderSnapshot.ViewRec v = ref f.Views[k];
             DbGui.LastWhy = 'W'; DbGui.LastIssued = 0;
 #if CX_CONTACT_CAPTURE
-            bool passReturned = PerViewWithState(v.Scene, v.Camera, in v, in f.Hoist);
-            RenderSnapshot.NoteOrderedEvidence(f, k, passReturned);
+            bool world=v.World;
+            if(world) WorldSubmitEvidence.Begin(in v);
+            bool passReturned;
+            WorldSubmitReceipt submission=default;
+            try { passReturned=PerViewWithState(v.Scene,v.Camera,in v,in f.Hoist); }
+            finally { if(world) submission=WorldSubmitEvidence.End(); }
+            RenderSnapshot.NoteOrderedEvidence(f,k,passReturned,submission);
 #else
             PerViewWithState(v.Scene, v.Camera, in v, in f.Hoist);
 #endif

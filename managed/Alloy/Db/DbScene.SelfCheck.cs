@@ -564,6 +564,15 @@ internal static unsafe class DbSceneSelfCheck
     }
 
 #if CX_CONTACT_CAPTURE
+    internal static bool RunPublicationEvidence(ExtenderLog log)
+    {
+        var check=new Checker(log,"FramePublicationEvidence");
+        PublicationEvidence(check);
+        log.Info(check.Ok ? "EFP_FRAME_PUBLICATION_SUBMISSION_PASS (synthetic ordered receipts and backend refusal, no GPU authority)" :
+            "EFP_FRAME_PUBLICATION_SUBMISSION_FAIL");
+        return check.Ok;
+    }
+
     private static void PublicationEvidence(Checker check)
     {
         var f=new RenderSnapshot.Frame { Index=10,ViewCount=2 };
@@ -591,6 +600,36 @@ internal static unsafe class DbSceneSelfCheck
         check.Expect(!Finish().OrderedPassReturnsObserved,"out of order refused");
         Seal();check.Expect(!e.Release(2,10).Released,"stale lifecycle refused");
         e.Reset();check.Expect(!e.Release(1,10).Released,"reused frame refused");
+
+        var v=f.Views[0];var gl=v.Proj;
+        const float jx=.01f,jy=-.02f;
+        gl.M31+=jx*gl.M34;gl.M32+=jy*gl.M34;
+        var effective=WorldDepth.Fold(in gl);
+        WorldSubmitReceipt Submission(bool source=true,bool prepare=true,bool submit=true,bool duplicate=false)
+        {
+            WorldSubmitEvidence.Begin(in v);
+            if(source) WorldSubmitEvidence.Source(in v.View,in v.Proj,true);
+            if(prepare) WorldSubmitEvidence.Prepared(in v.View,in effective,jx,jy);
+            if(submit) WorldSubmitEvidence.Submitted(in v.View,in effective);
+            if(duplicate) WorldSubmitEvidence.Submitted(in v.View,in effective);
+            return WorldSubmitEvidence.End();
+        }
+        var accepted=Submission();
+        check.Expect(accepted.Accepted&&accepted.EffectiveProjection==effective,"main list accepted, effective projection");
+        check.Expect(!Submission(submit:false).Accepted,"no queue acceptance");
+        check.Expect(!Submission(source:false).Accepted,"no main source");
+        check.Expect(!Submission(prepare:false).Accepted,"no prepared projection");
+        check.Expect(!Submission(duplicate:true).Accepted,"duplicate submission refused");
+        WorldSubmitEvidence.Begin(in v);
+        WorldSubmitEvidence.Begin(in v);
+        check.Expect(!WorldSubmitEvidence.End().Accepted&&!WorldSubmitEvidence.End().Accepted,"nested scope refused");
+        check.Expect(!WorldSubmitEvidence.End().Accepted,"no previous view reuse");
+        Seal();e.Note(1,10,0,in f.Views[0],true,accepted);
+        e.Note(1,10,1,in f.Views[1],false);e.EndDraw(1,10,true);
+        var submitted=e.Release(1,10);
+        check.Expect(submitted.WorldListAcceptanceObserved&&!submitted.RendererAuthority&&!submitted.EnforcementEnabled,
+            "queue acceptance is still not renderer authority");
+        Seal();check.Expect(!Finish().WorldListAcceptanceObserved,"delegate return alone is not a submission");
     }
 #endif
 

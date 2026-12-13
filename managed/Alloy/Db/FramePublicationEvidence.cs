@@ -14,10 +14,13 @@ internal enum FramePublicationGap
 // Retrospective CPU-side receipt only. A delegate returning is not a GPU
 // submission, presentation, collision clearance or future movement permit.
 internal readonly record struct FramePublicationReceipt(long Epoch, long Frame,
-    int Views, int WorldViews, int PassReturns, FramePublicationGap Gaps, bool Released)
+    int Views, int WorldViews, int PassReturns, FramePublicationGap Gaps, bool Released,
+    int AcceptedWorldLists, WorldSubmitGap SubmissionGaps)
 {
     internal bool OrderedPassReturnsObserved => Released && Epoch>0 &&
         WorldViews>0 && PassReturns==WorldViews && Gaps==0;
+    internal bool WorldListAcceptanceObserved => OrderedPassReturnsObserved &&
+        AcceptedWorldLists==WorldViews && SubmissionGaps==0;
     internal bool RendererAuthority => false;
     internal bool EnforcementEnabled => false;
 }
@@ -35,11 +38,14 @@ internal sealed class FramePublicationEvidence
     private int _thread,_count,_world,_returns,_next;
     private bool _foldStarted,_foldReturned,_sealed,_drawing,_ended;
     private FramePublicationGap _gaps;
+    private int _accepted;
+    private WorldSubmitGap _submissionGaps;
 
     internal void Reset()
     {
         _epoch=0; _frame=0; _thread=_count=_world=_returns=_next=0;
         _foldStarted=_foldReturned=_sealed=_drawing=_ended=false; _gaps=0;
+        _accepted=0; _submissionGaps=0;
     }
     private bool Current(long epoch,long frame) =>
         _epoch>0 && _epoch==epoch && _frame==frame && _thread==Environment.CurrentManagedThreadId;
@@ -85,7 +91,7 @@ internal sealed class FramePublicationEvidence
         { _gaps|=FramePublicationGap.Scope; return; }
         _drawing=true;
     }
-    internal void Note(long epoch,long frame,int index,in RenderSnapshot.ViewRec v,bool passReturned)
+    internal void Note(long epoch,long frame,int index,in RenderSnapshot.ViewRec v,bool passReturned,WorldSubmitReceipt submission=default)
     {
         if(!Current(epoch,frame)||!_drawing||_ended)
         { _gaps|=FramePublicationGap.Scope; return; }
@@ -94,6 +100,8 @@ internal sealed class FramePublicationEvidence
         _next++;
         if(!v.World)return;
         if(passReturned)_returns++;else _gaps|=FramePublicationGap.PassMissing;
+        if(submission.Accepted && passReturned)_accepted++;
+        else _submissionGaps|=submission.Gaps|WorldSubmitGap.Missing;
     }
     internal void EndDraw(long epoch,long frame,bool completed)
     {
@@ -107,7 +115,7 @@ internal sealed class FramePublicationEvidence
         if(_epoch!=epoch||_frame!=frame||!_sealed) return default;
         if(!Current(epoch,frame)) _gaps|=FramePublicationGap.UnsupportedPath;
         if(!_ended) _gaps|=FramePublicationGap.DrawIncomplete;
-        return new(_epoch,_frame,_count,_world,_returns,_gaps,true);
+        return new(_epoch,_frame,_count,_world,_returns,_gaps,true,_accepted,_submissionGaps);
     }
 }
 #endif

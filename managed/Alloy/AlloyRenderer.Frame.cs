@@ -146,6 +146,9 @@ public sealed unsafe partial class AlloyRenderer
         // a shear of the clip x/y by w, and in this row-vector convention w = z*M34, so the offset lands in
         // M31/M32 scaled by M34 (sign-agnostic). Every owned stage, the hosted stock text (_projMtx) and the
         // cull see the same jittered camera; the velocity pass takes it back out. Zero with TAA off.
+#if CX_CONTACT_CAPTURE
+        WorldSubmitEvidence.Source(in view,in proj,DbViewValid && !_capturing);
+#endif
         float jx = 0f, jy = 0f;
         Matrix4x4 vpClean = view * proj, vpCleanZ = view * WorldDepth.Fold(proj);
         // a Vulkan frame whose TAA resolve did not build draws unjittered, unless FSR reconstructs it
@@ -314,6 +317,9 @@ public sealed unsafe partial class AlloyRenderer
         // CX-273: the decal tests' view-depth terms
         DecalLayer.SetCamera(in f.Proj);
         VkFrameCamera(in f.View, in f.Proj);
+#if CX_CONTACT_CAPTURE
+        WorldSubmitEvidence.Prepared(in f.View,in f.Proj,f.Jx,f.Jy);
+#endif
         VulkanFrame.Run(_log, f.Vp, f.VpClean, f.View, f.Proj, viewport, display, f.Near, f.Far, f.LightingOn,
                         f.Perspective, f.Groups);
         FrameZones.Add(FrameZones.Zone.Vulkan, tVk);
