@@ -1,0 +1,31 @@
+# EFP-6E.1 — production integration ownership contract
+
+Baseline: 4e4ffabe0b53b83a65aa05c3851277570b39e750; EFP-6D.6 off-game reference qualified by Windows CI run 105 (49076712162), including 20 integrated trajectory assertions, scene database fixture, NativeAOT and native compile. No live enforcement or gameplay qualification. Protect EFP-5D; main only. This checkpoint changes documentation only.
+
+## Verified boundaries at baseline
+
+- CameraService.Adjust freezes LegacyEyePublication, applies local render-only clearance, then PublishLegacyEye; CameraMotionReview.Track is conditional on driving, non-dialogue and non-airborne. Intent is not a final view or a future pose bound.
+- RenderSnapshot.RequestView builds per-view matrices and appends records. Capacity overflow drops a view; invalid BuildView skips it. Publish performs FrameHoist/FoldFog/ReachFog, then Fold, then CameraMotionReview.Publish, then dirty retirement and locked publication. ReachFog can rebuild projection. The reference adapter is not invoked here.
+- RenderSnapshot.Frame objects ping-pong. FrameSeq identifies the building frame, not renderer completion. Take obtains the published frame; Drain reads it without consuming; Release frees the slot, including failure cleanup. Stop/Resume change lifetime. Neither publication nor Release proves successful drawing.
+- CameraMotionReview.Publish uses the first matching perspective world view, checks sampled root/eye with tolerance, and publishes retrospective geometry; it does not qualify all views or predict motion.
+- SceneSpatialReference.ReviewCameraTrajectory checks current scene/camera/body, follow, mutation stamp, camera mark, count and full matrices. It accepts a supplied frame and declaration; no proof of actual Fold execution, publication, consumption or future motion.
+- MovementHandoffReference retains RouteUnattested and ResidualUnattested; all legacy corrections remain together. ActorRuntimeEligibility retains seven HardBlockers. CameraTrajectoryResult retains NativeUnattested and Incomplete even when DeclaredClear.
+
+## Proposed authority protocol (not implemented)
+
+1. Before input preparation: acquire scoped candidate evidence, not a permit. Bind session/controller, native actor and area, full DB handles, input sequence, geometry revision, pose/rig generation, interval and mutation identity. Explicitly separate camera and actor/attachment contact policies. Require future conservative bounds, not endpoint interpolation inferred from samples.
+2. At the actual final fold boundary: attest the building frame and producer epoch, same scope and complete ordered world view set, final eye and full matrices. Record view overflow, skipped/unsupported world submissions and absent/failed Fold as unknown. Verify geometry/mutation lifetime; do not infer renderer authority from matching matrices alone. Fog-only differences may initially refuse; do not relax equality until equivalence of the near envelope is independently qualified.
+3. At publication and actual render use: distinguish sealed, published, acquired, drawn, failed and released. Scope receipts by frame index plus lifecycle generation, not reused Frame object identity. Cover threaded and single-threaded paths explicitly or refuse unsupported paths. Transfer immutable bounded values only, never raw native pointers or mutable DB data to the host. Release is slot retirement, not successful draw. No stale reuse on Stop/Resume, scene cut, takeover or missing view. Late evidence is retrospective, never a permit for already committed movement.
+4. Native authority: establish route and residual retirement at authoritative producers; keep observed hazards until scoped retirement. A matched command, quiet client, new input or timeout cannot authorize replacement. Preserve EFP-5B path mutation fence. Any future transaction must own input preparation, redirect/shortening, restore and rewind together; revocation must account for outstanding host/client work without replaying stale writes.
+5. Future enforcement requires certified geometry inventory/material/physical semantics, appearance-specific continuous pose and eye reach, moving obstacles, contact and escape policy, and bounded time/allocation. Unknown is not clear; while observational, unknown preserves the unchanged baseline, not a guarantee against clipping. A late unsafe view cannot be fixed by pretending the old view is safe. No head, model, animation, FOV or camera relocation changes authorized here.
+
+## Staged acceptance
+
+- 6E.2: actual publication and consumption producer evidence, observational only. Test ordering, fog rebuild, missing/extra/dropped/unsupported world views, GUI distinction, missing Fold, frame reuse, renderer failure, Stop/Resume and thread identity. Unsupported draw paths explicitly unknown. No host-side DB reads.
+- 6E.3: native command/route and drain authority; prove ownership and retirement at actual producers.
+- 6E.4: continuous pose/presentation and dynamic geometry producer authority, including idle motion, combat, jumps, transitions and appearance variants.
+- 6E.5: usable directional reserve, camera-independent equipment policy, finite contact/escape, numerical and performance qualification. Existing research gates are 1 ms and 65536 bytes per integrated review; define target workload and measure tails and worst-case refusals before adoption. No claim that these gates already pass.
+- 6E.6: exclusive transaction/handoff, fail-closed eligibility, safe draining/revocation and rollback. Do not remove hard blockers by caller booleans or synthetic receipts.
+- 6E.7: integrated off-game regression, verified candidate build and live gameplay qualification against EFP-5D. Include wall approaches/sliding/corners, stationary animation and rotation, door motion, jumps/slopes, combat, equipment changes, scene/mode transitions and release/recovery. No repeated trial builds before meaningful gate completion.
+
+First implementation target is 6E.2, a bounded read-only publication receipt path. No changes to gameplay, hooks, matrices, native writes, assets, build flags or legacy decisions in 6E.1. No new package. The full writer census and actual consumer call sites still require audit; the contract is not proof of authority.
