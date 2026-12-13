@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <AssemblyName>wcs-aot-trampoline</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <DirectPInvoke Include="funchook" />
+    <DirectPInvoke Include="controlled" />
+    <NativeLibrary Include="$(MSBuildThisFileDirectory)../../../build/funchook.lib" />
+    <NativeLibrary Include="$(MSBuildThisFileDirectory)../../../build/distorm.lib" />
+    <NativeLibrary Include="$(MSBuildThisFileDirectory)../../../build/efp-trampoline/controlled.lib" />
+    <NativeLibrary Include="psapi.lib" />
+  </ItemGroup>
+</Project>

@@ -81,3 +81,7 @@ jobs:
       - name: Controlled native trampoline qualification
         shell: pwsh
         run: ./tools/wcs-trampoline-check/run.ps1
+
+      - name: Controlled NativeAOT callback detour qualification
+        shell: pwsh
+        run: ./tools/wcs-trampoline-check/run-aot.ps1
