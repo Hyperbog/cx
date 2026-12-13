@@ -1,5 +1,6 @@
 #if CX_CONTACT_CAPTURE
 using System;
+using CX.Services.Camera;
 
 namespace CX.Services.WorldCollision;
 
@@ -32,7 +33,13 @@ internal readonly record struct CoordinatedState(CoordinatedPhase Phase,Coordina
     // One indivisible future handoff, not four independent enable switches.
     // Current native/geometry producers cannot attest the replacement.
     internal CoordinatedGeometrySample? Geometry { get; init; }
-    internal LegacyCorrectionGroup Legacy=>LegacyCorrectionGroup.All;
+    internal GroundInputChoice? LegacyInput { get; init; }
+    internal NativeCommandResult? Command { get; init; }
+    internal LegacyCorrectionGroup ObservedEdits { get; init; }
+    internal bool CommandRecorded { get; init; }
+    internal bool WalkObserved { get; init; }
+    internal MovementHandoffReview Handoff=>MovementHandoffReference.Assess(this);
+    internal LegacyCorrectionGroup Legacy=>Handoff.Legacy;
     internal ActorRuntimeBlocker Blockers=>ActorRuntimeEligibility.HardBlockers;
 }
 internal struct CoordinatedDriveReview
@@ -51,6 +58,28 @@ internal struct CoordinatedDriveReview
         return true;
     }
     internal bool Matches(CoordinatedKey key)=>key.Valid&&key==_key&&_state.Input>0;
+    internal bool RecordInputFilter(CoordinatedKey key,long input,GroundInputChoice choice)
+    {
+        if(!Matches(key)||input!=_state.Input||!Enum.IsDefined(choice.Kind)||
+            !float.IsFinite(choice.Forward)||!float.IsFinite(choice.Side)||
+            Math.Abs(choice.Forward)>1||Math.Abs(choice.Side)>1||_state.LegacyInput.HasValue)return false;
+        _state=_state with { LegacyInput=choice,ObservedEdits=_state.ObservedEdits|
+            (choice.Kind is GroundInputKind.Axis or GroundInputKind.Stopped?LegacyCorrectionGroup.Input:0) };
+        return true;
+    }
+    internal bool RecordCommand(CoordinatedKey key,long input,NativeCommandResult result)
+    {
+        if(!Matches(key)||input!=_state.Input)return false;
+        if(_state.CommandRecorded){_state=_state with { Command=null };return false;}
+        _state=_state with { CommandRecorded=true,Command=result };return true;
+    }
+    internal bool RecordWalkEffects(CoordinatedKey key,long input,LegacyCorrectionGroup edits)
+    {
+        const LegacyCorrectionGroup allowed=LegacyCorrectionGroup.Redirect|LegacyCorrectionGroup.Restore|LegacyCorrectionGroup.Rewind;
+        if(!Matches(key)||input!=_state.Input||(edits&~allowed)!=0)return false;
+        _state=_state with { WalkObserved=true,ObservedEdits=_state.ObservedEdits|edits };
+        return true;
+    }
     internal bool AttachGeometry(CoordinatedKey key,long input,in CoordinatedGeometrySample sample)
     {
         if(!Matches(key)||input!=_state.Input||sample.Frame<0||

@@ -49,6 +49,7 @@ NativeCommandBoundaryFixture.Check();
 NativeDrainFixture.Check();
 HostReceiveFixture.Check();
 CoordinatedDriveFixture.Check();
+MovementHandoffFixture.Check();
 AnimationTrackRangeFixture.Check();
 FloatContainmentFixture.Check();
 UnifiedSweepFixture.Check();

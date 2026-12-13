@@ -72,7 +72,10 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         if(token<=0)return;
         try
         {
-            var result=_commandBoundary.Finish(token,ReadCommandStamp(app),afterSend);
+            var stamp=ReadCommandStamp(app);
+            var result=_commandBoundary.Finish(token,stamp,afterSend);
+            if(stamp.Identity&&stamp.Input==token)
+                _coordinated.RecordCommand(stamp.Key,token,result);
             CommandLog($"event=return input={token} kind={result.Kind} attempts={result.Attempts} matched={result.Matched} last={result.Last} send_stamp_changed={result.SendStampChanged} path_or_walk_changed={result.PathChanged}");
         }
         catch(Exception){_commandBoundary.Cancel(token);}

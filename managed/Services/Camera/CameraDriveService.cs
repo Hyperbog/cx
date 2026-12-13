@@ -144,11 +144,11 @@ public sealed unsafe class CameraDriveService : IExtenderService
             return verdict;
         }
     }
-    private static void M11Filter(IntPtr creature, Vector3 right, ref float f, ref float s)
+    private static GroundInputChoice M11Filter(IntPtr creature, Vector3 right, ref float f, ref float s)
     {
         var choice=GroundInputPolicy.Select(f,s,new M11InputProbe(creature,right));
         if(choice.Kind==GroundInputKind.Axis)_m11Slides++;
-        f=choice.Forward;s=choice.Side;
+        f=choice.Forward;s=choice.Side;return choice;
     }
 
     // UpdateDriveMode's this is CClientExoAppInternal; CameraService.App()
@@ -160,14 +160,14 @@ public sealed unsafe class CameraDriveService : IExtenderService
         if(outer==IntPtr.Zero)return false;
         return GroundInputPolicy.DriveContextMatches(app,a.Ptr,new CClientExoApp(outer).Internal.Ptr);
     }
-    private static void M11ZeroStep(IntPtr app, CClientExoAppInternal a)
+    private static void M11ZeroStep(IntPtr app, CClientExoAppInternal a,GroundInputChoice? legacyInput)
     {
         Span<int> keys = a.DriveKeys;
         Span<int> saved = stackalloc int[KeyCount];
         keys.CopyTo(saved);
         int walk = a.DriveWalk;
         a.DriveWalk = 0; keys.Clear();
-        try { Step(app, a, filteredStop:true); }
+        try { Step(app, a, filteredStop:true,legacyInput:legacyInput); }
         finally
         {
             if(CurrentDriveApp(app,a))
@@ -259,6 +259,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
             }
             if (f == 0f && s == 0f) why = TurnAxis != 0 ? Why.TurnOnly : Why.Cancelled;
         }
+        GroundInputChoice? legacyInput=null;
         if (M11Scope && why == Why.Active && firstPersonStrafe)
         {
             IntPtr area = M11Area();
@@ -269,7 +270,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
             if (area != IntPtr.Zero && !JumpPositionService.AirborneFor(cre))
             {
                 Vector3 right = CameraService.Right(new CX.Engine.Camera(cam).Rot);
-                M11Filter(cre, right, ref f, ref s);
+                legacyInput=M11Filter(cre, right, ref f, ref s);
                 if(!CurrentDriveApp(app,a)||CameraService.PlayerCreature()!=cre||M11Area()!=area)
                 {M11Reset();_active=false;Held=false;return;}
                 if (f == 0f && s == 0f)
@@ -284,7 +285,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
                     M11Stop();
                     _active = false; NoForward = false; TurnAxis = 0;
                     _why = Why.Idle; AirWish = Vector2.Zero;
-                    M11ZeroStep(app, a);
+                    M11ZeroStep(app, a,legacyInput);
                     return;
                 }
             }
@@ -373,7 +374,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
             keys[Fwd] = shift ? 1 : 0;
             walk = shift ? 0 : 1;
         }
-        try { Step(app,a); }
+        try { Step(app,a,legacyInput:legacyInput); }
         finally
         {
             // Restore only the temporary key slots, not any movement state.
@@ -387,7 +388,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
     }
 
     /// <summary>The engine's drive step, <see cref="Held"/> read off the keys exactly as it is handed them.</summary>
-    private static void Step(IntPtr app, CClientExoAppInternal a,bool filteredStop=false)
+    private static void Step(IntPtr app, CClientExoAppInternal a,bool filteredStop=false,GroundInputChoice? legacyInput=null)
     {
         Span<int> keys = a.DriveKeys;
         Held = (a.DriveWalk | keys[Fwd] | keys[Back] | keys[StrafeL] | keys[StrafeR]) != 0;
@@ -397,7 +398,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
 #if CX_EMBEDDED_HOST_TRACE
         nint player = M11KeyboardPath(_m11Player, _m11Area, out bool releaseGrace) && !JumpPositionService.AirborneFor(_m11Player)
             ? _m11Player : 0;
-        using (EmbeddedHostDriveTrace.BeginClient(player, _m11Area,Held,releaseGrace,filteredStop))
+        using (EmbeddedHostDriveTrace.BeginClient(player, _m11Area,Held,releaseGrace,filteredStop,legacyInput))
         {
 #if CX_CAMERA_MOTION_REVIEW
             long beforeSend=a.DriveLastSend;

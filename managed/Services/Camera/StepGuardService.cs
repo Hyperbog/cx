@@ -181,8 +181,9 @@ public sealed unsafe class StepGuardService : IExtenderService
     // Resolve only a known keyboard-owned, single-point client prediction.
     // Native walking retains control of rate, model placement and arrival.
     private static LocalRedirect M11PrepareLocalStep(CNWCCreature c, CNWCArea area,
-                                                      CPathfindInformation path, Vector3 from)
+                                                      CPathfindInformation path, Vector3 from,out bool edited)
     {
+        edited=false;
         if (!CameraDriveService.M11KeyboardPath(c.Ptr, area.Ptr, out bool stop) ||
             c.Driving != 1 || c.PathFromServer != 0 || c.CorrectionMs != 0 ||
             c.WaypointCount != 1 || c.Waypoints == IntPtr.Zero ||
@@ -230,11 +231,13 @@ public sealed unsafe class StepGuardService : IExtenderService
                 if(!Current())return default;
                 Vector3 redirected = sweep.Endpoint(move);
                 *(Vector3*)c.Waypoints = redirected;
+                edited=true;
                 return new(c.Waypoints, endpoint, redirected);
             }
         }
         if(!Current())return default;
         *(Vector3*)prediction = from;
+        edited=true;
         if (_m11LogEntries < 120)
         {
             ++_m11LogEntries;
@@ -243,15 +246,16 @@ public sealed unsafe class StepGuardService : IExtenderService
         return default;
     }
 
-    private static void RestoreLocalRedirect(CNWCCreature creature, LocalRedirect redirect)
+    private static bool RestoreLocalRedirect(CNWCCreature creature, LocalRedirect redirect)
     {
         // Restore only a waypoint that still belongs to this exact native path.
         // Native arrival, path replacement and server corrections take priority.
         if (redirect.Path == IntPtr.Zero || creature.PathFromServer != 0 || creature.CorrectionMs != 0
             || creature.Driving != 1 || creature.WaypointCount != 1 || creature.Waypoints != redirect.Path
-            || creature.WaypointCursor != redirect.Path) return;
+            || creature.WaypointCursor != redirect.Path) return false;
         ref Vector3 waypoint = ref *(Vector3*)redirect.Path;
-        if (waypoint == redirect.Redirected) waypoint = redirect.Original;
+        if (waypoint != redirect.Redirected)return false;
+        waypoint = redirect.Original;return true;
     }
 
     public void Initialize(ExtenderLog log, HookService hooks)
@@ -321,7 +325,14 @@ public sealed unsafe class StepGuardService : IExtenderService
         long ownership=localGround&&_ownershipRows<256?++_ownershipSerial:0;
         WalkBoundary ownBefore=ownership!=0?ReadBoundary(creature):default;
 #endif
-        LocalRedirect redirect = M11PrepareLocalStep(creature, area, pathfind, before);
+#if CX_CAMERA_MOTION_REVIEW
+        long legacyInput=ownership!=0?EmbeddedHostDriveTrace.LegacyWalkInput(cre,area.Ptr):0;
+        LegacyCorrectionGroup edits=0;
+#endif
+        LocalRedirect redirect = M11PrepareLocalStep(creature, area, pathfind, before,out bool redirected);
+#if CX_CAMERA_MOTION_REVIEW
+        if(redirected)edits|=LegacyCorrectionGroup.Redirect;
+#endif
 #if CX_CONTACT_CAPTURE
         WalkBoundary ownPrepared=ownership!=0?ReadBoundary(creature):default;
 #endif
@@ -355,7 +366,7 @@ public sealed unsafe class StepGuardService : IExtenderService
             {
                 var final=ReadBoundary(creature);
 #if CX_CAMERA_MOTION_REVIEW
-                EmbeddedHostDriveTrace.NoteCoordinatedWalk(cre,area.Ptr,ownBefore,ownPrepared,ownNative,final);
+                EmbeddedHostDriveTrace.NoteCoordinatedWalk(cre,area.Ptr,ownBefore,ownPrepared,ownNative,final,legacyInput,edits);
 #endif
                 TraceBoundary(ownership,playerId,area.Id,r,outcome,ownBefore,ownPrepared,ownNative,final);
             }
@@ -372,7 +383,10 @@ public sealed unsafe class StepGuardService : IExtenderService
             return r;
         }
 #endif
-        RestoreLocalRedirect(creature, redirect);
+        bool restored=RestoreLocalRedirect(creature, redirect);
+#if CX_CAMERA_MOTION_REVIEW
+        if(restored)edits|=LegacyCorrectionGroup.Restore;
+#endif
 #if CX_CONTACT_CAPTURE
         NativeContactTrace.State("after_restore", creature);
 #endif
@@ -457,6 +471,9 @@ public sealed unsafe class StepGuardService : IExtenderService
         desired = before;
         Vec3 restore = Vec(RollbackPosition(before, actualBefore, localGround));
         creature.SetPosition(VectorArg.Of(&restore));
+#if CX_CAMERA_MOTION_REVIEW
+        edits|=LegacyCorrectionGroup.Rewind;
+#endif
 #if CX_CONTACT_CAPTURE
         NativeContactTrace.State("rollback", creature);
         Ownership("rollback");

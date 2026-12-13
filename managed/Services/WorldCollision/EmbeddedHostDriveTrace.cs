@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Camera;
 using static CX.Services.WorldCollision.PeninsulaClearancePolicy;
 
 namespace CX.Services.WorldCollision;
@@ -102,7 +103,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #endif
     }
 
-    internal static ClientLease BeginClient(nint player, nint areaPtr,bool held=false,bool releaseGrace=false,bool filteredStop=false)
+    internal static ClientLease BeginClient(nint player, nint areaPtr,bool held=false,bool releaseGrace=false,bool filteredStop=false,GroundInputChoice? legacyInput=null)
     {
         ClientDrive previous = _client;
         _client = default;
@@ -124,7 +125,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion,input));
         _client = new(player,areaPtr,motion,input);
         WatchLifetime(player,areaPtr,input.Active,input.ReleaseGrace);
-        BeginCoordinated(player,areaPtr,actorId,areaId,input,filteredStop);
+        BeginCoordinated(player,areaPtr,actorId,areaId,input,filteredStop,legacyInput);
         if(AuditAvailable)Audit($"event=client_begin input={input.Serial} actor={actorId:x8} area={areaId:x8} held={held} grace={releaseGrace} active={input.Active}");
 #else
         if (player == 0 || areaPtr == 0 || !SinglePlayer() || !PeninsulaClearance.TryAttest(player, _log, requireNearbyDesired: false,
