@@ -42,6 +42,9 @@ internal sealed unsafe partial class VkBackend
         VkResult r = _vkd.vkGetSemaphoreCounterValue(sem, &v);
         if (r == VkResult.Success) completed = (long)v;
         else Fault($"vkGetSemaphoreCounterValue returned {r}");
+#if CX_CONTACT_CAPTURE
+        if(sem==_timeline) CX.Alloy.Db.RenderSnapshot.ObserveGraphicsTimeline(_evidenceDevice,completed,r==VkResult.Success);
+#endif
         return completed;
     }
 

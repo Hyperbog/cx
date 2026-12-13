@@ -662,6 +662,24 @@ internal static unsafe class DbSceneSelfCheck
         check.Expect(!tracker.Receipt.QueueAcceptanceObserved,"suboptimal/outdated present refused");
         tracker.Arm(in frame,common);tracker.Observe(stamp,FramePresentOutcome.NotQueued,true);
         check.Expect(!tracker.Receipt.QueueAcceptanceObserved,"no screen or withheld refused");
+        var history=new GraphicsRetirementHistory();
+        copy[0]=copy[0] with { GraphicsSignal=20 };
+        history.Arm(in frame,common,copy);
+        history.Observe(99,100,true);
+        history.Observe(stamp.Device,19,true);
+        check.Expect(history.Find(1,10).Status==GraphicsRetirement.Pending,"wrong device or insufficient timeline");
+        history.Observe(stamp.Device,20,true);
+        var done=history.Find(1,10);
+        check.Expect(done.TimelineReached&&!done.RendererAuthority&&!done.EnforcementEnabled,"exact graphics timeline reached");
+        history.Reset();history.Arm(in frame,common,copy);
+        history.Observe(stamp.Device,0,false);history.Observe(stamp.Device,100,true);
+        check.Expect(history.Find(1,10).Status==GraphicsRetirement.Refused,"failed counter cannot become completion");
+        history.Reset();check.Expect(!history.Find(1,10).TimelineReached,"lifecycle reset");
+        Seal();var marks=FoldedGeometryMarks.Read(10);e.MarkFoldedGeometry(marks);
+        e.CheckGeometry(marks with { Cameras=marks.Cameras+1 });e.CheckGeometry(marks);
+        check.Expect(!Finish().MarkedGeometryStable,"marked mutation remains a gap after quiet sample");
+        Seal();e.MarkFoldedGeometry(marks);e.CheckGeometry(marks);
+        check.Expect(Finish().MarkedGeometryStable,"matching marks only, not geometry authority");
         e.Reset();check.Expect(!e.CopyEffective(in frame,copy).Valid&&!copy[0].Valid,"recycled projection refused");
     }
 #endif

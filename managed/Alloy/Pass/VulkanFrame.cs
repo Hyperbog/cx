@@ -66,14 +66,18 @@ internal static class VulkanFrame
             AlloyGate.Fail("the Vulkan colour bracket did not record (logged above)");
             return;
         }
+        #if CX_CONTACT_CAPTURE
+        if (!vk.SubmitWorldObserved(cl,out long signal))
+#else
         if (!vk.Submit(cl))
+#endif
         {
             AlloyGate.Fail("the Vulkan frame's submit was refused (logged above)");
             return;
         }
 #if CX_CONTACT_CAPTURE
         var after=vk.PresentationStamp(vk.ScreenNow);
-        Db.WorldSubmitEvidence.Submitted(in view,in proj,after==evidenceScreen?after:default);
+        Db.WorldSubmitEvidence.Submitted(in view,in proj,after==evidenceScreen?after:default,signal);
 #endif
         vk.FrameTimed();
         Matrix4x4 vpN = vp, projN = proj;

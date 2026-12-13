@@ -1,0 +1,7 @@
+# EFP-6E.2D — graphics timeline and marked geometry provenance
+
+Baseline 32eadad13811bb7aee3a613bdbf95baf96539471; run 109 passed explicit submission and scene fixtures, NativeAOT reference and native compile. No live GPU test.
+
+Capture the exact graphics signal from Finish after successful queue submit, before DrainDead and WhenDone callbacks. Async lists have no graphics signal. Carry it with the per-view effective receipt. Require all world lists to share the screen stamp and have increasing positive signals; track their maximum in eight bounded retired-frame slots. Observe only existing successful graphics semaphore counter reads (not async/transfer, a global submit count, queue present or CPU Release); refusal or device disposal refuses pending rows. No new waits or queries. Evicted or lifecycle-reset rows are unknown. Historical observed completion is not current device health or scan-out.
+
+Capture SceneMutationStamp plus camera MarkClock after Fold, compare at seal and ordered draw boundaries, normalize the frame field because FrameSeq advances at publication. Changes latch a separate negative result; do not conflate stable marks with complete geometry, actual shader pose or all-writer coverage. A source mutation audit and scoped camera intent/geometry revision association remain necessary. No native writes, collision decisions, new package or runtime authority. Synthetic fixtures and native compile pending CI.

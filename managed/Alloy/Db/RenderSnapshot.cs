@@ -80,6 +80,11 @@ public static class RenderSnapshot
     private static FramePublicationReceipt _lastEvidence;
     private static readonly EffectiveViewReceipt[] _lastEffective=new EffectiveViewReceipt[MaxViews];
     private static FramePresentationTracker _presentation;
+    private static readonly GraphicsRetirementHistory _retirement=new();
+    internal static GraphicsRetirementReceipt GraphicsRetired(long epoch,long frame)
+    { lock(_gate)return _retirement.Find(epoch,frame); }
+    internal static void ObserveGraphicsTimeline(long device,long completed,bool ok)
+    { lock(_gate)_retirement.Observe(device,completed,ok); }
     internal static FramePresentationReceipt LastPresentation
     { get { lock (_gate) return _presentation.Receipt; } }
     internal static bool TryEffectiveView(long epoch,long frame,int index,out EffectiveViewReceipt view)
@@ -99,17 +104,26 @@ public static class RenderSnapshot
     internal static void BeginOrderedEvidence(Frame f)
     {
         lock (_gate) if (ReferenceEquals(f, _published))
+        {
             f.Evidence.BeginDraw(_evidenceEpoch, f.Index);
+            f.Evidence.CheckGeometry(FoldedGeometryMarks.Read(f.Index));
+        }
     }
     internal static void NoteOrderedEvidence(Frame f, int index, bool passReturned, WorldSubmitReceipt submission)
     {
         lock (_gate) if (ReferenceEquals(f, _published))
+        {
             f.Evidence.Note(_evidenceEpoch, f.Index, index, in f.Views[index], passReturned, submission);
+            f.Evidence.CheckGeometry(FoldedGeometryMarks.Read(f.Index));
+        }
     }
     internal static void EndOrderedEvidence(Frame f, bool completed)
     {
         lock (_gate) if (ReferenceEquals(f, _published))
+        {
             f.Evidence.EndDraw(_evidenceEpoch, f.Index, completed);
+            f.Evidence.CheckGeometry(FoldedGeometryMarks.Read(f.Index));
+        }
     }
 #endif
 
@@ -222,6 +236,7 @@ public static class RenderSnapshot
         f.Evidence.BeforeFold();
         fold?.Invoke(f);
         f.Evidence.AfterFold(fold != null);
+        f.Evidence.MarkFoldedGeometry(FoldedGeometryMarks.Read(f.Index));
 #else
         Fold?.Invoke(f);
 #endif
@@ -258,6 +273,7 @@ public static class RenderSnapshot
 #if CX_CONTACT_CAPTURE
             _presentation=default;
             f.Evidence.Seal(_evidenceEpoch, f, _stopping);
+            f.Evidence.CheckGeometry(FoldedGeometryMarks.Read(f.Index));
 #endif
             Monitor.PulseAll(_gate);
         }
@@ -311,6 +327,7 @@ public static class RenderSnapshot
                 _lastEvidence = f.Evidence.Release(_evidenceEpoch, f.Index);
                 var screen=f.Evidence.CopyEffective(in _lastEvidence,_lastEffective);
                 _presentation.Arm(in _lastEvidence,screen);
+                _retirement.Arm(in _lastEvidence,screen,_lastEffective);
             }
 #endif
             _published = null;
@@ -331,6 +348,7 @@ public static class RenderSnapshot
             ++_evidenceEpoch;
             _lastEvidence = default;
             _presentation=default;
+            _retirement.Reset();
 #endif
             Monitor.PulseAll(_gate);
         }
@@ -346,6 +364,7 @@ public static class RenderSnapshot
             ++_evidenceEpoch;
             _lastEvidence = default;
             _presentation=default;
+            _retirement.Reset();
 #endif
             _published = null;
         }

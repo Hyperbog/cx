@@ -45,23 +45,31 @@ internal sealed unsafe partial class VkBackend
     /// that acquired swapchain image after the list: the submit signals the image's ready semaphore, which the present
     /// waits on. Any submit that first moves an acquired image waits on its acquire.</summary>
     private bool Submit(CommandList list, int swap, bool beside = false)
+        => Submit(list, swap, beside, out _);
+#if CX_CONTACT_CAPTURE
+    internal bool SubmitWorldObserved(CommandList list,out long signal)
+        => Submit(list,-1,false,out signal);
+#endif
+    private bool Submit(CommandList list,int swap,bool beside,out long signal)
     {
+        signal=0;
         if (!OnThread("Submit")) return false;
         if (_inWhenDone) return Fault($"list {list.Name} was submitted from WhenDone work, which must not submit");
         SubmitHeld();
-        bool ran = RecordAndQueue(list, swap, beside);
+        bool ran = RecordAndQueue(list, swap, beside,out signal);
         CarryWhenDone(list, ran, list.Async && _async != null);
         RunWhenDone();
         return ran;
     }
 
     /// <summary><see cref="Submit(CommandList, int, bool)"/>'s recording and queue submit, on the device's thread.</summary>
-    private bool RecordAndQueue(CommandList list, int swap, bool beside)
+    private bool RecordAndQueue(CommandList list, int swap, bool beside,out long signal)
     {
+        signal=0;
         bool lane = list.Async && _async != null;
         if (Begin(list, beside) is not Slot s) return false;
         bool ok = Body(list);
-        return Finish(s, list.Name, lane, ok, swap, beside, committed: false);
+        return Finish(s,list.Name,lane,ok,swap,beside,false,out signal);
     }
 
     /// <summary>A recording slot's command buffer begun for <paramref name="list"/>, with the bindless upkeep and the
@@ -125,7 +133,10 @@ internal sealed unsafe partial class VkBackend
     /// at or past 0 -- or, when <paramref name="ok"/> is false, ended and dropped with every image back in the layout
     /// it entered with. <paramref name="committed"/>: its uploads were committed when it was held.</summary>
     private bool Finish(Slot s, string name, bool lane, bool ok, int swap, bool beside, bool committed)
+        => Finish(s,name,lane,ok,swap,beside,committed,out _);
+    private bool Finish(Slot s,string name,bool lane,bool ok,int swap,bool beside,bool committed,out long signal)
     {
+        signal=0;
         if (ok && swap >= 0) ok = RecordPresent(swap);
         Flush();
         if (!lane) TimeEnd(s, ok);
@@ -166,6 +177,7 @@ internal sealed unsafe partial class VkBackend
         _onAsync = _besideNow = false;
         if (sent != VkResult.Success) return Fault("vkQueueSubmit2 refused the frame -- the device is unusable");
         s.Done = lane ? _async!.Submits : _submits;
+        if(!lane)signal=s.Done;
         DrainDead();
         return true;
     }

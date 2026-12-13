@@ -848,6 +848,9 @@ internal sealed unsafe partial class VkBackend : IDevice
     /// window's surface last but one.</summary>
     internal void Dispose()
     {
+#if CX_CONTACT_CAPTURE
+        CX.Alloy.Db.RenderSnapshot.ObserveGraphicsTimeline(_evidenceDevice,0,false);
+#endif
         _vkd.vkDeviceWaitIdle();
         DisposeLibraries();
         foreach (WhenDoneCall c in _held.WhenDone) c.Fn(c.Arg, false);

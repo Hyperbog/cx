@@ -15,7 +15,7 @@ internal enum FramePublicationGap
 // submission, presentation, collision clearance or future movement permit.
 internal readonly record struct FramePublicationReceipt(long Epoch, long Frame,
     int Views, int WorldViews, int PassReturns, FramePublicationGap Gaps, bool Released,
-    int AcceptedWorldLists, WorldSubmitGap SubmissionGaps)
+    int AcceptedWorldLists, WorldSubmitGap SubmissionGaps,FoldedGeometryMarks Geometry=default,bool MarkedGeometryStable=false)
 {
     internal bool OrderedPassReturnsObserved => Released && Epoch>0 &&
         WorldViews>0 && PassReturns==WorldViews && Gaps==0;
@@ -41,12 +41,15 @@ internal sealed class FramePublicationEvidence
     private FramePublicationGap _gaps;
     private int _accepted;
     private WorldSubmitGap _submissionGaps;
+    private FoldedGeometryMarks _geometry;
+    private bool _geometryStable;
 
     internal void Reset()
     {
         _epoch=0; _frame=0; _thread=_count=_world=_returns=_next=0;
         _foldStarted=_foldReturned=_sealed=_drawing=_ended=false; _gaps=0;
         _accepted=0; _submissionGaps=0;
+        _geometry=default;_geometryStable=false;
     }
     private bool Current(long epoch,long frame) =>
         _epoch>0 && _epoch==epoch && _frame==frame && _thread==Environment.CurrentManagedThreadId;
@@ -68,6 +71,10 @@ internal sealed class FramePublicationEvidence
         _foldReturned=_foldStarted&&returned;
         if(!_foldReturned) _gaps|=FramePublicationGap.Fold;
     }
+    internal void MarkFoldedGeometry(FoldedGeometryMarks marks)
+    { _geometry=marks;_geometryStable=_foldReturned&&marks.Scene.Frame==_frame; }
+    internal void CheckGeometry(FoldedGeometryMarks marks)
+    { if(_geometry!=marks)_geometryStable=false; }
     internal void Seal(long epoch,RenderSnapshot.Frame f,bool stopping)
     {
         if(!Current(epoch,f.Index)||stopping||_sealed) _gaps|=FramePublicationGap.Scope;
@@ -107,7 +114,7 @@ internal sealed class FramePublicationEvidence
             _accepted++;
             var source=_views[index];
             _effective[index]=new(_epoch,_frame,index,source.Scene,source.Camera,source.Eye,
-                source.Matrix,source.Projection,submission.EffectiveView,submission.EffectiveProjection,submission.Screen);
+                source.Matrix,source.Projection,submission.EffectiveView,submission.EffectiveProjection,submission.Screen,submission.GraphicsSignal);
         }
         else _submissionGaps|=submission.Gaps|WorldSubmitGap.Missing;
     }
@@ -138,7 +145,7 @@ internal sealed class FramePublicationEvidence
         if(_epoch!=epoch||_frame!=frame||!_sealed) return default;
         if(!Current(epoch,frame)) _gaps|=FramePublicationGap.UnsupportedPath;
         if(!_ended) _gaps|=FramePublicationGap.DrawIncomplete;
-        return new(_epoch,_frame,_count,_world,_returns,_gaps,true,_accepted,_submissionGaps);
+        return new(_epoch,_frame,_count,_world,_returns,_gaps,true,_accepted,_submissionGaps,_geometry,_geometryStable&&_gaps==0);
     }
 }
 #endif

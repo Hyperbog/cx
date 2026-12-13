@@ -11,7 +11,7 @@ internal readonly record struct BackendPresentationStamp(long Device,long Frame,
 }
 internal readonly record struct EffectiveViewReceipt(long Epoch,long Frame,int Index,uint Scene,uint Camera,
     Vector3 Eye,Matrix4x4 SourceView,Matrix4x4 SourceProjection,Matrix4x4 EffectiveView,
-    Matrix4x4 EffectiveProjection,BackendPresentationStamp Screen)
+    Matrix4x4 EffectiveProjection,BackendPresentationStamp Screen,long GraphicsSignal=0)
 {
     internal bool Valid=>Epoch>0&&Frame>=0&&Scene!=0&&Camera!=0;
 }
