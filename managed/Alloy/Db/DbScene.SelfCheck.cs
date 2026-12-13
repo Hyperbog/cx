@@ -639,6 +639,30 @@ internal static unsafe class DbSceneSelfCheck
         check.Expect(submitted.WorldListAcceptanceObserved&&!submitted.RendererAuthority&&!submitted.EnforcementEnabled,
             "queue acceptance is still not renderer authority");
         Seal();check.Expect(!Finish().WorldListAcceptanceObserved,"delegate return alone is not a submission");
+        var stamp=new BackendPresentationStamp(7,8,9);
+        var stamped=accepted with { Screen=stamp };
+        Seal();e.Note(1,10,0,in f.Views[0],true,stamped);
+        e.Note(1,10,1,in f.Views[1],false);e.EndDraw(1,10,true);
+        var frame=e.Release(1,10);
+        Span<EffectiveViewReceipt> copy=stackalloc EffectiveViewReceipt[2];
+        var common=e.CopyEffective(in frame,copy);
+        check.Expect(common==stamp&&copy[0].Valid&&copy[0].EffectiveProjection==effective&&
+            copy[0].SourceProjection==v.Proj&&!copy[1].Valid,"retired effective projection by ordered world index");
+        FramePresentationTracker tracker=default;
+        tracker.Arm(in frame,common);
+        check.Expect(!tracker.Receipt.QueueAcceptanceObserved,"release is not present");
+        tracker.Observe(stamp,FramePresentOutcome.QueueAccepted,true);
+        check.Expect(tracker.Receipt.QueueAcceptanceObserved&&!tracker.Receipt.DisplayCompleted&&
+            !tracker.Receipt.RendererAuthority&&!tracker.Receipt.EnforcementEnabled,"queue return only");
+        tracker.Arm(in frame,common);tracker.Observe(stamp with { Frame=9 },FramePresentOutcome.QueueAccepted,true);
+        check.Expect(!tracker.Receipt.QueueAcceptanceObserved,"wrong backend frame refused");
+        tracker.Arm(in frame,common);tracker.Observe(stamp,FramePresentOutcome.QueueAccepted,false);
+        check.Expect(!tracker.Receipt.QueueAcceptanceObserved,"out-of-band present refused");
+        tracker.Arm(in frame,common);tracker.Observe(stamp,FramePresentOutcome.SwapchainChanged,true);
+        check.Expect(!tracker.Receipt.QueueAcceptanceObserved,"suboptimal/outdated present refused");
+        tracker.Arm(in frame,common);tracker.Observe(stamp,FramePresentOutcome.NotQueued,true);
+        check.Expect(!tracker.Receipt.QueueAcceptanceObserved,"no screen or withheld refused");
+        e.Reset();check.Expect(!e.CopyEffective(in frame,copy).Valid&&!copy[0].Valid,"recycled projection refused");
     }
 #endif
 

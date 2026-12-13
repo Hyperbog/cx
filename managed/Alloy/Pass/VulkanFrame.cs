@@ -56,7 +56,11 @@ internal static class VulkanFrame
             return;
         }
         cl.EndLabel();
-        if (!AlloyRenderer.VkRecordFrame(vk, cl, vk.Screen(), vp, vpClean, view, proj, viewport, display, near, far,
+        var screen=vk.Screen();
+#if CX_CONTACT_CAPTURE
+        var evidenceScreen=vk.PresentationStamp(screen);
+#endif
+        if (!AlloyRenderer.VkRecordFrame(vk, cl, screen, vp, vpClean, view, proj, viewport, display, near, far,
                                          lightingOn, perspective, groups, log))
         {
             AlloyGate.Fail("the Vulkan colour bracket did not record (logged above)");
@@ -68,7 +72,8 @@ internal static class VulkanFrame
             return;
         }
 #if CX_CONTACT_CAPTURE
-        Db.WorldSubmitEvidence.Submitted(in view,in proj);
+        var after=vk.PresentationStamp(vk.ScreenNow);
+        Db.WorldSubmitEvidence.Submitted(in view,in proj,after==evidenceScreen?after:default);
 #endif
         vk.FrameTimed();
         Matrix4x4 vpN = vp, projN = proj;

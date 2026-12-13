@@ -34,6 +34,7 @@ internal sealed class FramePublicationEvidence
             new(v.Scene.Value,v.Camera.Value,v.World,v.Perspective,v.CamPos,v.View,v.Proj,v.X,v.Y,v.W,v.H);
     }
     private readonly View[] _views = new View[RenderSnapshot.MaxViews];
+    private readonly EffectiveViewReceipt[] _effective = new EffectiveViewReceipt[RenderSnapshot.MaxViews];
     private long _epoch,_frame;
     private int _thread,_count,_world,_returns,_next;
     private bool _foldStarted,_foldReturned,_sealed,_drawing,_ended;
@@ -77,6 +78,7 @@ internal sealed class FramePublicationEvidence
         _count=f.ViewCount;
         for(int i=0;i<_count;i++)
         {
+            _effective[i]=default;
             var v=_views[i]=View.Of(in f.Views[i]);
             if(!v.World)continue;
             _world++;
@@ -100,7 +102,13 @@ internal sealed class FramePublicationEvidence
         _next++;
         if(!v.World)return;
         if(passReturned)_returns++;else _gaps|=FramePublicationGap.PassMissing;
-        if(submission.Accepted && passReturned)_accepted++;
+        if(submission.Accepted && passReturned)
+        {
+            _accepted++;
+            var source=_views[index];
+            _effective[index]=new(_epoch,_frame,index,source.Scene,source.Camera,source.Eye,
+                source.Matrix,source.Projection,submission.EffectiveView,submission.EffectiveProjection,submission.Screen);
+        }
         else _submissionGaps|=submission.Gaps|WorldSubmitGap.Missing;
     }
     internal void EndDraw(long epoch,long frame,bool completed)
@@ -109,6 +117,21 @@ internal sealed class FramePublicationEvidence
             _gaps|=FramePublicationGap.Scope;
         _ended=true;
         if(!completed||_next!=_count) _gaps|=FramePublicationGap.DrawIncomplete;
+    }
+    internal BackendPresentationStamp CopyEffective(in FramePublicationReceipt receipt,Span<EffectiveViewReceipt> output)
+    {
+        output.Clear();
+        if(!receipt.WorldListAcceptanceObserved||receipt.Epoch!=_epoch||receipt.Frame!=_frame||
+            receipt.Views!=_count||output.Length<_count)return default;
+        BackendPresentationStamp common=default;bool matched=true;int n=0;
+        for(int i=0;i<_count;i++)
+        {
+            if(!_views[i].World)continue;
+            var v=_effective[i];output[i]=v;
+            if(!v.Valid||!v.Screen.Valid||(n>0&&v.Screen!=common))matched=false;
+            if(n++==0)common=v.Screen;
+        }
+        return matched&&n==receipt.WorldViews?common:default;
     }
     internal FramePublicationReceipt Release(long epoch,long frame)
     {

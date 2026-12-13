@@ -96,7 +96,7 @@ internal static unsafe class ScreenOwner
             _reset();
             return true;
         }
-        if (_log == null || AlloyDevice.Vulkan(_log) is not VkBackend vk || !vk.Present(_interval != null ? _interval() : 1, _log))
+        if (_log == null || AlloyDevice.Vulkan(_log) is not VkBackend vk || !vk.Present(_interval != null ? _interval() : 1, _log, frameBoundary:true))
         {
             AlloyGate.Fail("Vulkan could not present the frame to the window (logged above) -- the window keeps its last frame");
             _vk.Refused++;

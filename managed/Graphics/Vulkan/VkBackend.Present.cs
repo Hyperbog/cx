@@ -36,6 +36,12 @@ internal sealed unsafe partial class VkBackend
     }
 
     private readonly SwapState _swap = new();
+#if CX_CONTACT_CAPTURE
+    private static long _nextEvidenceDevice;
+    private readonly long _evidenceDevice=System.Threading.Interlocked.Increment(ref _nextEvidenceDevice);
+    internal CX.Alloy.Db.BackendPresentationStamp PresentationStamp(ImageId screen)
+        => new(_evidenceDevice,_frames,screen.IsNull?0:(long)screen.Value);
+#endif
     /// <summary>The list <see cref="SubmitBlit"/> submits, empty: the present's own work is recorded after it.</summary>
     private CommandList? _presentList;
 
@@ -81,21 +87,42 @@ internal sealed unsafe partial class VkBackend
     /// the window image's move to presentable, and present it; a spare-screen frame is blitted onto an image acquired now,
     /// and a frame that drew no screen presents nothing. <paramref name="interval"/> (0 off, 1 vsync, -1 adaptive)
     /// picks the next acquire's present mode. False (logged) when the window refused the frame.</summary>
-    internal bool Present(int interval, ExtenderLog log)
+    internal bool Present(int interval, ExtenderLog log, bool frameBoundary=false)
     {
         if (!OnThread("Present")) return false;
+#if CX_CONTACT_CAPTURE
+        var evidence=PresentationStamp(_scr.Now);
+        var outcome=CX.Alloy.Db.FramePresentOutcome.NotQueued;
+#endif
         _scr.Interval = interval;
         VkResult waited = WaitFrame();
-        bool ok = waited == VkResult.Success ? ShowScreen(log) : Fault($"Present: the frame {FramesInFlight} back never finished ({waited})");
+        bool ok = waited == VkResult.Success ? ShowScreen(log
+#if CX_CONTACT_CAPTURE
+            ,out outcome
+#endif
+            ) : Fault($"Present: the frame {FramesInFlight} back never finished ({waited})");
+#if CX_CONTACT_CAPTURE
+        if(evidence!=PresentationStamp(_scr.Now))outcome=CX.Alloy.Db.FramePresentOutcome.Scope;
+#endif
         SubmitHeld();
         Unacquire();
         EndScreen();
         EndFrame();
+#if CX_CONTACT_CAPTURE
+        CX.Alloy.Db.RenderSnapshot.ObservePresent(evidence,outcome,frameBoundary);
+#endif
         return ok;
     }
 
-    private bool ShowScreen(ExtenderLog log)
+    private bool ShowScreen(ExtenderLog log
+#if CX_CONTACT_CAPTURE
+        ,out CX.Alloy.Db.FramePresentOutcome outcome
+#endif
+        )
     {
+#if CX_CONTACT_CAPTURE
+        outcome=CX.Alloy.Db.FramePresentOutcome.NotQueued;
+#endif
         if (_scr.Now.IsNull) return true;
         int idx = _scr.Index;
         if (idx < 0)
@@ -107,6 +134,11 @@ internal sealed unsafe partial class VkBackend
         bool sent = _held.Slot != null ? SubmitHeld(idx) : SubmitBlit(idx, log);
         if (!sent) return false;
         VkResult r = QueuePresent(idx);
+#if CX_CONTACT_CAPTURE
+        outcome=r==VkResult.Success?CX.Alloy.Db.FramePresentOutcome.QueueAccepted:
+            r is VkResult.ErrorOutOfDateKHR or VkResult.SuboptimalKHR?CX.Alloy.Db.FramePresentOutcome.SwapchainChanged:
+            CX.Alloy.Db.FramePresentOutcome.QueueFailed;
+#endif
         if (r == VkResult.ErrorOutOfDateKHR || r == VkResult.SuboptimalKHR) _swap.Stale = true;
         else if (r != VkResult.Success) return Fault($"Present: vkQueuePresentKHR returned {r}");
         _swap.Presents++;

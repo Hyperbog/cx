@@ -78,6 +78,22 @@ public static class RenderSnapshot
 #if CX_CONTACT_CAPTURE
     private static long _evidenceEpoch = 1;
     private static FramePublicationReceipt _lastEvidence;
+    private static readonly EffectiveViewReceipt[] _lastEffective=new EffectiveViewReceipt[MaxViews];
+    private static FramePresentationTracker _presentation;
+    internal static FramePresentationReceipt LastPresentation
+    { get { lock (_gate) return _presentation.Receipt; } }
+    internal static bool TryEffectiveView(long epoch,long frame,int index,out EffectiveViewReceipt view)
+    {
+        lock (_gate)
+        {
+            view=default;
+            if(!_lastEvidence.WorldListAcceptanceObserved||_lastEvidence.Epoch!=epoch||
+                _lastEvidence.Frame!=frame||index<0||index>=_lastEvidence.Views)return false;
+            view=_lastEffective[index];return view.Valid;
+        }
+    }
+    internal static void ObservePresent(BackendPresentationStamp screen,FramePresentOutcome outcome,bool boundary)
+    { lock (_gate) _presentation.Observe(screen,outcome,boundary); }
     internal static FramePublicationReceipt LastEvidence
     { get { lock (_gate) return _lastEvidence; } }
     internal static void BeginOrderedEvidence(Frame f)
@@ -240,6 +256,7 @@ public static class RenderSnapshot
             _building = ReferenceEquals(f, _a) ? _b : _a;
             _published = f;
 #if CX_CONTACT_CAPTURE
+            _presentation=default;
             f.Evidence.Seal(_evidenceEpoch, f, _stopping);
 #endif
             Monitor.PulseAll(_gate);
@@ -289,7 +306,12 @@ public static class RenderSnapshot
         lock (_gate)
         {
 #if CX_CONTACT_CAPTURE
-            if (_published is { } f) _lastEvidence = f.Evidence.Release(_evidenceEpoch, f.Index);
+            if (_published is { } f)
+            {
+                _lastEvidence = f.Evidence.Release(_evidenceEpoch, f.Index);
+                var screen=f.Evidence.CopyEffective(in _lastEvidence,_lastEffective);
+                _presentation.Arm(in _lastEvidence,screen);
+            }
 #endif
             _published = null;
             Monitor.PulseAll(_gate);
@@ -308,6 +330,7 @@ public static class RenderSnapshot
 #if CX_CONTACT_CAPTURE
             ++_evidenceEpoch;
             _lastEvidence = default;
+            _presentation=default;
 #endif
             Monitor.PulseAll(_gate);
         }
@@ -322,6 +345,7 @@ public static class RenderSnapshot
 #if CX_CONTACT_CAPTURE
             ++_evidenceEpoch;
             _lastEvidence = default;
+            _presentation=default;
 #endif
             _published = null;
         }
