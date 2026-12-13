@@ -229,6 +229,42 @@ internal sealed class SceneSpatialReference
         {Refuse();return CameraRelativeMotionReference.Unknown(result.Gaps,result.Work);}
         return result;
     }
+    // Cold adapter over the actual frame record type. The caller must
+    // supply the final folded view and native observation; this method is
+    // not wired to Publish and cannot attest that the frame was consumed.
+    internal CameraTrajectoryResult ReviewCameraTrajectory(CameraTrajectoryScope scope,CoordinatedDriveReview drive,
+        DeclaredCameraAnimation animation,RenderSnapshot.Frame frame,Vector3 finalRoot,
+        ReadOnlySpan<DeclaredObstacleMotion> motions,Span<SpatialTriangle> scratch,int budget)
+    {
+        CameraTrajectoryResult Refused()=>CameraTrajectoryReference.Unknown(CameraTrajectoryGap.Scope,drive.State.Handoff.Gaps);
+        if(!OnThread)return Refused();
+        if(!Live||scope.World!=_store.Revision||_stamp!=SceneMutationStamp.Read())
+        {Refuse();return Refused();}
+        var camera=new DbId(scope.Camera);var body=new DbId(scope.Body);
+        bool Current()=>SceneDb.Cameras.Valid(camera)&&SceneDb.Objects.Valid(body)&&
+            SceneDb.CamScene[camera.Index]==_scene&&SceneDb.CamFollow[camera.Index]==body&&
+            SceneDb.ObjScene[body.Index]==_scene&&frame.Index==RenderSnapshot.FrameSeq;
+        if(!Current()||frame.ViewCount<=0||frame.ViewCount>frame.Views.Length||frame.ViewCount>64)return Refused();
+        long cameraMark=SceneDb.Cameras.MarkClock;
+        Span<FinalCameraView> views=stackalloc FinalCameraView[frame.ViewCount];
+        for(int i=0;i<views.Length;i++)
+        {
+            ref var v=ref frame.Views[i];
+            views[i]=new(v.Scene.Value,v.Camera.Value,v.World,v.Perspective,new(v.CamPos,v.View,v.Proj));
+        }
+        var result=CameraTrajectoryReference.Review(_store,_lo,_hi,scope,drive,animation,frame.Index,finalRoot,
+            views,motions,scratch,budget);
+        if(!Live||_stamp!=SceneMutationStamp.Read()||cameraMark!=SceneDb.Cameras.MarkClock||!Current())
+        {Refuse();return Refused();}
+        if(frame.ViewCount!=views.Length)return Refused();
+        for(int i=0;i<views.Length;i++)
+        {
+            ref var v=ref frame.Views[i];
+            if(views[i]!=new FinalCameraView(v.Scene.Value,v.Camera.Value,v.World,v.Perspective,
+                new(v.CamPos,v.View,v.Proj)))return Refused();
+        }
+        return result;
+    }
     internal SpatialQuery Query(GeometryRevision revision,Vector3 lo,Vector3 hi,
         Span<SpatialTriangle> output,int budget)
     {

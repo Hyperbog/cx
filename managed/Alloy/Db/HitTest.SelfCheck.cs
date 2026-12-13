@@ -719,11 +719,15 @@ public static unsafe partial class HitTestCheck
     {
         // The picking fixture omits draw meshes; the regional owner audits
         // the entire scene. Use an isolated composed draw inventory.
-        var scene=Fixture.NewScene();
+        var scene=Fixture.NewScene();DbId camera=default;
         try
         {
             var door=Fixture.CameraWall(scene,new(600,0,1),true,HitTest.ClassDoor,false);
             Fixture.CameraWall(scene,new(604,0,1),true);
+            var body=Fixture.CameraWall(scene,new(602,0,1),true,HitTest.ClassCharacter,false);
+            camera=DbCamera.Create(default);
+            if(camera.IsNull)return Fail(log,"trajectory camera");
+            SceneDb.CamScene[camera.Index]=scene;SceneDb.CamFollow[camera.Index]=body;
             var lo=new Vector3(598,-2,-1); var hi=new Vector3(610,2,3);
             SpatialTriangle[] Capture(out GeometryGap gaps)
             {
@@ -762,6 +766,28 @@ public static unsafe partial class HitTestCheck
                 relative.FixedContacts!=0||relative.Blockers==0)return Fail(log,$"relative scene {relative}");
             if(owner.ReviewCameraRelative(observed,declared,1,2,motions.AsSpan(1),relativeScratch,65536).Kind
                 !=RelativeSweepKind.Unknown)return Fail(log,"relative missing face");
+            var key=new CoordinatedKey(1,2,3,4,44);
+            CoordinatedDriveReview drive=default;
+            if(!drive.Input(key,1,CoordinatedIntent.Active))return Fail(log,"trajectory input");
+            var frame=new RenderSnapshot.Frame { Index=RenderSnapshot.FrameSeq,ViewCount=2 };
+            frame.Views[0]=new() { Scene=scene,Camera=camera,World=true,Perspective=true,
+                CamPos=eye,View=projection.View,Proj=projection.Projection };
+            frame.Views[1]=frame.Views[0];
+            var scope=new CameraTrajectoryScope(key,1,observed,body.Value,camera.Value,
+                frame.Index,Environment.CurrentManagedThreadId,1,2);
+            var animation=declared with { Key=declared.Key with { Actor=body.Value } };
+            var combined=owner.ReviewCameraTrajectory(scope,drive,animation,frame,eye,motions,relativeScratch,65536);
+            if(combined.Kind!=CameraTrajectoryKind.ReserveContact||combined.Views!=2||
+                combined.Relative.MovingContacts<=0||combined.EnforcementEnabled)return Fail(log,$"trajectory scene {combined}");
+            frame.Views[1].Proj.M11+=.125f;
+            if(owner.ReviewCameraTrajectory(scope,drive,animation,frame,eye,motions,relativeScratch,65536).Gaps
+                !=CameraTrajectoryGap.FinalView)return Fail(log,"second world view mismatch");
+            frame.Views[1]=frame.Views[0];
+            SceneDb.CamFollow[camera.Index]=default;
+            if(owner.ReviewCameraTrajectory(scope,drive,animation,frame,eye,motions,relativeScratch,65536).Kind
+                !=CameraTrajectoryKind.Unknown)return Fail(log,"trajectory follow mismatch");
+            SceneDb.CamFollow[camera.Index]=body;
+            log.Info("EFP_CAMERA_TRAJECTORY_SCENE_PASS (real frame records, declared motion, all views and follow checked)");
             int p=SceneDb.ObjPartFirst[door.Index];
             var m=SceneDb.PartWorld[p]; m.Translation+=new Vector3(8,0,0);
             SceneDb.PartWorld[p]=m; // deliberately unmarked; recapture supplies the delta
@@ -796,7 +822,14 @@ public static unsafe partial class HitTestCheck
             log.Info("EFP_SPATIAL_UPDATE_SCENE_SELFCHECK_PASS (unmarked door recapture, replaced shard, retained geometry)");
             return true;
         }
-        finally { Fixture.Tear(); }
+        finally
+        {
+            if(SceneDb.Cameras.Valid(camera))
+            {
+                SceneDb.CamFollow[camera.Index]=default;DbCamera.Destroy(camera);
+            }
+            Fixture.Tear();
+        }
     }
 
     private static bool CameraSpatialCoverage(ExtenderLog log)
