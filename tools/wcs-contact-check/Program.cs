@@ -30,6 +30,7 @@ PhysicalSurfaceFixture.Check();
 CameraDynamicFixture.Check();
 DeclaredObstacleChordFixture.Check();
 DeclaredFiniteIntervalFixture.Check();
+DeclaredDirectionalSlideFixture.Check();
 CameraRuntimeFixture.Check();
 NativeGroundFixture.Check();
 CameraSpatialFixture.Check();
