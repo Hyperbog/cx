@@ -127,7 +127,8 @@ internal static class BodyBoxFixture
         {
             Require(BodyBoxSweep.Classify(chord,End(.75f),t)==EnvelopeContact.Clear,"disjoint times");
             Require(BodyBoxSweep.Classify(chord,End(.875f),t)==EnvelopeContact.Impact,"exact edge tangency");
-            Require(BodyBoxSweep.Classify(chord,End(1f),t)==EnvelopeContact.Impact,"overlapping times");
+            Require(BodyBoxSweep.Classify(chord,End(.9375f),t)==EnvelopeContact.Impact,"overlapping times");
+            Require(BodyBoxSweep.Classify(chord,End(1f),t)==EnvelopeContact.InitialContact,"initial edge contact");
             // Exact Y separation persists throughout, and even the slack
             // window begins after X contact ends. Clip intentionally omits
             // the near-parallel entering time (delta <= slack).
