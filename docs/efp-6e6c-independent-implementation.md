@@ -1,0 +1,20 @@
+# EFP-6E.6C — independent implementation mandate
+
+Owner decision: do not contact Beamdog, CX maintainers or other external parties. No issue, message, upstream proposal or external submission. Supersedes the maintainer-consultation route in 6E.6A/B; those documents remain historical evidence, not the development plan. Baseline 18dd7f9571f995254d80ece241c9f80e904539ea. Continue independent implementation in Hyperbog/cx main using available local game resources and build-specific executable analysis, public source/reference documentation and existing CI. Do not represent an unsupported interface as an existing API.
+
+## Revised implementation strategy
+
+Preserve qualified solver at 32a655158da8c8aa896dbd2a5d94444e4d9ae2d8, EFP-5B path mutation fence, EFP-5D and current enforcement-disabled disposition until actual ownership evidence permits change. These are engineering acceptance conditions, not a dependency on external permission. Work toward the complete first-person goal; do not silently substitute camera/body hiding, universal radii or a narrower feature as a completed wall fix.
+
+Fresh source review at baseline:
+- CameraDriveService.cs:122–130 associates keyboard path scope with actor/area and bounded drain time, not native command identity. 273–293 filters input, sends abort on first blocked transition and resumes on new clear direction. This cannot prove all residual effects retired.
+- StepGuardService.cs:183–246 pre-step single-waypoint preparation uses native sweep, can redirect then restore or permanently shorten endpoint to desired origin. 375–389 fences path mutation and restoration; 429–473 post-step native query can rewind desired and visible root. These are actual existing CX writes, not hypothetical new solver behavior. They can potentially affect arrival, path progression or apparent movement; source alone does not establish that they caused the user's specific trap.
+- GroundInputPolicy.cs:19–27 distinguishes unknown/blocked/clear and bounds legacy drain to 1500ms. Timeout is not retirement. Native query success is not pose clearance.
+
+Next work is targeted implementation feasibility, not another collision mathematics series:
+1. Audit the actual CX hook chain and native call/return ABI for keyboard prediction, path progression, recovery and correction using exact mounted executable and source. Separate native baseline behavior from CX preflight, endpoint shortening, restoration, rewind and animation effects. Establish which native state is committed before/after each candidate boundary. Prior writer census is the starting evidence; do not repeat broad scans without a specific unresolved question.
+2. Evaluate a local build-specific native prospective movement adapter and a native collision-domain approach. Prior no-go for generic setter suppression, global radius changes, trial/rewind and input-only enforcement remains. Investigate concrete narrower transaction boundaries or invariants in existing engine code; maintain original native refusal/reconciliation semantics. Any actual prototype requires a supported/refined ABI and deterministic state-preservation tests before gameplay. No external approval required, but no unverified native writes.
+3. Integrate existing qualified geometry only after a locally demonstrated movement boundary; separate body, equipment and view policy, continuous pose and dynamic obstacles. Qualify refusal/retreat, residual and reconciliation coverage and integrated cost. Use the original incident save and representative appearance variants, not indefinite synthetic iterations.
+4. Publish an isolated reversible candidate only after meaningful offline acceptance; consolidate gameplay checks for collision, movement release, combat, jumps, camera, appearance, and third-person transitions. If a candidate is blocked, document exact missing evidence and pursue alternate independent implementation rather than ask for maintainer intervention.
+
+This checkpoint changes direction and records fresh source findings only; no solver, hook, settings, binary or asset changes, no gameplay or external contact. No claim of a new native seam or solved trap.
