@@ -33,7 +33,8 @@ internal static class JumpPreview
     internal static bool CaptureKey(uint kind, uint sym, byte repeat, bool actionHeld)
     {
         if (sym != Space || !actionHeld || !CameraModes.Driving.JumpPreview.V
-            || !CameraModes.Driving.FirstPerson.V || CameraService.Mode != 2)
+            || !CameraModes.Driving.Enabled.V || !CameraModes.Driving.FirstPersonActive || CameraService.Mode != 2
+            || CameraService.NpcDialogActive || FreeCameraService.Active)
             return false;
         if (kind == KeyDown)
         {

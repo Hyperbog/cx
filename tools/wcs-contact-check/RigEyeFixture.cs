@@ -62,6 +62,31 @@ internal static class RigEyeFixture
         Expect(MathF.Abs(jump.Resolve(5, 6.2f, true, .016f) - 6.75f) < 1e-6f, "airborne root height once");
         Expect(MathF.Abs(jump.Resolve(4, 5.5f, false, .016f) - 5.75f) < 1e-6f, "landing starts continuous");
         Expect(MathF.Abs(jump.Resolve(4, 5.5f, false, .22f) - 5.5f) < 1e-6f, "landing settles");
+        var common=new JumpEyeHeight();
+        Expect(MathF.Abs(common.Resolve(4,5.75f,false,.016f)-5.75f)<1e-6f,"shared ground anchor");
+        Expect(MathF.Abs(common.Resolve(4,5.75f,true,.016f)-5.75f)<1e-6f,"native lead does not move camera ahead of body");
+        Expect(MathF.Abs(common.Resolve(4.8f,6.1f,true,.016f)-6.55f)<1e-6f,"body catchup moves eye exactly once");
+        Expect(MathF.Abs(common.Resolve(4,5.6f,false,.016f)-5.75f)<1e-6f,"landing shares root");
+        var slow=NativeAirProfile.Read(1500,3000);
+        var fast=NativeAirProfile.Read(2500,4500);
+        Expect(MathF.Abs(slow.Walk-1.5f)<1e-6f&&MathF.Abs(slow.Run-3f)<1e-6f,"native gait conversion");
+        Expect(slow.Select(true,true,false,false)==slow.Run&&slow.Select(false,true,false,true)==slow.Walk,
+            "native run priority and walk selection");
+        Expect(slow.Select(false,false,true,false)==slow.Walk&&slow.Select(false,false,false,false)==0,"back and release");
+        Expect(NativeAirProfile.Read(float.NaN,20000).Ceiling==AirMomentumMotor.MaxSpeed,"invalid rate fallback");
+        var who=new AirMovementIdentity(1,2,3,4,5);
+        var intent=new AirDriveIntent(who,100,Vector2.UnitX,slow.Walk);
+        Expect(intent.Current(who,101)&&!intent.Current(who with {AreaId=6},101)&&
+            !intent.Current(who,350)&&!intent.Current(who,99),"air input scope and expiry");
+        var slowMotor=new AirMomentumMotor();var fastMotor=new AirMomentumMotor();
+        slowMotor.Launch(Vector2.Zero,Vector2.UnitX*8,slow.Ceiling);
+        fastMotor.Launch(Vector2.Zero,Vector2.Zero,fast.Ceiling);
+        Expect(MathF.Abs(slowMotor.Velocity.Length()-slow.Ceiling)<1e-5f,"carry capped to native gait");
+        for(int i=0;i<40;i++){slowMotor.Step(.025f,Vector2.UnitX,slow.Walk);fastMotor.Step(.025f,Vector2.UnitX,fast.Run);}
+        Expect(MathF.Abs(slowMotor.Velocity.X-slow.Walk)<1e-5f&&MathF.Abs(fastMotor.Velocity.X-fast.Run)<1e-5f,
+            "air target follows selected native gait");
+        slowMotor.Resolve(slowMotor.Position-Vector2.UnitX*.1f);
+        Expect(slowMotor.Velocity.X==0,"native obstruction stops blocked component");
         Console.WriteLine($"EFP_RIG_EYE_SELFCHECK_PASS ({checks} assertions)");
     }
 }

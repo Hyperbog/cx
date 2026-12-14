@@ -40,6 +40,7 @@ internal static unsafe class JumpPositionService
     private static readonly AirMomentumMotor _air = new();
     private static Vector2 _lastGroundXY, _groundVelocity;
     private static bool _haveGroundSample;
+    private static AirMovementIdentity _groundOwner,_flightOwner;
     private static int _airSteerFrames, _airBlockedSteps, _walkAtLaunch;
     private static bool _airBlockReported;
     // J3: previous accepted native ground proxy, not our airborne write.
@@ -147,19 +148,23 @@ internal static unsafe class JumpPositionService
         JumpTimingTrace.Mark("raw_dt", x: dt, y: _airborne ? 1 : 0, z: _airTime);
         IntPtr module = CameraService.Module();
         IntPtr player = CameraService.PlayerCreature();
-        if (_airborne && (_module != module || _creature != player))
+        var owner=CameraDriveService.AirIdentity(module,player);
+        if(_groundOwner!=owner){_groundOwner=owner;_haveGroundSample=false;_groundVelocity=Vector2.Zero;}
+        if (_airborne && (!owner.Valid||_flightOwner!=owner))
         {
             // Do not restore the old area's elevation into a new area.
             _airborne = false;
             JumpPreview.Reset();
         }
-        bool allowed = worldCameraActive && module != IntPtr.Zero && player != IntPtr.Zero
-            && CameraModes.Driving.JumpPreview.V && CameraModes.Driving.FirstPerson.V
+        bool allowed = worldCameraActive && owner.Valid
+            && CameraModes.Driving.Enabled.V && CameraModes.Driving.JumpPreview.V && CameraModes.Driving.FirstPersonActive
+            && !CameraService.NpcDialogActive
             && CameraService.Mode == 2 && MouseLookService.ActionHeld
             && !FreeCameraService.Active;
         if (!allowed)
         {
             JumpTimingTrace.Mark("gate_closed");
+            _haveGroundSample=false;_groundVelocity=Vector2.Zero;
             if (_airborne && player == _creature && module == _module)
                 Land(player, restore: true);
             JumpPreview.Reset();
@@ -205,10 +210,14 @@ internal static unsafe class JumpPositionService
             _airTime = 0f;
             _expectedZ = current.Z;
             _velocity = Impulse;
+            var c=new CNWCCreature(player);
+            var profile=NativeAirProfile.Read(c.WalkRate,c.RunRate);
+            var input=CameraDriveService.ReadAirIntent(owner);
             Vector2 carry = _groundVelocity;
-            if (carry.LengthSquared() < 0.09f && CameraDriveService.AirWish.LengthSquared() > 0.1f)
-                carry = CameraDriveService.AirWish * 2.6f;
-            _air.Launch(new Vector2(current.X, current.Y), carry);
+            if (carry.LengthSquared() < 0.09f && input.Wish.LengthSquared() > 0.1f)
+                carry = input.Wish * input.Speed;
+            _air.Launch(new Vector2(current.X, current.Y), carry,profile.Ceiling);
+            _flightOwner=owner;
             _haveGroundSample = false;
             _walkAtLaunch = _walkReapplies;
             _airBlockReported = false;
@@ -289,14 +298,15 @@ internal static unsafe class JumpPositionService
         // AirMomentumMotor has its own 40 ms ceiling. Divide the entire
         // interval into bounded collision-tested segments instead of silently
         // losing horizontal time. Keep one native position write per tick.
-        Vector2 wish = CameraDriveService.AirWish;
+        var airInput=CameraDriveService.ReadAirIntent(owner);
+        Vector2 wish = airInput.Wish;
         if (wish.LengthSquared() > 0.01f) _airSteerFrames++;
         int slices = JumpBallistics.HorizontalSlices(dt);
         float subDt = dt / slices;
         for (int i = 0; i < slices; i++)
         {
             Vector2 previous = _air.Position;
-            Vector2 proposed = _air.Step(subDt, wish);
+            Vector2 proposed = _air.Step(subDt, wish,airInput.Speed);
             Vector2 accepted = ConstrainHorizontal(player, module, previous, proposed);
             if (Vector2.DistanceSquared(proposed, accepted) > 1e-6f)
             {
@@ -369,14 +379,28 @@ internal static unsafe class JumpPositionService
         // This API is already used by StepGuardService to restore the player's
         // model after rejecting a movement step. Both the native creature and
         // its desired movement point are updated in this local experiment.
+        var owner=CameraDriveService.AirIdentity(CameraService.Module(),player);
+        if(!owner.Valid||owner!=_flightOwner||!Finite(target))
+        {_airborne=false;_haveGroundSample=false;JumpPreview.Reset();return;}
         var c = new CNWCCreature(player);
         Vec3 n = new() { X = target.X, Y = target.Y, Z = target.Z };
         if (JumpTimingTrace.Active) ObservePosition("write_before", player, target);
         c.SetPosition(VectorArg.Of(&n));
+        if(CameraDriveService.AirIdentity(CameraService.Module(),player)!=owner)
+        {
+            _airborne=false;_haveGroundSample=false;JumpPreview.Reset();return;
+        }
+        var accepted=new CNWCObject(player).Position;
+        if(!Finite(accepted)||Vector3.DistanceSquared(accepted,target)>.0001f)
+        {
+            _airborne=false;_haveGroundSample=false;JumpPreview.Reset();_aborts++;
+            Trace("native_jump_write_refused",accepted);return;
+        }
         ref Vector3 desired = ref c.DesiredPos;
-        desired = target;
-        _expectedZ = target.Z;
-        try { JumpPresentationSync.AfterWrite(player, target); }
+        desired = accepted;
+        _expectedZ = accepted.Z;
+        _air.Resolve(new(accepted.X,accepted.Y));
+        try { JumpPresentationSync.AfterWrite(player, accepted); }
         catch (Exception ex)
         {
             // Presentation must never cancel physical flight on a managed fault.
@@ -399,7 +423,7 @@ internal static unsafe class JumpPositionService
 
     internal static Vector3? BeforeWalk(IntPtr creature)
     {
-        if (!AirborneFor(creature) || CameraService.Module() != _module) return null;
+        if (!AirborneFor(creature) || CameraDriveService.AirIdentity(CameraService.Module(),creature)!=_flightOwner) return null;
         _terrainLocalBefore = false;
         Vector3 before = new CNWCObject(creature).Position;
         if (!Finite(before)) return null;
@@ -449,8 +473,9 @@ internal static unsafe class JumpPositionService
     // This method does not integrate gravity or consume input.
     internal static void AfterWalk(IntPtr creature, Vector3? before, bool guardRefused)
     {
-        if (!_airborne || creature == IntPtr.Zero || creature != _creature ||
-            CameraService.Module() != _module) return;
+        if (!_airborne || creature == IntPtr.Zero || creature != _creature) return;
+        if(CameraDriveService.AirIdentity(CameraService.Module(),creature)!=_flightOwner)
+        {_airborne=false;_haveGroundSample=false;JumpPreview.Reset();return;}
         Vector3 actual = new CNWCObject(creature).Position;
         if (!Finite(actual)) return;
         JumpTimingTrace.Mark("walk_native", actual, new Vector3(_air.Position.X, _air.Position.Y, _expectedZ),

@@ -2,7 +2,7 @@ using System;
 
 namespace CX.Services.Camera;
 
-/// <summary>Tracks eye height above the actor through a first-person jump.</summary>
+/// <summary>Tracks eye height above the shared rendered placement through a first-person jump.</summary>
 internal struct JumpEyeHeight
 {
     private const float LandingBlendSeconds = 0.22f;
@@ -12,9 +12,9 @@ internal struct JumpEyeHeight
 
     internal void Reset() => this = default;
 
-    internal float Resolve(float actorZ, float liveEyeZ, bool airborne, float dt)
+    internal float Resolve(float sharedRootZ, float liveEyeZ, bool airborne, float dt)
     {
-        float liveHeight = liveEyeZ - actorZ;
+        float liveHeight = liveEyeZ - sharedRootZ;
         if (!float.IsFinite(liveHeight))
         {
             Reset();
@@ -27,13 +27,13 @@ internal struct JumpEyeHeight
             _hasHeight = true;
         }
 
-        // Airborne translation comes from the actor. Walking pose can continue
+        // Airborne translation comes from the same world placement as the body. Walking pose can continue
         // on the rig in flight, including a dip that would hide the launch.
         if (airborne)
         {
             _wasAirborne = true;
             _landingRemaining = 0f;
-            return actorZ + _height;
+            return sharedRootZ + _height;
         }
 
         if (_wasAirborne)
@@ -41,7 +41,7 @@ internal struct JumpEyeHeight
             _wasAirborne = false;
             _landingStart = _height;
             _landingRemaining = LandingBlendSeconds;
-            return actorZ + _height;
+            return sharedRootZ + _height;
         }
 
         if (_landingRemaining > 0f)
@@ -53,7 +53,7 @@ internal struct JumpEyeHeight
                 float t = 1f - _landingRemaining / LandingBlendSeconds;
                 float blend = t * t * (3f - 2f * t);
                 _height = _landingStart + (liveHeight - _landingStart) * blend;
-                return actorZ + _height;
+                return sharedRootZ + _height;
             }
         }
 

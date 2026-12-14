@@ -464,11 +464,11 @@ public sealed unsafe class CameraService : IExtenderService
             // The free camera owns the pose; the frame it lets go is a weld (snap + cut) like any gate's.
             // _fovWritten is kept: Leave() puts the entry angle back, which is the layer's last write or nothing.
             FreeCameraService.Frame(c, g, dt);
-            if (FreeCameraService.Active) { if (DrivingEyeEvaluator.HasOwner) DrivingEyeEvaluator.ResetAnimatedEye(); _welded = true; _wantNoCollision = true; _offsetOn = false; return; }
+            if (FreeCameraService.Active) { DrivingEyeEvaluator.ResetJumpEye(); if (DrivingEyeEvaluator.HasOwner) DrivingEyeEvaluator.ResetAnimatedEye(); _welded = true; _wantNoCollision = true; _offsetOn = false; return; }
         }
         if (g != Gate.Active)
         {
-            if (g != Gate.NotWorldCamera) { JumpPreview.Reset(); if (DrivingEyeEvaluator.HasOwner) DrivingEyeEvaluator.ResetAnimatedEye(); }
+            if (g != Gate.NotWorldCamera) { JumpPreview.Reset(); DrivingEyeEvaluator.ResetJumpEye(); if (DrivingEyeEvaluator.HasOwner) DrivingEyeEvaluator.ResetAnimatedEye(); }
             // Off is enterable by the free camera: the seed it reads (Rendered) must be the engine's pose, not a stale lag.
             if (g == Gate.Off) { RestoreFov(c); _sYaw = _yaw; _outPitch = _pitch; }
             _welded = true; _offsetOn = _wantNoCollision = false; _yawWatch.Prev = float.NaN; return;
@@ -528,12 +528,17 @@ public sealed unsafe class CameraService : IExtenderService
                 back = len > 1e-4f ? back / len : Vector3.UnitY;
                 // Dock to the visible model root, rather than a potentially
                 // stale creature prediction inside the camera's own update.
+                Vector3 actor = new CNWCObject(player).Position;
                 Vector3 feet = PlayerModelAnchor(player);
+                if(mode==2&&!fpDialog)
+                {
+                    try { if(JumpPresentationSync.TryCameraAnchor(player,actor,out var shared))feet=shared; }
+                    catch(Exception) { /* Retain the existing native model anchor. */ }
+                }
                 Vector3 eye = feet + Vector3.UnitZ * m.EyeHeight.V
                               - back * m.EyeForward.V;
                 FirstPersonVisibility.Publish(player);
-                Vector3 actor = new CNWCObject(player).Position;
-                Vector3 fallback = actor + Vector3.UnitZ * m.EyeHeight.V;
+                Vector3 fallback = (mode==2&&!fpDialog?feet:actor) + Vector3.UnitZ * m.EyeHeight.V;
                 bool airborne = false;
                 bool tracked = false;
                 EyeReview review = default;
@@ -549,7 +554,7 @@ public sealed unsafe class CameraService : IExtenderService
                         catch (Exception) { /* Observation only. */ }
                     }
                     DesiredDrivingEye desired = DrivingEyeEvaluator.Evaluate(cam, player, dt,
-                        fpDialog, actor, eye, fallback, q, airborne);
+                        fpDialog, actor, feet, eye, fallback, q, airborne);
                     eye = desired.Pose.Position;
                     q = desired.Pose.Rotation;
                     tracked = desired.Tracked;

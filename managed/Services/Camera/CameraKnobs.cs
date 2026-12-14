@@ -33,6 +33,7 @@ internal static class CameraKnobs
 #endif
 #if CX_CAMERA_MOTION_REVIEW
         _ = CX.Services.WorldCollision.EmbeddedHostDriveTrace.QueueReviewGroup;
+        _ = CX.Services.WorldCollision.EmbeddedHostDriveTrace.ReleaseMovementGroup;
 #endif
     }
 
@@ -51,6 +52,13 @@ internal static class CameraKnobs
         check.Expect(spatial==CX.Services.WorldCollision.RuntimeSpatialSample.SpatialReview&&
             spatial is { Default:false, Tier:Tier.ChatOnly, Effect:Effect.Restart },
             "spatial review is a default-off restart diagnostic");
+#endif
+#if CX_CAMERA_MOTION_REVIEW
+        check.Expect(KnobGroup.Find("efpmove.hoststop")==CX.Services.WorldCollision.EmbeddedHostDriveTrace.ReleaseStop&&
+            KnobGroup.Find("efpmove.wallstop")==CX.Services.WorldCollision.EmbeddedHostDriveTrace.ReleaseWallStop&&
+            !CX.Services.WorldCollision.EmbeddedHostDriveTrace.ReleaseStop.Default&&
+            !CX.Services.WorldCollision.EmbeddedHostDriveTrace.ReleaseWallStop.Default,
+            "experimental movement settings are registered and default off");
 #endif
         string[] order = { "chase", "topdown", "driving", "free", "tabtarget" };
         int at = -1;

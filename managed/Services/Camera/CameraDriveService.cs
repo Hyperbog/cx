@@ -77,6 +77,18 @@ public sealed unsafe class CameraDriveService : IExtenderService
     // Captured from the real drive-key path before the engine predicts movement.
     // Read by airborne physics, even when the native walkmesh refuses to move.
     internal static Vector2 AirWish { get; private set; }
+    private static AirDriveIntent _airIntent;
+    internal static AirMovementIdentity AirIdentity(IntPtr module,IntPtr player)
+    {
+        if(module==IntPtr.Zero||player==IntPtr.Zero||CameraService.Module()!=module||
+            CameraService.PlayerCreature()!=player)return default;
+        var area=new CNWCModule(module).CurrentArea;
+        var actor=new CNWCObject(player);
+        return !area.IsNull&&actor.AreaPtr==area.Ptr?
+            new(module,player,area.Ptr,actor.Id,area.Id):default;
+    }
+    internal static AirDriveIntent ReadAirIntent(AirMovementIdentity owner)
+        =>_airIntent.Current(owner,Environment.TickCount64)?_airIntent:default;
 
     private static Why _why = Why.Idle;
     private static int _sentTenths = -1, _tenths;
@@ -200,6 +212,8 @@ public sealed unsafe class CameraDriveService : IExtenderService
             _probeOk = EngineLayout.Probe("CClientExoAppInternal", app, _log);
             _log?.Info(_probeOk ? "CameraDrive: first UpdateDriveMode -- hook is LIVE" : "CameraDrive: layout probe failed -- engine drive untouched");
         }
+        _airIntent=default;
+        AirWish=Vector2.Zero;
         var a = new CClientExoAppInternal(app);
         Span<int> keys = a.DriveKeys;
         D2ObserveInput(a); // observer only, before the existing manual/native abort paths
@@ -376,6 +390,14 @@ public sealed unsafe class CameraDriveService : IExtenderService
             keys[Fwd] = shift ? 1 : 0;
             walk = shift ? 0 : 1;
         }
+        if(firstPersonStrafe&&AirWish.LengthSquared()>1e-6f)
+        {
+            var owner=AirIdentity(CameraService.Module(),cre);
+            var profile=NativeAirProfile.Read(creature.WalkRate,creature.RunRate);
+            float speed=profile.Select(keys[Fwd]!=0,walk!=0,keys[Back]!=0,
+                keys[StrafeL]!=0||keys[StrafeR]!=0);
+            if(owner.Valid&&speed>0f)_airIntent=new(owner,now,AirWish,speed);
+        }
         try { Step(app,a,legacyInput:legacyInput); }
         finally
         {
@@ -384,7 +406,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
             if(CurrentDriveApp(app,a))
             {walk=w0;keys[0]=k0;keys[1]=k1;keys[2]=k2;keys[3]=k3;keys[4]=k4;keys[5]=k5;}
         }
-        if(!CurrentDriveApp(app,a)){M11Reset();_active=false;Held=false;return;}
+        if(!CurrentDriveApp(app,a)){_airIntent=default;AirWish=Vector2.Zero;M11Reset();_active=false;Held=false;return;}
         if (a.DriveLastSend != sendBefore) { _sentTenths = tenths; _lastSendTick = now; _sends++; }
         _active = true; _engineAborts = engineKey;
     }

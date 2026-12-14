@@ -23,7 +23,7 @@ internal static class JumpPresentationSync
     private static bool Resolve(IntPtr player, out DbId obj, out nint shell, out int root)
     {
         obj = default; shell = 0; root = -1;
-        if (!PoseRig.Db || player == IntPtr.Zero) return false;
+        if (!PoseRig.Db || player == IntPtr.Zero || CameraService.PlayerCreature()!=player) return false;
         IntPtr body = PoseService.GobOf(player);
         if (body == IntPtr.Zero) return false;
         shell = Facade.GobBlock(body);
@@ -31,7 +31,9 @@ internal static class JumpPresentationSync
         obj = Facade.ObjectId(body);
         if (!SceneDb.Objects.Valid(obj) || Facade.ObjectShell(obj) != shell) return false;
         int i = obj.Index;
-        if (!SceneDb.ObjAttachTo[i].IsNull || SceneDb.ObjPartCount[i] <= 0) return false;
+        var scene=SceneDb.ObjScene[i];
+        if (!SceneDb.Scenes.Valid(scene)||!SceneDb.SceneIsWorld[scene.Index]||scene!=DbScene.World()||
+            !SceneDb.ObjAttachTo[i].IsNull || SceneDb.ObjPartCount[i] <= 0) return false;
         root = SceneDb.ObjPartFirst[i];
         return (uint)root < (uint)SceneDb.MaxParts && SceneDb.Parts.LiveAt(root)
             && SceneDb.PartObj[root].Value == obj.Value;
@@ -59,18 +61,42 @@ internal static class JumpPresentationSync
             JumpTimingTrace.Mark("sync_refuse", actor, shellPos, target);
             return;
         }
-        if (SceneDb.ObjPos[obj.Index] != shellPos)
-        {
-            // The validated native shell already carries this position. Mirror
-            // it once, without reissuing a native setter or modifying rotation.
-            SceneDb.ObjPos[obj.Index] = shellPos;
-            SceneDb.Touch(obj, Dirty.Xform);
-            JumpTimingTrace.Mark("sync_mirror", actor, shellPos);
-        }
-        // Existing CX compose path propagates object placement to its parts
-        // and attached children; it does not run the animation queue again.
-        _ = DbAnim.ObjectWorld(obj);
+        Compose(obj,shellPos);
+
         Record("sync_after", obj, root, actor, shellPos);
+    }
+
+
+    private static void Compose(DbId obj,Vector3 shellPos)
+    {
+        if(SceneDb.ObjPos[obj.Index]!=shellPos)
+        {
+            SceneDb.ObjPos[obj.Index]=shellPos;
+            SceneDb.Touch(obj,Dirty.Xform);
+        }
+        _=DbAnim.ObjectWorld(obj);
+    }
+
+    // The camera uses the same composed world placement as the visible body.
+    // Retry only an already accepted shell placement; never advance a second
+    // physics/animation clock, write a shell position or predict actor motion.
+    internal static bool TryCameraAnchor(IntPtr player,Vector3 actor,out Vector3 anchor)
+    {
+        anchor=default;
+        if(!Resolve(player,out DbId obj,out nint shell,out int root))return false;
+        Vector3 shellPos=Facade.ShellPos(shell);
+        if(!Finite(actor)||!Finite(shellPos)||!Finite(SceneDb.ObjPos[obj.Index]))return false;
+        if(JumpPositionService.AirborneFor(player)&&Near(actor,shellPos))Compose(obj,shellPos);
+        else _=DbAnim.ObjectWorld(obj);
+        if(!Resolve(player,out var current,out var currentShell,out var currentRoot)||
+            current!=obj||currentShell!=shell||currentRoot!=root||
+            new CNWCObject(player).Position!=actor)return false;
+        var composed=SceneDb.ObjWorld[obj.Index].Translation;
+        if(!Finite(composed)||Vector3.DistanceSquared(composed,actor)>4f)return false;
+        anchor=composed;
+        if(JumpTimingTrace.Active)Record(Near(actor,composed)?"shared_anchor":"shared_anchor_model_lag",
+            obj,root,actor,shellPos);
+        return true;
     }
 
     // Observer at the subsequent world-camera solve. Deliberately does not

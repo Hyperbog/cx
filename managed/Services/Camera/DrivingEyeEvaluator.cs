@@ -24,7 +24,7 @@ internal static class DrivingEyeEvaluator
         _jumpEyeOwner = default;
     }
 
-    private static void SetJumpEyeHeight(IntPtr camera, IntPtr player, float actorZ,
+    private static void SetJumpEyeHeight(IntPtr camera, IntPtr player, float sharedRootZ,
                                          bool airborne, float dt, ref Vector3 eye)
     {
         IntPtr module = CameraService.Module();
@@ -40,7 +40,7 @@ internal static class DrivingEyeEvaluator
             _jumpEyeHeight.Reset();
             _jumpEyeOwner = owner;
         }
-        eye.Z = _jumpEyeHeight.Resolve(actorZ, eye.Z, airborne, dt);
+        eye.Z = _jumpEyeHeight.Resolve(sharedRootZ, eye.Z, airborne, dt);
     }
 
     internal static void ResetAnimatedEye()
@@ -99,11 +99,12 @@ internal static class DrivingEyeEvaluator
     }
 
     internal static DesiredDrivingEye Evaluate(IntPtr camera, IntPtr player, float dt,
-        bool dialog, Vector3 actor, Vector3 dock, Vector3 fallback, Quaternion aim, bool airborne)
+        bool dialog, Vector3 actor, Vector3 sharedRoot, Vector3 dock, Vector3 fallback, Quaternion aim, bool airborne)
     {
         var fallbackPose = new FirstPersonEyePose(fallback, aim);
         bool tracked = RestoreAnimatedEye(player, dt, dialog, fallback, ref dock, ref aim);
-        if (!dialog) SetJumpEyeHeight(camera, player, actor.Z, airborne, dt, ref dock);
+        if (!dialog) SetJumpEyeHeight(camera, player, sharedRoot.Z, airborne, dt, ref dock);
+        else ResetJumpEye();
         var desired = new FirstPersonEyePose(dock, aim);
         EyeRunEvidence runs = EyeRunEvidence.Unavailable;
         if (PoseRig.Db && player != IntPtr.Zero)
