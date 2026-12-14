@@ -31,6 +31,7 @@ CameraDynamicFixture.Check();
 DeclaredObstacleChordFixture.Check();
 DeclaredFiniteIntervalFixture.Check();
 DeclaredDirectionalSlideFixture.Check();
+DeclaredOverlapRecoveryFixture.Check();
 CameraRuntimeFixture.Check();
 NativeGroundFixture.Check();
 CameraSpatialFixture.Check();

@@ -27,7 +27,7 @@ internal static class DeclaredDirectionalSlideReference
         ((double)to.X-from.X)*((double)target.X-root.X)+((double)to.Y-from.Y)*((double)target.Y-root.Y);
     private static float Lower(double x){float f=(float)x;return f>x?MathF.BitDecrement(f):f;}
     private static float Upper(double x){float f=(float)x;return f<x?MathF.BitIncrement(f):f;}
-    private static SampleBodyBox Shift(SampleBodyBox box,Vector3 root,Vector3 at)
+    internal static SampleBodyBox Shift(SampleBodyBox box,Vector3 root,Vector3 at)
     {
         Vector3 lo=box.Lo,hi=box.Hi;
         for(int j=0;j<2;j++)

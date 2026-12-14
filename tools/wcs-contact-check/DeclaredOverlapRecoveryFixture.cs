@@ -1,0 +1,62 @@
+using System;
+using System.Numerics;
+using CX.Services.WorldCollision;
+
+internal static class DeclaredOverlapRecoveryFixture
+{
+    internal static void Check()
+    {
+        int n=0;
+        void Expect(bool ok,string why){n++;if(!ok)throw new InvalidOperationException("Overlap recovery: "+why);}
+        var scope=new DeclaredFiniteScope(new(73,8,1),3,10,20);
+        Vector3 root=new(0,.125f,1);
+        var box=new SampleBodyBox(root-new Vector3(.25f),root+new Vector3(.25f),true);
+        var body=new DeclaredFinitePart(scope,1,3,FinitePartRole.Body,box,box,0);
+        DeclaredFiniteFace Face(uint id,MotionTriangle t)=>new(scope,id,99,FiniteFaceRole.BarrierCandidate,t,t,0);
+        var wall=Face(1,new(new(-5,0,-2),new(5,0,-2),new(0,0,5)));
+        var side=Face(2,new(new(0,-5,-2),new(0,5,-2),new(0,0,5)));
+        var witness=new DeclaredClearWitness(scope,root+new Vector3(1,1,0));
+        DeclaredRecoveryResult Run(Vector3 d,DeclaredFiniteFace[]? fs=null,DeclaredFinitePart[]? ps=null,int budget=10000)
+            =>DeclaredOverlapRecoveryReference.Review(scope,root,root+d,witness,ps??new[]{body},fs??new[]{wall},0,budget);
+        var r=Run(new(0,.0625f,0));
+        Expect(r.Kind==DeclaredRecoveryKind.FiniteRelief&&r.End==root+new Vector3(0,.0625f,0)&&
+            r.Initial==1&&r.Remaining==1&&r.Improving==1,"partial outward");
+        r=Run(Vector3.UnitY);
+        Expect(r.Kind==DeclaredRecoveryKind.FiniteRelief&&r.Remaining==0&&r.Gaps!=0,"complete candidate clearance");
+        Expect(Run(-Vector3.UnitY).Kind==DeclaredRecoveryKind.Inward,"deeper");
+        Expect(Run(Vector3.UnitX).Kind==DeclaredRecoveryKind.Tangent,"tangent not escape");
+        r=Run(new(.3f,.5f,0));
+        Expect(r.Kind==DeclaredRecoveryKind.PlaneRelief&&r.End==root,"plane improvement not finite proof");
+        r=Run(new(1,1,0),new[]{wall,side});
+        Expect(r.Kind==DeclaredRecoveryKind.PlaneRelief&&r.Improving==2&&r.End==root,"diagonal corner not finite proof");
+        Expect(Run(new(-1,1,0),new[]{wall,side}).Kind==DeclaredRecoveryKind.Inward,"opposed corner");
+        var edge=Face(1,new(new(-.2f,0,0),new(.1f,0,0),new(.1f,0,2)));
+        Expect(Run(new(.2f,.1f,0),new[]{edge}).Kind==DeclaredRecoveryKind.FiniteRelief,"toward finite edge with no new points");
+        var second=Face(2,new(new(-5,.75f,-2),new(5,.75f,-2),new(0,.75f,5)));
+        Expect(Run(Vector3.UnitY,new[]{wall,second}).Kind==DeclaredRecoveryKind.NewContact,"new barrier");
+        var behind=new SampleBodyBox(new(-.1f,-.6f,.9f),new(.1f,-.4f,1.1f),true);
+        var otherBody=body with { Id=2,Start=behind,End=behind };
+        Expect(Run(Vector3.UnitY,ps:new[]{body,otherBody}).Kind==DeclaredRecoveryKind.NewContact,"new part contact same face");
+        var far=Face(1,new(new(-5,-2,-2),new(5,-2,-2),new(0,-2,5)));
+        Expect(Run(Vector3.UnitY,new[]{far}).Kind==DeclaredRecoveryKind.NoInitialContact,"no initial");
+        var floor=Face(2,new(new(-5,-5,.75f),new(5,-5,.75f),new(0,5,.75f))) with {Role=FiniteFaceRole.SupportCandidate};
+        r=Run(Vector3.UnitY,new[]{wall,floor});
+        Expect(r.Kind==DeclaredRecoveryKind.FiniteRelief&&(r.OtherContacts&FiniteContactRole.BodySupport)!=0,"support separately reported");
+        var item=body with {Id=2,Owner=4,Role=FinitePartRole.Equipment};
+        Expect((Run(Vector3.UnitY,ps:new[]{body,item}).OtherContacts&FiniteContactRole.EquipmentBarrier)!=0,"equipment reported");
+        DeclaredRecoveryResult With(DeclaredClearWitness? w)=>DeclaredOverlapRecoveryReference.Review(scope,root,root+Vector3.UnitY,w,new[]{body},new[]{wall},0,10000);
+        Expect(With(null).Kind==DeclaredRecoveryKind.Unknown,"missing witness");
+        Expect(With(witness with {Root=root}).Kind==DeclaredRecoveryKind.Unknown,"overlapping witness");
+        Expect(With(witness with {Scope=scope with {To=21}}).Kind==DeclaredRecoveryKind.Unknown,"stale witness");
+        Expect(Run(Vector3.UnitY,ps:new[]{body with {VertexReserve=.1}}).Kind==DeclaredRecoveryKind.Unknown,"animated pose");
+        Expect(Run(Vector3.UnitY,new[]{wall with {VertexReserve=.1}}).Kind==DeclaredRecoveryKind.Unknown,"moving obstacle");
+        var diagonal=Face(1,new(new(-5,-5,-2),new(5,5,-2),new(0,0,5)));
+        Expect(Run(Vector3.UnitY,new[]{diagonal}).Kind==DeclaredRecoveryKind.Unknown,"noncoordinate contact");
+        Expect(Run(Vector3.UnitZ).Kind==DeclaredRecoveryKind.Unknown,"vertical request");
+        Expect(Run(Vector3.UnitY,budget:1).Kind==DeclaredRecoveryKind.Unknown,"budget");
+        Expect(Run(Vector3.UnitY,ps:new[]{body,body}).Kind==DeclaredRecoveryKind.Unknown,"duplicate part");
+        r=Run(Vector3.UnitY,new[]{wall,side with {Id=2,Scope=scope with {To=22}}});
+        Expect(r.Kind==DeclaredRecoveryKind.Unknown&&r.End==root&&r.Initial==0,"no partial verdict");
+        Console.WriteLine($"EFP_DECLARED_OVERLAP_RECOVERY_PASS ({n} assertions, fixed declared geometry only)");
+    }
+}
