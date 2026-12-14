@@ -87,6 +87,30 @@ internal static class RigEyeFixture
             "air target follows selected native gait");
         slowMotor.Resolve(slowMotor.Position-Vector2.UnitX*.1f);
         Expect(slowMotor.Velocity.X==0,"native obstruction stops blocked component");
+        var human=new CbmsProfile(6,10,10,10,0,0,1);
+        var dwarf=human with {Race=0};
+        var strong=human with {Str=18,Dex=16,Con=14};
+        var monk=human with {Monk=12,Levels=12};
+        var barb=human with {Barbarian=1};
+        Expect(human.Valid&&human.GroundScale(false)==1&&human.GroundScale(true)==1&&human.JumpImpulse==5,
+            "neutral CBMS");
+        Expect(MathF.Abs(dwarf.ApplyRate(2000,false)-2000f*2/3)<.001f&&dwarf.JumpImpulse<human.JumpImpulse,"race profile");
+        Expect(strong.ApplyRate(4000,true)>4000&&strong.ApplyRate(2000,false)>2000&&strong.JumpImpulse>5,"physical ability profile");
+        Expect(monk.GroundScale(true)==1&&barb.GroundScale(true)==1&&monk.JumpImpulse>barb.JumpImpulse&&barb.JumpImpulse>5,
+            "preserve native ground class bonus, deterministic jump training");
+        Expect(human.ApplyRate(0,true)==0&&float.IsNaN(human.ApplyRate(float.NaN,true)),"native immobility and invalid rate preserved");
+        Expect((human with {Race=99}).GroundScale(true)==1&&(human with {Str=0}).JumpImpulse==5,"unsupported profile native fallback");
+        Span<byte> stats=stackalloc byte[CbmsProfile.StatsBytes];stats.Clear();
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(stats[0x30..],123);
+        stats[0xd8]=2;stats[0x25c]=0;stats[0x25d]=2;
+        stats[0x25c+0x188]=5;stats[0x25d+0x188]=3;
+        stats[0xd20]=6;stats[0xd38]=18;stats[0xd3a]=14;stats[0xd3c]=16;
+        Expect(CbmsProfile.TryDecode(stats,123,out var decoded)&&decoded==new CbmsProfile(6,18,14,16,2,3,5),"base stat and multiclass decode");
+        Expect(!CbmsProfile.TryDecode(stats,124,out _)&&!CbmsProfile.TryDecode(stats[..100],123,out _),"invalid owner and truncated copy");
+        stats[0x25c+0x188]=0;
+        Expect(!CbmsProfile.TryDecode(stats,123,out _),"duplicate class");
+        stats[0xd8]=9;
+        Expect(!CbmsProfile.TryDecode(stats,123,out _),"unsupported class count");
         Console.WriteLine($"EFP_RIG_EYE_SELFCHECK_PASS ({checks} assertions)");
     }
 }

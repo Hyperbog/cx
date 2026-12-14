@@ -100,6 +100,7 @@ internal static unsafe class JumpPositionService
     private const float Impulse = 5f;
     private const float Gravity = 13.5f;
     private const float MaximumRise = 1.15f;
+    private static float _flightImpulse=Impulse,_flightRiseLimit=MaximumRise;
     // The engine's native WalkUpdateLocation normally projects back to walkable
     // ground before JumpWalkBridge restores jump height. Refuse a sudden large
     // ground step instead of treating it as a valid platform or teleport.
@@ -209,7 +210,12 @@ internal static unsafe class JumpPositionService
             _rise = 0f;
             _airTime = 0f;
             _expectedZ = current.Z;
-            _velocity = Impulse;
+            _flightImpulse=Impulse;_flightRiseLimit=MaximumRise;
+#if CX_CAMERA_MOTION_REVIEW
+            if(CX.Services.WorldCollision.EmbeddedHostDriveTrace.TryCbmsJump(owner,out var cbms))
+            {_flightImpulse=cbms.JumpImpulse;_flightRiseLimit=cbms.JumpRiseLimit;}
+#endif
+            _velocity = _flightImpulse;
             var c=new CNWCCreature(player);
             var profile=NativeAirProfile.Read(c.WalkRate,c.RunRate);
             var input=CameraDriveService.ReadAirIntent(owner);
@@ -262,8 +268,8 @@ internal static unsafe class JumpPositionService
         // ground sample. A downhill jump may continue past the takeoff height.
         if (dt <= 0f) return;
         _airTime += dt;
-        float next = JumpBallistics.Height(_airTime, Impulse, Gravity);
-        _velocity = JumpBallistics.Velocity(_airTime, Impulse, Gravity);
+        float next = JumpBallistics.Height(_airTime, _flightImpulse, Gravity);
+        _velocity = JumpBallistics.Velocity(_airTime, _flightImpulse, Gravity);
         if (_airTime > MaxWorldFlightSeconds || next < -MaxWorldDrop)
         {
             // No verified nearby ground contact: stop the local jump edits
@@ -274,7 +280,7 @@ internal static unsafe class JumpPositionService
             JumpPreview.Reset();
             return;
         }
-        _rise = MathF.Min(next, MaximumRise); // Intentionally allows negative rise.
+        _rise = MathF.Min(next, _flightRiseLimit); // Intentionally allows negative rise.
         float flightZ = _floor + _rise;
         if (flightZ < _groundZ - GroundContactSlop)
         {

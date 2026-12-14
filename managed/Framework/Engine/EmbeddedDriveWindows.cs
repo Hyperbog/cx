@@ -81,6 +81,28 @@ internal static unsafe class EmbeddedDriveWindows
     }
 
 #if CX_CAMERA_MOTION_REVIEW
+    internal static nint CbmsWalk { get; private set; }
+    internal static nint CbmsRun { get; private set; }
+    internal static bool BindCbms(ExtenderLog log)
+    {
+        if(!OperatingSystem.IsWindows()||ClientBuilds.Current?.Name!="8193.37-17")return false;
+        // Verify both accessors and every independent layout/replication
+        // witness used by this build-specific candidate before installing.
+        CbmsWalk=Verified(log,"CBMS GetWalkRate",0x396730,0x33,"4cfab6ada9104b884d56824af8cff693517308201bd98dada6b8d7b73db9acf4");
+        CbmsRun=Verified(log,"CBMS GetRunRate",0x393080,0x33,"a9f327f34d89a7871b8ac93a0da824dfa973f7675bb829b728ea272aed8ebac8");
+        return CbmsWalk!=0&&CbmsRun!=0&&
+            Verified(log,"CBMS class",0x3fa4a0,0x22,"2d546167ebcc512a815939c246b15dc5fb99eec482c823ba18875400bf6eaf2d")!=0&&
+            Verified(log,"CBMS class levels",0x3fa4f0,0xb8,"e438a51724d6b6ff8ee4f87aa53ba09fc0bf873940ec1a8fb5d6fc201d701324")!=0&&
+            Verified(log,"CBMS race",0x52f6a0,0x97,"3ecab30a160539eada6f4932d8d00edffbf2efd915e49eb064a2191eca0e9755")!=0&&
+            Verified(log,"CBMS abilities",0x3f4120,0x240,"85c4b242eb8be03b255fec41064c1e4afbcdf0a405c544d885c9c1e656af5111")!=0&&
+            Verified(log,"CBMS STR base",0x4167d0,0x8c,"6a7112d7cc9ac258658c1e7ac64af8faa73e6696e73a8aec9339ed6eea746491")!=0&&
+            Verified(log,"CBMS DEX base",0x415530,0x2b,"c7a1a7beefbff43d337d215efa9409f489c5efb1442d674511e26a5d74b57590")!=0&&
+            Verified(log,"CBMS CON base",0x4152a0,0xa3,"fc8036ae1e4454714ec5f0029278ae6dd43ab59d2205534f332a3d857f8e857e")!=0&&
+            Verified(log,"CBMS rate update detection",0x4caea8,0x5a,"75794b322a5d7c5dcefa087fa168bb091e1cf16e28b2449da75cb68503c3590d")!=0&&
+            Verified(log,"CBMS rate update cache",0x4e5ed1,0x27,"45d2bb59e18fd89bc77c8af01f0a035393d17f324c05654e580e4eda0623c5ac")!=0&&
+            Verified(log,"CBMS rate serialization",0x4ed458,0x38,"885289c668c90bf0bed89e0cd02f5fceb7610dae5808d9c515c631f84f1839ec")!=0;
+    }
+
     internal static nint ReceiveAbortDrive { get; private set; }
     internal static bool BindReleaseStop(ExtenderLog log)
     {

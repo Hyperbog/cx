@@ -97,7 +97,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         _clientLine = hooks.InstallTestDirectLine(&OnClientLine);
         _ready &= _clientLine != null;
         log.Info(_ready ? "[wcs-motion] enabled observe-only; native decisions unchanged" : "[wcs-motion] disabled hook preparation failed");
-        if(_ready){InstallLifetime(log,hooks);InstallReleaseStop(log,hooks);}
+        if(_ready){InstallLifetime(log,hooks);InstallReleaseStop(log,hooks);InstallCbms(log,hooks);}
 #else
         log.Info(_ready ? "[wcs-host] enabled observe-only" : "[wcs-host] disabled a hook failed preparation");
 #endif

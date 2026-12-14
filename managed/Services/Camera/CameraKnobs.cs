@@ -34,6 +34,7 @@ internal static class CameraKnobs
 #if CX_CAMERA_MOTION_REVIEW
         _ = CX.Services.WorldCollision.EmbeddedHostDriveTrace.QueueReviewGroup;
         _ = CX.Services.WorldCollision.EmbeddedHostDriveTrace.ReleaseMovementGroup;
+        _ = CX.Services.WorldCollision.EmbeddedHostDriveTrace.CbmsGroup;
 #endif
     }
 
