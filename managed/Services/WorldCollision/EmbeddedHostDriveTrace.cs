@@ -160,6 +160,10 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
     {
         var old = _drive;
         _drive = default;
+#if CX_CAMERA_MOTION_REVIEW
+        long oldRefusal=_releaseRefusedSequence;
+        _releaseRefusedSequence=0;
+#endif
         try
         {
             var local = Volatile.Read(ref _area);
@@ -209,6 +213,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #endif
             uint result = _ai(actor, action);
 #if CX_CAMERA_MOTION_REVIEW
+            if(_releaseRefusedSequence==seq)PublishReleaseCompletion(local,actor,area,controller,seq,result,root);
             ObserveDrainHost(drain,actor,area,controller,drainActorId,hostArea,seq,result,root);
 #endif
 #if !CX_CAMERA_MOTION_REVIEW
@@ -216,7 +221,13 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #endif
             return result;
         }
-        finally { _drive = old; }
+        finally
+        {
+            _drive=old;
+#if CX_CAMERA_MOTION_REVIEW
+            _releaseRefusedSequence=oldRefusal;
+#endif
+        }
     }
 
     [UnmanagedCallersOnly]
@@ -405,9 +416,18 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #elif CX_CAMERA_MOTION_REVIEW
         Observe(_client.Motion,"client_request",0,root,desired,request,-1);
         bool selecting = _selectingPrediction;
+        bool capture=BeginReleasePrediction(actor,selecting);
         _selectingPrediction = true;
-        try { result = _walk(actor,endpoint,flags,drive); }
-        finally { _selectingPrediction = selecting; }
+        try
+        {
+            result = _walk(actor,endpoint,flags,drive);
+            if(capture)FinishReleasePrediction(actor,result);
+        }
+        finally
+        {
+            if(capture)_releasePredicting=false;
+            _selectingPrediction=selecting;
+        }
 #else
         result = _walk(actor, endpoint, flags, drive);
 #endif

@@ -20,6 +20,13 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static HostQueueCopyLayout _abortLayout;
     private static long _releaseHostMutation;
     [ThreadStatic] private static ReleaseAbortStamp _releaseAbort;
+    [ThreadStatic] private static long _releaseRefusedSequence;
+    private sealed record ReleaseCompletionPublication(ReleaseHostCompletion Value);
+    private static ReleaseCompletionPublication? _releaseCompletion;
+    [ThreadStatic] private static ReleaseLocalPrediction _releasePrediction;
+    [ThreadStatic] private static NativePathFence _releasePredictFence;
+    [ThreadStatic] private static int _releaseInstallCount;
+    [ThreadStatic] private static bool _releasePredicting;
     private readonly record struct ReleaseStopScope(ClientArea? Local,nint Action,nint Controller,nint Path,
         nint Points,int Sequence,Vector3 Root,ReleaseAbortStamp Abort);
     private static void InstallReleaseStop(ExtenderLog log,HookService hooks)
@@ -36,6 +43,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     {
         if(!_releaseStopReady)return;
         Interlocked.Increment(ref _releaseHostMutation);
+        Volatile.Write(ref _releaseCompletion,null);
         _releaseAbort=default;
     }
     private static bool CurrentStop(ClientArea? local,long token,long epoch,long now)=>
@@ -135,7 +143,121 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         // resets animation and returns to the native dispatcher. No path
         // memory, root, desired, correction timer or action deletion writes.
         EmbeddedDriveWindows.RetirePath(actor,stop.Sequence);
+        _releaseRefusedSequence=scope.Sequence;
         return true;
     }
+
+    // Only publish a refusal actually executed by this adapter and returned
+    // by the enclosing native action, without root movement. No queue lifetime
+    // or delivery receipt is inferred, and no host address crosses threads.
+    private static void PublishReleaseCompletion(ClientArea local,nint actor,nint area,nint controller,
+        long seq,uint result,Vector3 root)
+    {
+        try
+        {
+            var abort=_drive.Stop.Abort;
+            long now=Environment.TickCount64;
+            if(!_releaseStopReady||seq<=0||result!=EmbeddedDriveWindows.DriveRefused||
+                !CurrentStop(Volatile.Read(ref _area),local.StopToken,local.ControllerEpoch,now)||
+                abort.Mutation!=Interlocked.Read(ref _releaseHostMutation)||!SinglePlayer())return;
+            nint server=EmbeddedDriveWindows.Server;
+            if(server==0||EmbeddedDriveWindows.GetPlayerObject(controller)!=actor)return;
+            var obj=new CNWSObject(actor);
+            if(EmbeddedDriveWindows.FindController(server,obj.Id)!=controller||
+                !MatchesArea(obj.Id,local.ActorId,ImageNames.ServerIdBit)||
+                EmbeddedDriveWindows.GetObjectArea(actor)!=area||
+                !MatchesArea(new CNWSArea(area).Id,local.Id,ImageNames.ServerIdBit)||obj.Position!=root)return;
+            if(!CurrentStop(Volatile.Read(ref _area),local.StopToken,local.ControllerEpoch,Environment.TickCount64)||
+                abort.Mutation!=Interlocked.Read(ref _releaseHostMutation))return;
+            Volatile.Write(ref _releaseCompletion,new ReleaseCompletionPublication(new(
+                local.StopToken,local.ControllerEpoch,abort.Mutation,now,local.ActorId,local.Id,seq)));
+        }
+        catch(Exception){/* No publication on an incomplete readback. */}
+    }
+
+    private static bool BeginReleasePrediction(nint actor,bool nested)
+    {
+        if(!_releaseStopReady)return false;
+        _releasePrediction=default;
+        if(nested||_releasePredicting)
+        {
+            _releaseInstallCount=int.MaxValue/2;
+            return false;
+        }
+        var scope=_client;
+        var fence=CapturePathFence(actor,scope.Area);
+        if(!scope.Input.Active||scope.Actor!=actor||fence.Watch<=0||fence.Epoch<=0||fence.Busy)return false;
+        _releasePredictFence=fence;
+        _releaseInstallCount=0;
+        _releasePredicting=true;
+        return true;
+    }
+    private static bool ReadLocalPrediction(nint actor,nint area,NativePathFence fence,out ReleaseLocalPrediction live)
+    {
+        live=default;
+        if(actor==0||area==0||fence.Watch<=0||fence.Epoch<=0||fence.Busy||
+            _pathLifetime.Generation<=0||CameraService.PlayerCreature()!=actor||
+            new CNWCObject(actor).AreaPtr!=area)return false;
+        var c=new CNWCCreature(actor);
+        int count=c.WaypointCount;
+        if(count is not(1 or 2)||c.Waypoints==0||c.PathFromServer!=0||c.CorrectionMs!=0||
+            c.Driving!=1||JumpPositionService.AirborneFor(actor))return false;
+        // Typed bounded array, current native allocation only.
+        var points=new ReadOnlySpan<Vector3>((void*)c.Waypoints,count);
+        live=new(actor,area,fence.Watch,fence.Epoch,_pathLifetime.Generation,c.Waypoints,count,
+            points[0],count==2?points[1]:default);
+        return live.Valid&&CapturePathFence(actor,area)==fence;
+    }
+    private static void FinishReleasePrediction(nint actor,int result)
+    {
+        try
+        {
+            var scope=_client;
+            var fence=CapturePathFence(actor,scope.Area);
+            if(result!=1||_releaseInstallCount!=1||!scope.Input.Active||scope.Actor!=actor||
+                fence.Watch!=_releasePredictFence.Watch||fence.Epoch!=_releasePredictFence.Epoch||
+                fence.Mutation<=_releasePredictFence.Mutation||fence.Mutation!=_pathLifetime.Generation||
+                !ReadLocalPrediction(actor,scope.Area,fence,out var live))return;
+            if(new CNWCCreature(actor).WaypointCursor==live.Buffer)_releasePrediction=live;
+        }
+        catch(Exception){_releasePrediction=default;}
+    }
+
+    // Native same-count install replaces only the observed local prediction.
+    // A pending correction, changed owner, stale prediction, unconfirmed host
+    // refusal, or differing roots retains the ordinary engine path.
+    internal static bool TryCancelReleasePrediction(nint actor,nint area,Vector3 desired)
+    {
+        if(!_releaseStopReady||!_releasePrediction.Valid)return false;
+        var local=Volatile.Read(ref _area);
+        var completion=Volatile.Read(ref _releaseCompletion);
+        if(local==null||completion==null||local.Thread!=Environment.CurrentManagedThreadId||
+            !CurrentStop(local,CameraDriveService.M11StopToken,local.ControllerEpoch,Environment.TickCount64)||
+            !CameraDriveService.M11KeyboardPath(actor,area,out bool stop)||!stop||
+            !completion.Value.Matches(local.StopToken,local.ControllerEpoch,
+                Interlocked.Read(ref _releaseHostMutation),Environment.TickCount64,local.ActorId,local.Id))return false;
+        if(new CNWCObject(actor).Id!=local.ActorId||new CNWCArea(area).Id!=local.Id)return false;
+        var fence=CapturePathFence(actor,area);
+        if(!ReadLocalPrediction(actor,area,fence,out var live))return false;
+        var c=new CNWCCreature(actor);
+        if(!_releasePrediction.Matches(live,fence,c.WaypointCursor,new CNWCObject(actor).Position,
+            desired,c.DesiredPos==desired,true,true))return false;
+        Span<Vector3> points=stackalloc Vector3[2];
+        points.Fill(desired);
+        // Recheck state at the native boundary. No count change/free, cursor
+        // manipulation, desired/root write or artificial animation command.
+        if(!ReferenceEquals(Volatile.Read(ref _releaseCompletion),completion)||
+            !ReferenceEquals(Volatile.Read(ref _area),local)||
+            !completion.Value.Matches(local.StopToken,StableControllerEpoch(),
+                Interlocked.Read(ref _releaseHostMutation),Environment.TickCount64,local.ActorId,local.Id)||
+            !CameraDriveService.M11KeyboardPath(actor,area,out stop)||!stop||
+            !ReadLocalPrediction(actor,area,fence,out var current)||
+            !_releasePrediction.Matches(current,fence,c.WaypointCursor,new CNWCObject(actor).Position,
+                desired,c.DesiredPos==desired,true,true))return false;
+        _releasePrediction=default; // consume once, even if readback fails
+        fixed(Vector3* data=points)InstallObservedPath(actor,(ushort)live.Count,data);
+        return true; // operation invoked; native walk remains responsible for arrival
+    }
+
 }
 #endif

@@ -325,8 +325,17 @@ public sealed unsafe class StepGuardService : IExtenderService
         float stepSpace = pathfind.SpaceArgs[0], stepHeight = pathfind.SpaceArgs[1];
         Vector3 before = desired;
         var player = new CNWCObject(cre);
-        uint playerId = player.Id;
-        bool localGround = LocalGroundDrive(creature, area);
+        uint playerId=player.Id,areaId=area.Id;
+        bool keyboardAtEntry=CameraDriveService.M11KeyboardPath(cre,area.Ptr,out _);
+        // A correction can finish during the native walk. Its entry state
+        // remains authoritative even when the post-call flags become clear.
+        if(keyboardAtEntry&&(creature.PathFromServer!=0||creature.CorrectionMs!=0||
+            JumpPositionService.AirborneFor(cre)))return (*_next)(cre);
+        bool localGround=LocalGroundDrive(creature,area);
+        bool CurrentWalkIdentity()=>CameraService.App()==app&&new CClientExoApp(app).Internal.Ptr==intern.Ptr&&
+            intern.PlayerCreatureId==playerId&&CameraService.PlayerCreature()==cre&&CameraService.Module()==module&&
+            new CNWCModule(module).CurrentArea.Ptr==area.Ptr&&player.Id==playerId&&area.Id==areaId&&
+            player.AreaPtr==area.Ptr&&creature.Pathfind.Ptr==pathfind.Ptr;
 #if CX_CAMERA_MOTION_REVIEW
         var pathFence=localGround?EmbeddedHostDriveTrace.CapturePathFence(cre,area.Ptr):default;
         bool PathUnchanged()=>NativePathFence.AllowsLegacyWrite(pathFence,
@@ -345,7 +354,14 @@ public sealed unsafe class StepGuardService : IExtenderService
         long legacyInput=ownership!=0?EmbeddedHostDriveTrace.LegacyWalkInput(cre,area.Ptr):0;
         LegacyCorrectionGroup edits=0;
 #endif
-        LocalRedirect redirect = M11PrepareLocalStep(creature, area, pathfind, before,out bool redirected);
+        LocalRedirect redirect;
+        bool redirected;
+#if CX_CAMERA_MOTION_REVIEW
+        if(localGround&&EmbeddedHostDriveTrace.TryCancelReleasePrediction(cre,area.Ptr,before))
+        {redirect=default;redirected=true;}
+        else
+#endif
+            redirect=M11PrepareLocalStep(creature,area,pathfind,before,out redirected);
 #if CX_CAMERA_MOTION_REVIEW
         if(redirected)edits|=LegacyCorrectionGroup.Redirect;
 #endif
@@ -362,9 +378,7 @@ public sealed unsafe class StepGuardService : IExtenderService
         int d5DrivingBefore = d5Watch ? creature.Driving : 0;
         // Fix14D-D5 OBSERVER END.
         int r = (*_next)(cre);
-        if (CameraService.App() != app || new CClientExoApp(app).Internal.Ptr != intern.Ptr ||
-            intern.PlayerCreatureId != playerId || CameraService.PlayerCreature()!=cre || CameraService.Module() != module ||
-            new CNWCModule(module).CurrentArea.Ptr != area.Ptr)
+        if(!CurrentWalkIdentity()||(keyboardAtEntry&&!CameraDriveService.M11KeyboardPath(cre,area.Ptr,out _)))
         {
 #if CX_CONTACT_CAPTURE
             NativeContactTrace.Note("identity_changed");
@@ -399,6 +413,8 @@ public sealed unsafe class StepGuardService : IExtenderService
             return r;
         }
 #endif
+        if(keyboardAtEntry&&(creature.PathFromServer!=0||creature.CorrectionMs!=0||
+            JumpPositionService.AirborneFor(cre)))return r;
         bool restored=RestoreLocalRedirect(creature, redirect);
 #if CX_CAMERA_MOTION_REVIEW
         if(restored)edits|=LegacyCorrectionGroup.Restore;
@@ -473,7 +489,9 @@ public sealed unsafe class StepGuardService : IExtenderService
             return r;
         }
         // A query can itself cross an ownership boundary. Never apply
-        // a local rollback to a changed root, desired point or takeover.
+        // a rollback to a replaced actor, area or pathfind context.
+        if(!CurrentWalkIdentity()||creature.DesiredPos!=after)return r;
+        // Preserve the observed path-mutation fence below.
 #if CX_CAMERA_MOTION_REVIEW
         if(localGround&&!PathUnchanged())
         {

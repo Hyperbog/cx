@@ -47,6 +47,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         if(!keep||!same)
         {
             _pathLifetime.Retire();
+            _releasePrediction=default;
             _watchSerial=keep?Interlocked.Increment(ref _lifetimeSerial):0;
             _watchEpoch=keep?epoch:0;
         }
@@ -67,11 +68,16 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
 
     [UnmanagedCallersOnly]
     private static void OnInstallPath(nint actor,ushort count,Vector3* points)
+        =>InstallObservedPath(actor,count,points);
+
+    private static void InstallObservedPath(nint actor,ushort count,Vector3* points)
     {
         bool watch=_lifetimeReady&&actor!=0&&actor==_watchedActor;
         long serial=watch?Interlocked.Increment(ref _lifetimeSerial):0;
         long scope=_watchSerial;
         if(!watch){_installPath(actor,count,points);return;}
+        _releasePrediction=default;
+        if(_releasePredicting)++_releaseInstallCount;
         _pathLifetime.Begin(serial);
         _pathWriterDepth++;
         try{_installPath(actor,count,points);}

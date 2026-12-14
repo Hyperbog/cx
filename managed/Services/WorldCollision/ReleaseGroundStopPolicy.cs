@@ -38,4 +38,35 @@ internal readonly record struct ReleaseAbortStamp(long StopToken,long Epoch,long
         now>=Tick&&unchecked((ulong)now-(ulong)Tick)<250&&Actor==actor&&Area==area&&Controller==controller&&
         Path==path&&Points==points&&Head.Action==action&&Head.Sequence==sequence&&Root==root;
 }
+
+internal readonly record struct ReleaseHostCompletion(long Token,long Epoch,long Mutation,long Tick,
+    uint Actor,uint Area,long NativeCall)
+{
+    internal bool Matches(long token,long epoch,long mutation,long now,uint actor,uint area)=>
+        Token>0&&Epoch>0&&Mutation>0&&NativeCall>0&&Actor!=0&&Area!=0&&
+        Token==token&&Epoch==epoch&&Mutation==mutation&&Actor==actor&&Area==area&&
+        now>=Tick&&unchecked((ulong)now-(ulong)Tick)<250;
+}
+
+// Observed successful keyboard prediction; addresses never authorize a
+// dereference. The live adapter must first reacquire the actor and buffer.
+internal readonly record struct ReleaseLocalPrediction(nint Actor,nint Area,long Watch,long Epoch,
+    long Generation,nint Buffer,int Count,Vector3 First,Vector3 Second)
+{
+    private static bool Finite(Vector3 v)=>float.IsFinite(v.X)&&float.IsFinite(v.Y)&&float.IsFinite(v.Z);
+    internal bool Valid=>Actor!=0&&Area!=0&&Watch>0&&Epoch>0&&Generation>0&&Buffer!=0&&
+        Count is 1 or 2&&Finite(First)&&(Count==1||Finite(Second));
+    internal bool Matches(in ReleaseLocalPrediction live,NativePathFence fence,nint cursor,
+        Vector3 actual,Vector3 desired,bool nativeLocal,bool stopped,bool hostCompleted)
+    {
+        if(!Valid||this!=live||!nativeLocal||!stopped||!hostCompleted||
+            fence.Watch!=Watch||fence.Epoch!=Epoch||fence.Mutation<Generation||fence.Busy||
+            !Finite(actual)||actual!=desired)return false;
+        if(cursor!=Buffer&&(Count!=2||cursor<Buffer||cursor-Buffer!=3*sizeof(float)))return false;
+        // Cancel only bounded existing predictions on the same floor.
+        // The replacement points are all the exact existing desired root.
+        if(First.Z!=desired.Z||Vector3.DistanceSquared(First,desired)>16f)return false;
+        return Count==1||(Second.Z==desired.Z&&Vector3.DistanceSquared(Second,desired)<=16f);
+    }
+}
 #endif

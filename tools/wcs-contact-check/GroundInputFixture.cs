@@ -93,6 +93,32 @@ internal static class GroundInputFixture
         Expect(!after.Matches(1,4,8,102,1,2,3,4,5,8,10,Vector3.Zero),"different sequence");
         Expect(!after.Matches(1,4,8,102,1,2,3,4,6,8,9,Vector3.Zero),"different buffer");
         Expect(!after.Matches(1,4,8,102,1,2,3,4,5,8,9,Vector3.One),"different root");
+        var completion=new ReleaseHostCompletion(10,4,8,100,12,13,1);
+        Expect(completion.Matches(10,4,8,101,12,13),"native completion match");
+        Expect(!completion.Matches(10,4,9,101,12,13),"new host mutation");
+        Expect(!completion.Matches(11,4,8,101,12,13),"new stop");
+        Expect(!completion.Matches(10,4,8,350,12,13),"completion expires");
+        Expect(!completion.Matches(10,4,8,101,14,13),"other actor");
+        var predicted=new ReleaseLocalPrediction(1,2,3,4,5,1000,2,new(.25f,0,0),new(.5f,0,0));
+        var fence=new NativePathFence(3,4,5,false);
+        bool Match(ReleaseLocalPrediction live,NativePathFence current,int cursor=1000,
+            Vector3 actual=default,Vector3 desired=default,bool local=true,bool stop=true,bool host=true)
+            =>predicted.Matches(live,current,cursor,actual,desired,local,stop,host);
+        Expect(Match(predicted,fence),"two-point local cancellation");
+        Expect(Match(predicted,fence with {Mutation=6},1012),"advanced cursor on observed generation");
+        Expect(!Match(predicted,fence,1004),"invalid cursor");
+        Expect(!Match(predicted with {Generation=6},fence),"same buffer new generation");
+        Expect(!Match(predicted with {Second=Vector3.One},fence),"changed waypoint");
+        Expect(!Match(predicted,fence with {Busy=true}),"in-flight writer");
+        Expect(!Match(predicted,fence with {Epoch=5}),"controller change");
+        Expect(!Match(predicted,fence,actual:new(.01f,0,0)),"different roots");
+        Expect(!Match(predicted,fence,local:false),"server correction");
+        Expect(!Match(predicted,fence,stop:false),"resumed input");
+        Expect(!Match(predicted,fence,host:false),"unconfirmed host");
+        var one=predicted with {Count=1,Second=default};
+        Expect(one.Matches(one,fence,1000,default,default,true,true,true),"single-point local cancellation");
+        var slope=predicted with {Second=new(.5f,0,.01f)};
+        Expect(!slope.Matches(slope,fence,1000,default,default,true,true,true),"slope delegated to native");
         Console.WriteLine($"EFP_RELEASE_MOVEMENT_PASS ({n} assertions; local unknown preservation and restricted host stop predicate)");
     }
 
