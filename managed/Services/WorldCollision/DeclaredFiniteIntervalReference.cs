@@ -64,17 +64,21 @@ internal static class DeclaredFiniteIntervalReference
     private static FiniteContactRole Role(FinitePartRole part,FiniteFaceRole face)=>
         (FiniteContactRole)(1<<((int)part-1+(face==FiniteFaceRole.SupportCandidate?3:0)));
 
+    // Optional caller-owned scratch, indexed by supplied face order. Read
+    // ONLY after a non-Unknown result. OR across all body/barrier pairs;
+    // never interpret equipment or support contact as a body veto.
     internal static FiniteIntervalResult Review(DeclaredFiniteScope scope,
         ReadOnlySpan<DeclaredFinitePart> parts,ReadOnlySpan<DeclaredFiniteFace> faces,
-        GeometryGap gaps,int budget)
+        GeometryGap gaps,int budget,Span<byte> bodyBarrierFaces=default)
     {
         gaps|=Permanent;int work=0,pairs=0;
         FiniteIntervalResult Unknown(GeometryGap why)=>new(FiniteIntervalKind.Unknown,0,0,0,gaps|why,0,work);
         if(!scope.Valid||parts.Length==0||faces.Length==0||
             parts.Length>ActorClearanceReference.MaxParts||faces.Length>CameraGeometrySnapshot.MaxTriangles||
-            (gaps&~Permanent)!=0)return Unknown(0);
+            (gaps&~Permanent)!=0||(!bodyBarrierFaces.IsEmpty&&bodyBarrierFaces.Length!=faces.Length))return Unknown(0);
         if((long)parts.Length+faces.Length+(long)parts.Length*faces.Length*PairWork>budget)
             return Unknown(GeometryGap.Budget);
+        bodyBarrierFaces.Clear();
         uint last=0;
         foreach(ref readonly var f in faces)
         {
@@ -93,8 +97,9 @@ internal static class DeclaredFiniteIntervalReference
                 p.Role is not (FinitePartRole.Body or FinitePartRole.Equipment or FinitePartRole.View)||
                 !Prepare(p,out var chord,out var expanded,out double radius))return Unknown(GeometryGap.Malformed);
             last=p.Id;
-            foreach(ref readonly var f in faces)
+            for(int i=0;i<faces.Length;i++)
             {
+                ref readonly var f=ref faces[i];
                 work+=PairWork;pairs++;
                 if(f.Owner==p.Owner)return Unknown(GeometryGap.SceneInventory);
                 var a=BodyBoxSweep.Classify(new(chord.Start,chord.Start),p.Start,f.Start);
@@ -117,7 +122,11 @@ internal static class DeclaredFiniteIntervalReference
                 var role=Role(p.Role,f.Role);
                 if(a!=EnvelopeContact.Clear)start|=role;
                 if(b!=EnvelopeContact.Clear)end|=role;
-                if(hit||a!=EnvelopeContact.Clear||b!=EnvelopeContact.Clear)swept|=role;
+                if(hit||a!=EnvelopeContact.Clear||b!=EnvelopeContact.Clear)
+                {
+                    swept|=role;
+                    if(role==FiniteContactRole.BodyBarrier&&!bodyBarrierFaces.IsEmpty)bodyBarrierFaces[i]=1;
+                }
             }
         }
         return new(swept!=0?FiniteIntervalKind.PotentialContact:FiniteIntervalKind.NoCandidateContact,

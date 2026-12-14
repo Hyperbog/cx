@@ -41,7 +41,8 @@ internal static class DeclaredDirectionalSlideReference
     }
 
     internal static DeclaredSlideResult Review(DeclaredFiniteScope scope,Vector3 root,Vector3 target,
-        ReadOnlySpan<DeclaredFinitePart> parts,ReadOnlySpan<DeclaredFiniteFace> faces,GeometryGap gaps,int budget)
+        ReadOnlySpan<DeclaredFinitePart> parts,ReadOnlySpan<DeclaredFiniteFace> faces,GeometryGap gaps,int budget,
+        bool reuseRequestedContacts=true)
     {
         gaps|=Permanent;int work=0,tests=0;
         FiniteContactRole initial=0,requested=0,selected=0;
@@ -76,7 +77,7 @@ internal static class DeclaredDirectionalSlideReference
         // translated outward boxes from the immutable original pose.
         var buffer=new DeclaredFinitePart[parts.Length];
         FiniteIntervalResult Test(Vector3 a,Vector3 b,ReadOnlySpan<DeclaredFinitePart> source,
-            ReadOnlySpan<DeclaredFiniteFace> obstacles)
+            ReadOnlySpan<DeclaredFiniteFace> obstacles,Span<byte> blocking=default)
         {
             if(!Charge(source.Length))return new(FiniteIntervalKind.Unknown,0,0,0,gaps|GeometryGap.Budget,0,0);
             for(int i=0;i<source.Length;i++)
@@ -85,23 +86,30 @@ internal static class DeclaredDirectionalSlideReference
                 buffer[i]=p with {Start=Shift(p.Start,root,a),End=Shift(p.Start,root,b)};
             }
             tests++;
-            var r=DeclaredFiniteIntervalReference.Review(scope,buffer,obstacles,gaps,budget-work);
+            var r=DeclaredFiniteIntervalReference.Review(scope,buffer,obstacles,gaps,budget-work,blocking);
             work+=r.Work;gaps|=r.Gaps;return r;
         }
         var at=Test(root,root,parts,faces);
         if(at.Kind==FiniteIntervalKind.Unknown)return Unknown(at.Gaps);
         initial=selected=at.Swept;
         if(Blocked(at))return Result(DeclaredSlideKind.InitialContact);
-        var full=Test(root,target,parts,faces);
+        // Full requested-path review already tests every pair. Keep its
+        // per-face body/barrier verdict only within this synchronous review.
+        // Bounded stack use; larger valid inventories use at most 8192 bytes.
+        // The false option retains the old scan for offline differential tests.
+        Span<byte> blocking=reuseRequestedContacts
+            ?(faces.Length<=256?stackalloc byte[faces.Length]:new byte[faces.Length])
+            :Span<byte>.Empty;
+        var full=Test(root,target,parts,faces,blocking);
         if(full.Kind==FiniteIntervalKind.Unknown)return Unknown(full.Gaps);
         requested=full.Swept;
         if(!Blocked(full)){end=target;selected=full.Swept;return Result(DeclaredSlideKind.Requested);}
-        double length=Distance2(root,target),score=length;
+        double length=Distance2(root,target),score=length,limit=Math.Sqrt(length);
         bool Better(Vector3 a,Vector3 b)
         {
+            if(b==a||Progress(a,b,root,target)<=0||Distance2(b,target)>=score)return false;
             double cost=Math.Sqrt(Distance2(root,a))+Math.Sqrt(Distance2(a,b));
-            return b!=a&&Progress(a,b,root,target)>0&&Distance2(b,target)<score&&
-                cost<=Math.Sqrt(length);
+            return cost<=limit;
         }
         void Choose(Vector3 a,Vector3 b,FiniteContactRole contacts,DeclaredSlideKind k)
         {via=a;end=b;selected=contacts;kind=k;score=Distance2(b,target);}
@@ -131,9 +139,16 @@ internal static class DeclaredDirectionalSlideReference
             double bx=(double)t.C.X-t.A.X,by=(double)t.C.Y-t.A.Y,bz=(double)t.C.Z-t.A.Z;
             double nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx,nn=nx*nx+ny*ny;
             if(nz!=0||nn<=0||!double.IsFinite(nn))continue;
-            var pair=Test(root,target,parts,faces.Slice(i,1));
-            if(pair.Kind==FiniteIntervalKind.Unknown)return Unknown(pair.Gaps);
-            if(!Blocked(pair))continue;
+            if(reuseRequestedContacts)
+            {
+                if(blocking[i]==0)continue;
+            }
+            else
+            {
+                var pair=Test(root,target,parts,faces.Slice(i,1));
+                if(pair.Kind==FiniteIntervalKind.Unknown)return Unknown(pair.Gaps);
+                if(!Blocked(pair))continue;
+            }
             // A candidate tangent only, not a contact normal or safe-side
             // declaration. Test from root and from the verified prefix.
             for(int leg=0;leg<2;leg++)
