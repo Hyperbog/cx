@@ -1,5 +1,6 @@
 #if CX_CAMERA_MOTION_REVIEW
 using System;
+using System.Numerics;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Camera;
