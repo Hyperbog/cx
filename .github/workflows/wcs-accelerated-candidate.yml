@@ -1,4 +1,4 @@
-name: WCS accelerated gameplay candidate
+name: NWN EE first-person RC1 qualification
 on:
   workflow_dispatch:
   push:
@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/wcs-accelerated-candidate.yml'
       - 'tools/wcs-candidate/**'
+      - 'docs/release-rc1-validation.md'
       - 'managed/Services/Camera/CameraDriveService.cs'
       - 'managed/Services/Camera/GroundInputPolicy.cs'
 permissions:
@@ -50,14 +51,20 @@ jobs:
       - name: Compile gameplay candidate
         shell: bash
         run: ./build-win-native.sh
+      - name: Controlled native trampoline qualification
+        shell: pwsh
+        run: ./tools/wcs-trampoline-check/run.ps1
+      - name: Controlled NativeAOT callback qualification
+        shell: pwsh
+        run: ./tools/wcs-trampoline-check/run-aot.ps1
       - name: Verify stage and exercise installer
         shell: pwsh
         run: |
           & ./tools/wcs-candidate/Stage-Candidate.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: WCS-accelerated-gameplay-candidate
+          name: NWN-EE-First-Person-v1.0-RC1
           path: |
-            WCS-accelerated-*.zip
+            NWN-EE-First-Person-v1.0-RC1-*.zip
             candidate-archive-sha256.txt
           if-no-files-found: error
