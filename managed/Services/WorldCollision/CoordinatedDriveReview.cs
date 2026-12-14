@@ -26,6 +26,7 @@ internal readonly record struct CoordinatedGeometrySample(CoordinatedGeometryIde
     internal ActorCompoundSample? Compound { get; init; }
     internal CompoundSweepResult CompoundPoint { get; init; }=CompoundSweepResult.Unknown();
     internal CompoundSweepResult CompoundChord { get; init; }=CompoundSweepResult.Unknown();
+    internal SampledFinitePlan? FinitePlan { get; init; }
 }
 internal readonly record struct CoordinatedState(CoordinatedPhase Phase,CoordinatedIntent Intent,
     long Input,WalkBoundaryEvidence Evidence,bool DesiredEdited)
@@ -98,6 +99,8 @@ internal struct CoordinatedDriveReview
         // from endpoints to a continuous-motion result even in review mode.
         if(sample.Interval.Contact!=ActorMotionContact.Unknown||
             sample.Interval.Gaps==GeometryGap.None)return false;
+        if(sample.FinitePlan is { } finite&&(finite.Revision!=sample.World||
+            finite.NativeAuthority||sample.Compound==null||finite.Root!=sample.Compound.Root))return false;
         _state=_state with { Geometry=sample };
         return true;
     }

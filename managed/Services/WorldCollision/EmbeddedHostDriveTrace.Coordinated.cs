@@ -189,6 +189,20 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 lo=System.Numerics.Vector3.Min(lo,compoundLo);
                 hi=System.Numerics.Vector3.Max(hi,compoundHi);
             }
+            // One existing cold capture, extended to cover every potential
+            // bounded slide. Desired position is a hypothetical target, not
+            // an attested future native route.
+            Vector3 finiteTarget=new CNWCCreature(actor).DesiredPos;
+            bool finiteRegion=compoundBefore!=null&&compoundBefore.Root==root&&
+                SampledFiniteMovement.Bounds(compoundBefore,camera,finiteTarget,null,out var finiteLo,out var finiteHi);
+            if(finiteRegion)
+            {
+                // Explicit second call for definite assignment: no use of
+                // bounds from the failed/short-circuited condition.
+                if(SampledFiniteMovement.Bounds(compoundBefore!,camera,finiteTarget,null,out var aLo,out var aHi))
+                {lo=Vector3.Min(lo,aLo);hi=Vector3.Max(hi,aHi);}
+                else finiteRegion=false;
+            }
             var world=new SceneSpatialReference((ulong)key.ControllerEpoch,scene,lo,hi);
             var revision=world.Refresh(physical:true);
             if(revision==default||stamp!=SceneMutationStamp.Read())
@@ -267,18 +281,36 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 poseAfter!=CX.Alloy.Db.DbAnim.ReadTemporalPose(body)||
                 attachmentAfter!=CX.Alloy.Db.DbAnim.AttachmentRevision)
             {outcome="final_observation_changed";return;}
+            SampledFinitePlan? finitePlan=null;
+            if(finiteRegion&&compound!=null&&new CNWCCreature(actor).DesiredPos==finiteTarget)
+            {
+                // A previous root is only a hypothetical witness for the
+                // current frozen pose. The recovery solver must independently
+                // check it against all supplied body/barrier pairs.
+                Vector3? witness=null;
+                if(chordObserved&&chord.End==root&&
+                    SampledFiniteMovement.Bounds(compound,camera,finiteTarget,chord.Start,out var wLo,out var wHi)&&
+                    Vector3.Min(lo,wLo)==lo&&Vector3.Max(hi,wHi)==hi)witness=chord.Start;
+                finitePlan=world.ReviewSampledFiniteMovement(revision,compound,camera,finiteTarget,witness,scratch,65536);
+                if(stamp!=SceneMutationStamp.Read()||!CurrentCoordinated(actor,area)||_coordKey!=key||
+                    _coordinated.State.Input!=input||new CNWCObject(actor).Position!=root||
+                    new CNWCCreature(actor).DesiredPos!=finiteTarget||
+                    poseAfter!=CX.Alloy.Db.DbAnim.ReadTemporalPose(body)||
+                    attachmentAfter!=CX.Alloy.Db.DbAnim.AttachmentRevision)
+                {outcome="finite_plan_observation_changed";return;}
+            }
             var interval=new ActorMotionReview(ActorMotionContact.Unknown,
                 sample.Gaps|GeometryGap.Dynamic|GeometryGap.SceneInventory,0);
             double ms=System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             long bytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
             var physical=world.Physical;
             var result=new CoordinatedGeometrySample(identity,frame,revision,parts.Length,sample,interval,ms,bytes)
-                { Physical=physical,Compound=compound,CompoundPoint=compoundPoint,CompoundChord=compoundChord };
+                { Physical=physical,Compound=compound,CompoundPoint=compoundPoint,CompoundChord=compoundChord,FinitePlan=finitePlan };
             if(!_coordinated.AttachGeometry(key,input,result))
             {outcome="association_refused";return;}
             outcome="attached";
             var handoff=_coordinated.State.Handoff;
-            GeometryLog($"event=handoff_review input={input} capture={capture} gaps={handoff.Gaps} legacy={handoff.Legacy} edits={_coordinated.State.ObservedEdits} replacement={handoff.ReplacementEnabled}");
+            GeometryLog($"event=handoff_review input={input} capture={capture} gaps={handoff.Gaps} legacy={handoff.Legacy} edits={_coordinated.State.ObservedEdits} replacement={handoff.ReplacementEnabled} finite_slide={finitePlan?.Slide.Kind} finite_recovery={finitePlan?.Recovery?.Kind} finite_candidates={finitePlan?.Candidates} finite_work={finitePlan?.Work} finite_authority=false");
             GeometryLog($"event=actor_geometry capture={capture} point_revision={revision.Revision} compound_point={compoundPoint.Kind} compound_point_contacts={compoundPoint.Contacts} compound_camera_end={compoundPoint.CameraEndOverlap} compound_point_work={compoundPoint.Work} compound_point_gaps={compoundPoint.Gaps} compound_chord_revision={compoundChordRevision.Revision} compound_chord={compoundChord.Kind} compound_chord_contacts={compoundChord.Contacts} compound_chord_work={compoundChord.Work} compound_chord_gaps={compoundChord.Gaps} compound_observed={compound!=null} compound_numeric={compound?.Numeric??0} compound_direct={compound?.Direct??0} compound_composed={compound?.Composed??0} compound_independent={compound?.Independent??0} compound_effects={compound?.Effects??0} compound_unknown={compound?.Unclassified??0} compound_work={compound?.Work??0} compound_gaps={compound?.Gaps??(GeometryGap.SceneInventory|GeometryGap.Dynamic|GeometryGap.DrawBounds)} physical_observed={physical.Observed} physical_faces={physical.Faces} physical_exact_draw={physical.ExactDrawMatches} physical_surface_ids={physical.SurfaceIds} physical_missing_primary_tiles={physical.MissingTiles} physical_work={physical.Work} physical_gaps={physical.Gaps} chord_revision={chordRevision.Revision} epoch={key.ControllerEpoch} actor={key.Actor:x8} area={key.Area:x8} input={input} frame={frame} scene={scene.Value:x8} body={body.Value:x8} parts={parts.Length} sampled_contact={sample.Contact} interval={interval.Contact} gaps={interval.Gaps} work={sample.Work} local_run_trees={runTrees} local_run_refused={runRefused} local_run_missing={runMissing} local_translation={runTranslation:F4} local_gain={runGain:F4} run_work={runWork} skin_trees={skinTrees} skin_refused={skinRefused} skin_slots={skinSlots} skin_stitched={skinStitched} skin_published={skinPublished} skin_bind_radius={skinRadius:F4} skin_work={skinWork} anchor_trees={anchorTrees} anchor_refused={anchorRefused} bone_anchors={boneAnchors} bone_anchor_refused={boneAnchorRefused} anchor_work={anchorWork} declared_skin={declaredSkin} declared_skin_refused={declaredSkinRefused} declared_skin_radius={declaredSkinRadius:F4} declared_work={declaredWork} declared_rigid={declaredRigid} declared_rigid_refused={declaredRigidRefused} declared_rigid_radius={declaredRigidRadius:F4} rigid_work={rigidWork} temporal={association} integrated_skin={integrated} executed_range={executedRange} executed_from={executed.From:R} executed_to={executed.To:R} executed_local_radius={executed.Radius:F4} executed_work={executedWork} executed_rigid={rigidExecuted} executed_rigid_refused={rigidExecutedRefused} executed_rigid_world_radius={rigidExecutedRadius:F4} executed_rigid_work={rigidExecutedWork} unified={unified} unified_skin={envelope.SkinParts} unified_rigid={envelope.RigidParts} unified_radius={envelope.Radius:F4} unified_numeric_sample={envelope.NumericSample} unified_sample_radius={envelope.SampleRadius:F4} unified_sample_covered={envelope.NumericSample&&envelope.SampleRadius<=envelope.Radius} unified_work={unifiedWork} endpoints={endpoints} endpoint_before_radius={endpoint.BeforeRadius:F4} endpoint_after_radius={endpoint.AfterRadius:F4} endpoint_parts={endpoint.Parts} endpoint_work={endpoint.Work} forward_rigid={endpoint.Forward.RigidParts} forward_radius={endpoint.Forward.RigidRadius:F4} graft_rigid={endpoint.Forward.GraftRigidParts} graft_skin={endpoint.Forward.GraftSkinParts} graft_cross={endpoint.Forward.CrossInfluences} graft_ideal_radius={endpoint.Forward.GraftIdealRadius:F4} forward_work={endpoint.Forward.Work} endpoint_clip_covered={endpoints==CX.Alloy.Db.PoseEndpointResult.ObservedEndpoints&&unified==CX.Alloy.Db.UnifiedEnvelopeResult.ObservedInventory&&Math.Max(endpoint.BeforeRadius,endpoint.AfterRadius)<=envelope.Radius} chord_observed={chordObserved} chord_start={chord.Start} chord_end={chord.End} chord_final_pose_reference={chordReview.Contact} chord_gaps={chordReview.Gaps} chord_first={chordReview.FirstImpact:R} chord_work={chordReview.Work} chord_parts={chordReview.Parts} chord_max_part_radius={chordReview.MaxPartRadius:F4} chord_common_radius={chordReview.CommonRadius:F4} body_translation={chordReview.Body.Disposition} body_initial_contacts={chordReview.Body.InitialContacts} body_relief_contacts={chordReview.Body.ReliefContacts} body_new_contacts={chordReview.Body.NewContacts} body_box_complete={chordReview.Precision.Complete} body_box_parts={chordReview.Precision.Parts} body_box_initial={chordReview.Precision.Initial} body_box_impact={chordReview.Precision.Impact} body_sphere_only={chordReview.Precision.SphereOnly} swept_reference=NotDeclared pose_begin={poseAfter.Begin} pose_end={poseAfter.End} pose_steps={poseAfter.Attempts} pose_writers={poseAfter.Writers} run_generation={poseAfter.RunGeneration} attachment_revision={poseAfter.AttachmentRevision} attach_observed={attachmentObserved} attach_refused={attachmentRefused} attach_opaque={attachmentOpaque} capture_ms={ms:F3} capture_bytes={bytes} legacy={_coordinated.State.Legacy}");
         }
         catch(Exception ex){outcome="exception_"+ex.GetType().Name;}

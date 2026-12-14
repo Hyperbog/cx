@@ -35,6 +35,22 @@ internal static class CompoundSweepFixture
         var scratch=new SpatialTriangle[32];
         CompoundSweepResult Run(ActorCompoundSample s,NativeRootChord chord,int budget=65536)=>
             CompoundSweepReference.Review(store,rev,1,s,camera,chord,scratch,budget);
+        var retreat=SampledFiniteMovement.Review(store,rev,Read(),camera,root+Vector3.UnitY,
+            root+Vector3.UnitY,scratch,65536);
+        Expect(retreat.Slide.Kind==DeclaredSlideKind.InitialContact&&
+            retreat.Recovery is { Kind:DeclaredRecoveryKind.FiniteRelief }&&
+            retreat.Recovery.Value.End==root+Vector3.UnitY&&!retreat.NativeAuthority&&
+            retreat.Blockers==ActorRuntimeEligibility.HardBlockers,
+            "sampled scene to finite recovery");
+        Expect(retreat.Candidates==3&&retreat.Work>0&&retreat.Work<=65536,"shared bounded candidate inventory");
+        var noWitness=SampledFiniteMovement.Review(store,rev,Read(),camera,root+Vector3.UnitY,
+            null,scratch,65536);
+        Expect(noWitness.Slide.Kind==DeclaredSlideKind.InitialContact&&noWitness.Recovery==null,
+            "no manufactured escape witness");
+        Expect(SampledFiniteMovement.Review(store,rev,Read(),camera,root+Vector3.UnitZ,null,scratch,65536)
+            .Slide.Kind==DeclaredSlideKind.Unknown,"no slope/vertical assumption");
+        Expect(SampledFiniteMovement.Review(store,rev,Read(),camera,root+Vector3.UnitY,null,scratch,1)
+            .Slide.Kind==DeclaredSlideKind.Unknown,"shared budget failure");
         var stationary=Run(Read(),new(root,root));
         Expect(stationary.Kind==CompoundReviewKind.PotentialContact&&stationary.CameraEndOverlap&&
             stationary.Contacts==(CompoundContact.Camera|CompoundContact.Direct|CompoundContact.Composed|CompoundContact.Independent),"saved root stationary candidate hits");
@@ -64,7 +80,14 @@ internal static class CompoundSweepFixture
         var crossing=CompoundSweepReference.Review(store,rev,1,Read(),safeCamera,new(root-2*Vector3.UnitY,root),scratch,65536);
         Expect(crossing.Kind==CompoundReviewKind.PotentialContact&&!crossing.CameraEndOverlap&&
             (crossing.Contacts&CompoundContact.Camera)!=0,"between clear endpoints");
+        var advance=SampledFiniteMovement.Review(store,rev,Read(),safeCamera,root-2*Vector3.UnitY,
+            null,scratch,65536);
+        Expect(advance.Slide.Kind==DeclaredSlideKind.Prefix&&advance.Slide.End.Y<root.Y&&
+            advance.Slide.End.Y>root.Y-1&&advance.Recovery==null&&!advance.NativeAuthority,
+            "actual compound bounds to finite prevention candidate");
         store.Invalidate();
+        Expect(SampledFiniteMovement.Review(store,rev,Read(),safeCamera,root,null,scratch,65536)
+            .Slide.Kind==DeclaredSlideKind.Unknown,"stale finite world");
         Expect(Run(Read(),new(root,root)).Kind==CompoundReviewKind.Unknown,"stale");
         Console.WriteLine($"EFP_COMPOUND_SWEEP_REFERENCE_PASS ({n} assertions, sampled final-pose counterfactual only)");
     }

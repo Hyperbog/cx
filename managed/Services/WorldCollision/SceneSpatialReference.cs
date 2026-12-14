@@ -157,6 +157,23 @@ internal sealed class SceneSpatialReference
         {Refuse();return CompoundSweepResult.Unknown(result.Gaps,result.Work);}
         return result;
     }
+    internal SampledFinitePlan ReviewSampledFiniteMovement(GeometryRevision revision,ActorCompoundSample sample,
+        CameraEnvelope camera,Vector3 target,Vector3? witness,Span<SpatialTriangle> scratch,int budget)
+    {
+        SampledFinitePlan Unknown()=>SampledFinitePlan.Unknown(revision,sample.Root,target,
+            sample.Gaps|GeometryGap.SceneInventory|GeometryGap.Dynamic);
+        if(!OnThread)return Unknown();
+        if(!Live||revision==default||revision!=_store.Revision||_stamp!=SceneMutationStamp.Read())
+        {Refuse();return Unknown();}
+        var plan=SampledFiniteMovement.Review(_store,revision,sample,camera,target,witness,scratch,budget);
+        if(!Live||_stamp!=SceneMutationStamp.Read())
+        {
+            Refuse();
+            return SampledFinitePlan.Unknown(revision,sample.Root,target,
+                plan.Slide.Gaps|GeometryGap.Dynamic,plan.Work);
+        }
+        return plan;
+    }
     internal ContactSlideResult ReviewSlide(GeometryRevision revision,uint actor,ActorCompoundSample sample,
         CameraEnvelope camera,Vector3 target,Span<SpatialTriangle> scratch,int budget)
     {

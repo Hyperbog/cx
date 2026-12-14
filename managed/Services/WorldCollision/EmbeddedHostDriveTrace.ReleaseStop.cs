@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Camera;
 using static CX.Services.WorldCollision.PeninsulaClearancePolicy;
 
 namespace CX.Services.WorldCollision;
