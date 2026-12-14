@@ -38,6 +38,7 @@ internal static class CameraMotionReview
     {
         _solve = null;
         History.Gap();
+        ReleaseWallGuard.Invalidate();
         Volatile.Write(ref _sample,null);
     }
 
@@ -75,6 +76,7 @@ internal static class CameraMotionReview
         if (s == null || s.Frame != frame.Index)
         {
             History.Gap();
+            ReleaseWallGuard.Invalidate();
             Volatile.Write(ref _sample,null);
             return;
         }
@@ -107,6 +109,7 @@ internal static class CameraMotionReview
                 contacts=resolved.OutstandingContacts; evidenceLost=resolved.LocalEvidenceLost;
                 Volatile.Write(ref _sample,new Sample(s.Player,s.Area,owner,frame.Index,resolved.Window));
                 status="published";
+                ReleaseWallGuard.Capture(s.Player,s.Area,s.Scene,s.Body,s.Root,frame.Index,s.Log);
                 EmbeddedHostDriveTrace.NoteCoordinatedGeometry(s.Player,s.Area,s.Scene,s.Body,s.Root,frame.Index,envelope);
                 return;
             }
@@ -115,7 +118,7 @@ internal static class CameraMotionReview
         finally
         {
             if (status=="published") _published++;
-            else { _rejected++; History.Gap(); Volatile.Write(ref _sample,null); }
+            else { _rejected++; History.Gap(); ReleaseWallGuard.Invalidate(); Volatile.Write(ref _sample,null); }
             if (now >= _nextLog || status!=_lastStatus || history!=_lastHistory)
             {
                 _nextLog=now+250; _lastStatus=status; _lastHistory=history;

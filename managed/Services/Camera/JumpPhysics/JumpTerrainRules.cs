@@ -43,7 +43,7 @@ internal static unsafe class JumpTerrainRules
 
     internal static bool Walkable(int surface) => TryWalkable(surface, out bool walkable) && walkable;
 
-#if CX_CLEARANCE_PREVIEW
+#if CX_CLEARANCE_PREVIEW || CX_CAMERA_MOTION_REVIEW
     internal
 #else
     private

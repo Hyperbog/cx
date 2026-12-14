@@ -159,6 +159,34 @@ public sealed unsafe class StepGuardService : IExtenderService
         int b=actual==desired?a:TestStep(area,creature,desired,desired+delta,radius,height,M11CheckCreatures);
         if(!Current())return GroundProbe.Unknown;
         var verdict=GroundInputPolicy.Combine(a,b);
+#if CX_CAMERA_MOTION_REVIEW
+        // Only add a stop to a native-clear input. The candidate must be a
+        // new finite body/wall contact AND the same native floor-level
+        // approach must have a clear near point and a blocked far point.
+        // No radius changes, forced positions or native-clear overrides.
+        if(verdict==GroundProbe.Clear&&ReleaseWallGuard.TryFind(creature,area.Ptr,actual,desired,direction,
+            MathF.Min(.25f,WalkProbeDistance(Gait.Rate(actor.Animation,c),c.SpecialWalk,actor.StepMs)),
+            height,out var wall))
+        {
+            int near=TestStep(area,creature,actual,wall.Bracket.Near,0,height,NoCreatures);
+            if(!Current()||!ReleaseWallGuard.Current(wall))return GroundProbe.Unknown;
+            int far=near==1?TestStep(area,creature,actual,wall.Bracket.Beyond,0,height,NoCreatures):-1;
+            if(!Current()||!ReleaseWallGuard.Current(wall))return GroundProbe.Unknown;
+            int dn=near,df=far;
+            if(near==1&&far==0&&actual!=desired)
+            {
+                dn=TestStep(area,creature,desired,wall.Bracket.DesiredNear,0,height,NoCreatures);
+                if(!Current()||!ReleaseWallGuard.Current(wall))return GroundProbe.Unknown;
+                df=dn==1?TestStep(area,creature,desired,wall.Bracket.DesiredBeyond,0,height,NoCreatures):-1;
+                if(!Current()||!ReleaseWallGuard.Current(wall))return GroundProbe.Unknown;
+            }
+            if(ReleaseWallPolicy.Corroborated(near,far,dn,df))
+            {
+                ReleaseWallGuard.NoteStop(wall);
+                verdict=GroundProbe.Blocked;
+            }
+        }
+#endif
 #if CX_CONTACT_CAPTURE
         NativeContactTrace.Note(verdict==GroundProbe.Clear?"exact_clear":verdict==GroundProbe.Blocked?"exact_blocked":"exact_unknown");
 #endif

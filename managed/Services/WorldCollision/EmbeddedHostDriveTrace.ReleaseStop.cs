@@ -16,6 +16,9 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         order:523,title:"Native movement candidate");
     internal static readonly Knob<bool> ReleaseStop=ReleaseMovementGroup.Toggle("hoststop","Stop filtered host drive continuation",
         false,Tier.ChatOnly,Effect.Restart,help:"Experimental single-player native stop; no body collision enforcement.");
+    internal static readonly Knob<bool> ReleaseWallStop=ReleaseMovementGroup.Toggle("wallstop","Sampled body wall approach guard",
+        false,Tier.ChatOnly,Effect.Restart,help:"Experimental rigid-body approach guard. Requires hoststop; native recovery and correction retained.");
+    internal static bool WallGuardReady=>_releaseStopReady&&ReleaseWallStop.Boot&&ReviewReady;
     private static bool _releaseStopReady;
     private static delegate* unmanaged<nint,nint,int> _receiveAbort;
     private static HostQueueCopyLayout _abortLayout;

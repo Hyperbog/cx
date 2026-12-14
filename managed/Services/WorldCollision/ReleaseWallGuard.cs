@@ -1,0 +1,213 @@
+#if CX_CAMERA_MOTION_REVIEW
+using System;
+using System.Numerics;
+using CX.Alloy;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
+using CX.Engine;
+using CX.Framework;
+using CX.Services.Anim;
+using CX.Services.Camera;
+
+namespace CX.Services.WorldCollision;
+
+// Opt-in positive-only approach veto. All DB access stays on the thread
+// that published the matching world view. No sample is a native permit.
+internal static class ReleaseWallGuard
+{
+    private const int CaptureBudget=262144,FaceBudget=8192;
+    private readonly record struct FaceRow(DbId Part,DbId Owner,int Index,int Surface,MotionTriangle Triangle);
+    private sealed record Sample(long Serial,nint Player,nint Area,uint ActorId,uint AreaId,DbId Scene,DbId Body,
+        long Frame,long Tick,Vector3 Root,Vector3 Facing,SceneMutationStamp Marks,TemporalPoseStamp Pose,
+        long Attachment,SampleBodyBox[] Boxes,FaceRow[] Rows,MotionTriangle[] Faces,ExtenderLog Log);
+    internal readonly record struct Candidate(long Serial,ReleaseWallBracket Bracket);
+    [ThreadStatic] private static Sample? _sample;
+    [ThreadStatic] private static long _serial;
+    [ThreadStatic] private static int _stops;
+
+    internal static void Invalidate()=>_sample=null;
+    private static SceneMutationStamp Marks()=>SceneMutationStamp.Read() with {Frame=0};
+    private static bool Touches(in MotionTriangle t,Vector3 lo,Vector3 hi)
+    {
+        var a=Vector3.Min(t.A,Vector3.Min(t.B,t.C));var b=Vector3.Max(t.A,Vector3.Max(t.B,t.C));
+        return a.X<=hi.X&&b.X>=lo.X&&a.Y<=hi.Y&&b.Y>=lo.Y&&a.Z<=hi.Z&&b.Z>=lo.Z;
+    }
+    private static MeshDef? Walkmesh(DbId scene,DbId part,out DbId owner)
+    {
+        owner=default;
+        if(!SceneDb.Parts.Valid(part))return null;
+        int p=part.Index;owner=SceneDb.PartObj[p];
+        if(!SceneDb.Objects.Valid(owner)||SceneDb.ObjScene[owner.Index]!=scene||
+            !SceneDb.HitObjStatic[owner.Index]||!SceneDb.ObjAttachTo[owner.Index].IsNull||
+            (SceneDb.HitObjClass[owner.Index]&HitTest.ClassTile)==0||
+            SceneDb.PartMerged[p]||SceneDb.PartModel[p] is not { } model||model.Refusals!=0||
+            (uint)SceneDb.PartNode[p]>=(uint)model.Nodes.Length)return null;
+        var node=model.Nodes[SceneDb.PartNode[p]];
+        return node.Kind==NodeKind.Aabb&&node.Mesh is {WalkMesh:true,Render:false} mesh?mesh:null;
+    }
+    private static bool ReadFace(MeshDef mesh,DbId part,int index,out MotionTriangle t)
+    {
+        t=default;
+        if((uint)index>=(uint)mesh.Faces.Length)return false;
+        var f=mesh.Faces[index];
+        return PhysicalSurfaceReference.TryFace(mesh.Positions,f.V0,f.V1,f.V2,
+            f.Surface,SceneDb.PartWorld[part.Index],out t);
+    }
+    private static bool ReadWalls(DbId scene,Vector3 root,Span<FaceRow> rows,out int count)
+    {
+        count=0;
+        Vector3 lo=root-new Vector3(2,2,.1f),hi=root+new Vector3(2,2,3.5f);
+        Span<DbId> primary=stackalloc DbId[16];
+        if(!WalkCells.TryPrimaryParts(scene,lo,hi,primary,out int parts))return false;
+        Span<sbyte> surfaces=stackalloc sbyte[64];surfaces.Clear();
+        int work=0;
+        foreach(var part in primary[..parts])
+        {
+            var mesh=Walkmesh(scene,part,out var owner);
+            if(mesh==null)continue;
+            for(int i=0;i<mesh.Faces.Length;i++)
+            {
+                if(++work>FaceBudget)return false;
+                int surface=mesh.Faces[i].Surface;
+                if((uint)surface>=64||!ReadFace(mesh,part,i,out var t)||
+                    !Touches(t,lo,hi)||ReleaseWallPolicy.Axis(t)<0)continue;
+                if(surfaces[surface]==0)
+                    surfaces[surface]=(sbyte)(JumpTerrainRules.TryWalkable(surface,out bool walkable)&&!walkable?1:-1);
+                if(surfaces[surface]!=1)continue;
+                if(count==rows.Length)return false;
+                rows[count++]=new(part,owner,i,surface,t);
+            }
+        }
+        return count>0;
+    }
+    private static bool Enabled(int first,int p,DbId body)
+    {
+        for(int at=p;at!=-1;at=SceneDb.PartParent[at])
+            if(at<first||at>p||!SceneDb.Parts.LiveAt(at)||SceneDb.PartObj[at]!=body||
+                !SceneDb.PartEnabled[at]||SceneDb.PartParent[at]>=at)return false;
+        return true;
+    }
+
+    // Positive witnesses only: actual direct rigid CPU ranges. Missing skin,
+    // dangly/composed/equipment meshes never become a clearance certificate.
+    private static bool ReadBoxes(DbId body,Vector3 root,Span<SampleBodyBox> boxes,out int count)
+    {
+        count=0;int work=0;
+        int first=SceneDb.ObjPartFirst[body.Index],n=SceneDb.ObjPartCount[body.Index];
+        if(first<0||n<=0||n>512||(long)first+n>SceneDb.Parts.High)return false;
+        for(int p=first;p<first+n;p++)
+        {
+            if(!Enabled(first,p,body)||SceneDb.PartMerged[p]||SceneDb.PartBoneBase[p]>=0||
+                SceneDb.PartModel[p] is not { } model||model.Refusals!=0||
+                (uint)SceneDb.PartNode[p]>=(uint)model.Nodes.Length||
+                model.Nodes[SceneDb.PartNode[p]].Kind!=NodeKind.TriMesh||
+                SceneDb.PartMeshDef[p] is not {Render:true,WalkMesh:false} mesh)continue;
+            int recipe=SceneDb.PartRecipe[p];var mtr=SceneDb.PartMtr[p];
+            if(!DrawRecipe.Held(recipe)||!ReferenceEquals(DrawRecipe.Mesh(recipe),mesh)||
+                (DrawRecipe.Flags(recipe)&(RecipeFlag.Dangly|RecipeFlag.AnimMesh|RecipeFlag.Wash|
+                    RecipeFlag.Beaming|RecipeFlag.Skinned))!=0||
+                (mtr!=null&&(mtr.ShaderVs.Length!=0||mtr.ShaderFs.Length!=0||mtr.ShaderGs.Length!=0)))continue;
+            uint gen=DrawRecipe.Gen(recipe);int range=DrawRecipe.Range(recipe);
+            var world=SceneDb.PartWorld[p];
+            if(!MeshArena.HostNumericBounds(range,false,ReadOnlySpan<Matrix4x4>.Empty,world,root,
+                ref work,CaptureBudget,out _,out int rg,out var lo,out var hi))
+            {
+                if(work>=CaptureBudget)return false;
+                continue;
+            }
+            var box=new SampleBodyBox(lo,hi,true);
+            if(!box.Supported||!MeshArena.HostRangeMatches(range,rg)||!DrawRecipe.Held(recipe)||
+                DrawRecipe.Gen(recipe)!=gen||DrawRecipe.Range(recipe)!=range||SceneDb.PartRecipe[p]!=recipe||
+                SceneDb.PartWorld[p]!=world)return false;
+            if(count==boxes.Length)return false;
+            boxes[count++]=box;
+        }
+        return count>0;
+    }
+    internal static void Capture(nint player,nint area,DbId scene,DbId body,Vector3 root,long frame,ExtenderLog log)
+    {
+        _sample=null;
+        if(!EmbeddedHostDriveTrace.WallGuardReady)return;
+        try
+        {
+            if(player==0||area==0||CameraService.PlayerCreature()!=player||
+                !SceneDb.Scenes.Valid(scene)||!SceneDb.SceneIsWorld[scene.Index]||
+                !SceneDb.Objects.Valid(body)||SceneDb.ObjScene[body.Index]!=scene||
+                SceneDb.ObjFacade[body.Index]!=PoseService.GobOf(player)||
+                SceneDb.ObjWorld[body.Index].Translation!=root||
+                !SampleBodyBox.Point(root)||JumpPositionService.AirborneFor(player))return;
+            var actor=new CNWCObject(player);var creature=new CNWCCreature(player);
+            if(actor.AreaPtr!=area||actor.Position!=root||creature.PathFromServer!=0||creature.CorrectionMs!=0)return;
+            var marks=Marks();var pose=DbAnim.ReadTemporalPose(body);long attachment=DbAnim.AttachmentRevision;
+            if(pose.Owner!=body.Value||pose.End<=0||pose.Thread!=Environment.CurrentManagedThreadId)return;
+            Span<FaceRow> rows=stackalloc FaceRow[ReleaseWallPolicy.MaxFaces];
+            if(!ReadWalls(scene,root,rows,out int faces))return;
+            Span<SampleBodyBox> boxes=stackalloc SampleBodyBox[ReleaseWallPolicy.MaxBoxes];
+            if(!ReadBoxes(body,root,boxes,out int count)||count*faces>ReleaseWallPolicy.MaxPairs)return;
+            if(Marks()!=marks||DbAnim.ReadTemporalPose(body)!=pose||DbAnim.AttachmentRevision!=attachment||
+                CameraService.PlayerCreature()!=player||actor.Position!=root||actor.AreaPtr!=area)return;
+            var triangles=new MotionTriangle[faces];for(int i=0;i<faces;i++)triangles[i]=rows[i].Triangle;
+            _sample=new(++_serial,player,area,actor.Id,new CNWCArea(area).Id,scene,body,frame,Environment.TickCount64,
+                root,actor.Orientation,marks,pose,attachment,boxes[..count].ToArray(),rows[..faces].ToArray(),triangles,log);
+        }
+        catch(Exception){_sample=null;}
+    }
+    private static bool SampleCurrent(Sample s)
+    {
+        long now=Environment.TickCount64;
+        if(!ReferenceEquals(_sample,s)||!EmbeddedHostDriveTrace.WallGuardReady||
+            now<s.Tick||now-s.Tick>=100||CameraService.PlayerCreature()!=s.Player||
+            CameraMotionReview.Current(s.Player,s.Area,s.ActorId,s.AreaId)?.Frame!=s.Frame||
+            !SceneDb.Scenes.Valid(s.Scene)||!SceneDb.Objects.Valid(s.Body)||
+            SceneDb.ObjScene[s.Body.Index]!=s.Scene||SceneDb.ObjFacade[s.Body.Index]!=PoseService.GobOf(s.Player)||
+            SceneDb.ObjWorld[s.Body.Index].Translation!=s.Root||Marks()!=s.Marks||
+            DbAnim.ReadTemporalPose(s.Body)!=s.Pose||DbAnim.AttachmentRevision!=s.Attachment)return false;
+        var actor=new CNWCObject(s.Player);var c=new CNWCCreature(s.Player);
+        return actor.Id==s.ActorId&&actor.AreaPtr==s.Area&&new CNWCArea(s.Area).Id==s.AreaId&&
+            actor.Position==s.Root&&actor.Orientation==s.Facing&&c.PathFromServer==0&&c.CorrectionMs==0&&
+            !JumpPositionService.AirborneFor(s.Player);
+    }
+    private static bool FaceCurrent(Sample s,int index)
+    {
+        if((uint)index>=(uint)s.Rows.Length)return false;
+        var r=s.Rows[index];
+        var mesh=Walkmesh(s.Scene,r.Part,out var owner);
+        if(mesh==null||owner!=r.Owner||(uint)r.Index>=(uint)mesh.Faces.Length||
+            mesh.Faces[r.Index].Surface!=r.Surface||!ReadFace(mesh,r.Part,r.Index,out var t)||t!=r.Triangle)return false;
+        Span<DbId> parts=stackalloc DbId[16];
+        if(!WalkCells.TryPrimaryParts(s.Scene,s.Root-new Vector3(2,2,.1f),
+            s.Root+new Vector3(2,2,3.5f),parts,out int count))return false;
+        foreach(var p in parts[..count])if(p==r.Part)return true;
+        return false;
+    }
+    internal static bool TryFind(nint player,nint area,Vector3 actual,Vector3 desired,Vector2 wish,
+        float distance,float height,out Candidate candidate)
+    {
+        candidate=default;
+        var s=_sample;
+        try
+        {
+            if(s==null||s.Player!=player||s.Area!=area||actual!=s.Root||!SampleCurrent(s)||
+                !ReleaseWallPolicy.TryFind(s.Boxes,s.Faces,actual,desired,wish,distance,height,out var bracket)||
+                !FaceCurrent(s,bracket.Face)||!JumpTerrainRules.TryWalkable(s.Rows[bracket.Face].Surface,out bool walkable)||
+                walkable||!SampleCurrent(s))return false;
+            candidate=new(s.Serial,bracket);return true;
+        }
+        catch(Exception){return false;}
+    }
+    internal static bool Current(Candidate candidate)
+    {
+        var s=_sample;
+        try{return s!=null&&s.Serial==candidate.Serial&&SampleCurrent(s)&&FaceCurrent(s,candidate.Bracket.Face);}
+        catch(Exception){return false;}
+    }
+    internal static void NoteStop(Candidate candidate)
+    {
+        var s=_sample;
+        if(s==null||s.Serial!=candidate.Serial||_stops>=40)return;
+        ++_stops;
+        try{s.Log.Info($"[efp-wall] sampled approach stop #{_stops} root={s.Root} face={s.Rows[candidate.Bracket.Face].Index} boxes={s.Boxes.Length} wall_faces={s.Rows.Length}");}
+        catch(Exception){}
+    }
+}
+#endif

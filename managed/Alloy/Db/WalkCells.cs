@@ -74,6 +74,36 @@ public static class WalkCells
         return true;
     }
 
+    // Owner-thread snapshot of the actual filed primary AABB parts in a
+    // bounded local region. No scene-wide scan, and no assertion that
+    // this render-side registry contains every native obstacle.
+    internal static bool TryPrimaryParts(DbId scene,Vector3 lo,Vector3 hi,Span<DbId> output,out int count)
+    {
+        count=0;
+        if(!SceneDb.Scenes.Valid(scene)||!float.IsFinite(lo.X)||!float.IsFinite(lo.Y)||
+            !float.IsFinite(hi.X)||!float.IsFinite(hi.Y)||lo.X>hi.X||lo.Y>hi.Y||
+            MathF.Max(MathF.Abs(lo.X),MathF.Abs(hi.X))>32768||
+            MathF.Max(MathF.Abs(lo.Y),MathF.Abs(hi.Y))>32768)return false;
+        int x0=Leaf(lo.X),x1=Leaf(hi.X),y0=Leaf(lo.Y),y1=Leaf(hi.Y),work=0;
+        if(x1-x0>3||y1-y0>3)return false;
+        for(int y=y0;y<=y1;y++)for(int x=x0;x<=x1;x++)
+        {
+            if(!_state.Cells.TryGetValue((scene.Value,x,y),out var list))continue;
+            DbId owner=default;long best=-1;
+            foreach(var e in list)
+            {
+                if(++work>128){count=0;return false;}
+                if(!SceneDb.Parts.Valid(e.Part))continue;
+                if(e.Seq>best||(e.Seq==best&&e.Part.Index>owner.Index))
+                {best=e.Seq;owner=e.Part;}
+            }
+            if(owner.IsNull)continue;
+            if(count==output.Length){count=0;return false;}
+            output[count++]=owner;
+        }
+        return true;
+    }
+
     /// <summary>The leaf index along one axis: a pivot on a boundary goes to the lower cell, as the BSP's
     /// <c>n.p + d &lt;= 0</c> branch sends it.</summary>
     internal static int Leaf(float v) => (int)MathF.Ceiling(v / TileBuild.TileSize) - 1;

@@ -119,6 +119,30 @@ internal static class GroundInputFixture
         Expect(one.Matches(one,fence,1000,default,default,true,true,true),"single-point local cancellation");
         var slope=predicted with {Second=new(.5f,0,.01f)};
         Expect(!slope.Matches(slope,fence,1000,default,default,true,true,true),"slope delegated to native");
+        Vector3 wallRoot=new(0,.5f,1);
+        var wallBox=new SampleBodyBox(new(-.1f,.07f,1),new(.1f,.4f,1.2f),true);
+        var face=new MotionTriangle(new(-5,0,-2),new(5,0,-2),new(0,0,5));
+        bool Approach(Vector2 wish,SampleBodyBox box,MotionTriangle wall,Vector3? desired=null,float distance=.1f)
+            =>ReleaseWallPolicy.TryFind(new[]{box},new[]{wall},wallRoot,desired??wallRoot,wish,distance,2,out _);
+        Expect(ReleaseWallPolicy.TryFind(new[]{wallBox},new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,
+            out var bracket)&&bracket.Face==0&&MathF.Abs(bracket.Near.Y-.22f)<.00001f&&
+            MathF.Abs(bracket.Beyond.Y+.05f)<.00001f,"appearance-specific approach bracket");
+        Expect(!Approach(Vector2.UnitY,wallBox,face),"retreat never gets new veto");
+        Expect(!Approach(Vector2.UnitX,wallBox,face),"parallel movement never gets new veto");
+        Expect(!Approach(-Vector2.UnitY,wallBox with {Lo=new(-.1f,-.01f,1)},face),"initial overlap delegated to native");
+        Expect(!Approach(-Vector2.UnitY,wallBox with {Lo=new(-.1f,.2f,1)},face),"smaller body does not reach wall");
+        var shortWall=new MotionTriangle(new(2,0,-2),new(5,0,-2),new(3,0,5));
+        Expect(!Approach(-Vector2.UnitY,wallBox,shortWall),"finite wall endpoint");
+        Expect(!Approach(-Vector2.UnitY,wallBox,face,wallRoot+new Vector3(.03f,0,0)),"divergent desired root");
+        Expect(!Approach(-Vector2.UnitY,wallBox,face,wallRoot+new Vector3(0,0,.01f)),"different floor");
+        Expect(!Approach(-Vector2.UnitY,wallBox,face,distance:.5f),"unsupported lookahead");
+        Expect(ReleaseWallPolicy.Corroborated(1,0,1,0),"both native brackets must agree");
+        foreach(var invalid in new[]{(-1,0,1,0),(1,1,1,0),(1,0,0,0),(1,0,1,-1)})
+            Expect(!ReleaseWallPolicy.Corroborated(invalid.Item1,invalid.Item2,invalid.Item3,invalid.Item4),
+                "indeterminate or conflicting native bracket");
+        var tooManyBoxes=new SampleBodyBox[ReleaseWallPolicy.MaxBoxes+1];
+        Expect(!ReleaseWallPolicy.TryFind(tooManyBoxes,new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,out _),
+            "bounded positive query");
         Console.WriteLine($"EFP_RELEASE_MOVEMENT_PASS ({n} assertions; local unknown preservation and restricted host stop predicate)");
     }
 
