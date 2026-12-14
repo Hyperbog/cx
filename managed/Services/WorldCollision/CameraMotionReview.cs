@@ -109,7 +109,6 @@ internal static class CameraMotionReview
                 contacts=resolved.OutstandingContacts; evidenceLost=resolved.LocalEvidenceLost;
                 Volatile.Write(ref _sample,new Sample(s.Player,s.Area,owner,frame.Index,resolved.Window));
                 status="published";
-                ReleaseWallGuard.Capture(s.Player,s.Area,s.Scene,s.Body,s.Root,frame.Index,s.Log);
                 EmbeddedHostDriveTrace.NoteCoordinatedGeometry(s.Player,s.Area,s.Scene,s.Body,s.Root,frame.Index,envelope);
                 return;
             }
@@ -118,10 +117,10 @@ internal static class CameraMotionReview
         finally
         {
             if (status=="published") _published++;
-            else { _rejected++; History.Gap(); ReleaseWallGuard.Invalidate(); Volatile.Write(ref _sample,null); }
-            if (now >= _nextLog || status!=_lastStatus || history!=_lastHistory)
+            else { _rejected++; History.Gap(); Volatile.Write(ref _sample,null); }
+            if (now >= _nextLog)
             {
-                _nextLog=now+250; _lastStatus=status; _lastHistory=history;
+                _nextLog=now+1000; _lastStatus=status; _lastHistory=history;
                 s.Log.Info(FormattableString.Invariant($"[wcs-motion-view] frame={frame.Index} epoch={_epoch} status={status} history={history} reference_frame={referenceFrame} local_contacts={contacts} local_evidence_lost={evidenceLost} published={_published} rejected={_rejected} root={s.Root} eye={s.Eye} capture_us={(Stopwatch.GetTimestamp()-start)*1000000d/Stopwatch.Frequency:F1}"));
             }
         }

@@ -67,6 +67,13 @@ internal static class RigEyeFixture
         Expect(MathF.Abs(common.Resolve(4,5.75f,true,.016f)-5.75f)<1e-6f,"native lead does not move camera ahead of body");
         Expect(MathF.Abs(common.Resolve(4.8f,6.1f,true,.016f)-6.55f)<1e-6f,"body catchup moves eye exactly once");
         Expect(MathF.Abs(common.Resolve(4,5.6f,false,.016f)-5.75f)<1e-6f,"landing shares root");
+        // RC1 frame 1063: the valid head eye was 6.28574, then the
+        // old jump height stage replaced it with 7.22981.
+        var liveJumpEye=new JumpEyeHeight();
+        liveJumpEye.Resolve(4.2f,6.05067f,false,.016f);
+        Expect(liveJumpEye.Resolve(5.37914f,6.28574f,true,.012496f,true)==6.28574f,"RC1 head eye not overwritten");
+        Expect(liveJumpEye.Resolve(4.2f,5.93f,false,.016f,true)==5.93f,"landing follows live head");
+        Expect(liveJumpEye.Resolve(5f,6.65f,true,.016f,false)==6.65f,"missing rig fallback does not inherit head history");
         var slow=NativeAirProfile.Read(1500,3000);
         var fast=NativeAirProfile.Read(2500,4500);
         Expect(MathF.Abs(slow.Walk-1.5f)<1e-6f&&MathF.Abs(slow.Run-3f)<1e-6f,"native gait conversion");

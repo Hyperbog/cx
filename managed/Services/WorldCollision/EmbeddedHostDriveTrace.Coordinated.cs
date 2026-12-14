@@ -54,7 +54,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     internal static void NoteCoordinatedGeometry(nint actor,nint area,CX.Alloy.Db.DbId scene,
         CX.Alloy.Db.DbId body,System.Numerics.Vector3 root,long frame,CameraEnvelope camera)
     {
-        if(_geometryBusy||System.Threading.Volatile.Read(ref _geometryAttempts)>=GeometryAttemptLimit)return;
+        if(!DetailedGeometryReview.Boot||_geometryBusy||System.Threading.Volatile.Read(ref _geometryAttempts)>=GeometryAttemptLimit)return;
         long now=Environment.TickCount64;
         if(now<_nextGeometry)return;
         int capture=0;long input=0;

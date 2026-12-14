@@ -18,6 +18,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         false,Tier.ChatOnly,Effect.Restart,help:"Experimental single-player native stop; no body collision enforcement.");
     internal static readonly Knob<bool> ReleaseWallStop=ReleaseMovementGroup.Toggle("wallstop","Sampled body wall approach guard",
         false,Tier.ChatOnly,Effect.Restart,help:"Experimental rigid-body approach guard. Requires hoststop; native recovery and correction retained.");
+    internal static readonly Knob<bool> DetailedGeometryReview=ReleaseMovementGroup.Toggle("geometryreview","Detailed diagnostic geometry capture",
+        false,Tier.ChatOnly,Effect.Restart,help:"Research-only geometry capture; not required for wall enforcement.");
     internal static bool WallGuardReady=>_releaseStopReady&&ReleaseWallStop.Boot&&ReviewReady;
     private static bool _releaseStopReady;
     private static delegate* unmanaged<nint,nint,int> _receiveAbort;

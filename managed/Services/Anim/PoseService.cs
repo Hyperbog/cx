@@ -293,7 +293,7 @@ public sealed unsafe class PoseService : IExtenderService
         if (body != IntPtr.Zero) { Attached(gob, root, bones, slot, body, next, dt, t0); return; }
         // out of the view volume the engine does not even advance the gob's time: nothing to correct
         found &= PoseRig.InView(gob) && Near(gob);
-        if (slot >= 0 && found && _slots[slot].Root == root) Stride.Pre(ref _slots[slot], gob);
+        if (slot >= 0 && found && _slots[slot].Root == root) { if (LocalFlight(gob)) Stride.Scale(ref _slots[slot], gob, 1f); else Stride.Pre(ref _slots[slot], gob); }
 
         long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
         next(gob, dt);
@@ -330,7 +330,7 @@ public sealed unsafe class PoseService : IExtenderService
             Stride.Sync(gob, body, ref tracked ? ref _slots[bs] : ref _none, tracked, tracked ? Stride.Of(_slots[bs]) : 1f, dt);
         }
         else if (slot >= 0 && bones.Legs && PoseRig.InView(gob) && Near(gob) && _slots[slot].Root == root)
-            Stride.Pre(ref _slots[slot], gob);
+            { if (LocalFlight(gob)) Stride.Scale(ref _slots[slot], gob, 1f); else Stride.Pre(ref _slots[slot], gob); }
         _ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         return PoseRig.TakeWrote();
     }
@@ -640,10 +640,27 @@ public sealed unsafe class PoseService : IExtenderService
         }
     }
 
+    // The native animation still advances and attachments still copy its pose.
+    // Only the ground-conditioned correction layer is suspended for this body.
+    internal static bool LocalFlight(IntPtr gob)
+    {
+        if (!_creatures || gob == IntPtr.Zero || !JumpPositionService.IsAirborne) return false;
+        IntPtr player = CameraService.PlayerCreature();
+        return JumpPositionService.AirborneFor(player) && GobOf(player) == gob;
+    }
+
     private static void Apply(ref Slot s, IntPtr gob, IntPtr root, in Bones bones, IntPtr scene, float dt)
     {
         long now = System.Diagnostics.Stopwatch.GetTimestamp(), since = now - s.Stamp;
         s.Stamp = now;
+        if (LocalFlight(gob))
+        {
+            // DbBefore/OnAnimate restored saved corrections before animation.
+            // Drop cached floor contacts, pelvis springs, stride and transition
+            // history so the first grounded pose cannot inherit airborne IK.
+            s = new Slot { Gob = gob, Stamp = now, RateNext = 1f };
+            return;
+        }
         float scale = PoseRig.Scale(gob, _scale);
         if (!(scale > 1e-4f)) return;
         World(root, out Vector3 rootW, out Quaternion rootWq);

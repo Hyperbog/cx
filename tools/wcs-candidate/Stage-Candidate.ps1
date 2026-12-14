@@ -29,12 +29,12 @@ try{
 }finally{$f.Dispose()}
 $hash=(Get-FileHash -LiteralPath $dll).Hash.ToLowerInvariant()
 $m=[ordered]@{
-    schema=3;release='1.0-rc1';purpose='Consolidated first-person single-player release candidate'
+    schema=3;release='1.0-rc2';purpose='Consolidated first-person single-player release candidate'
     source=$source;tree=$tree;workflow_run=$env:GITHUB_RUN_ID;workflow_attempt=$env:GITHUB_RUN_ATTEMPT
     contact_capture=$true;clearance_preview=$true;host_trace=$true;camera_motion_review=$true
     host_clearance_active=$false;render_mesh_enforcement=$false;native_input_intervention=$true
     gameplay_qualified=$false;installed=$false;security_scan='not performed'
-    profile_applied_by_installer=$false;activation_profile='RC1-activation.cfg'
+    profile_applied_by_installer=$false;activation_profile='RC2-activation.cfg'
     experimental_hoststop_default=$false;experimental_wallstop_default=$false;cbms_default=$false
     sampled_wall_veto_available=$true;full_collision_authority=$false
     cbms_native_rate_candidate=$true;shared_jump_anchor_candidate=$true
@@ -46,19 +46,19 @@ New-Item -ItemType Directory -Path 'wcs-candidate-stage' | Out-Null
 Copy-Item -LiteralPath $dll -Destination 'wcs-candidate-stage/version.dll'
 Copy-Item -LiteralPath 'cx-windows-x64/LICENSES.txt' -Destination 'wcs-candidate-stage/LICENSES.txt'
 Copy-Item -LiteralPath 'tools/wcs-candidate/WCS-Install.ps1' -Destination 'wcs-candidate-stage/WCS-Install.ps1'
-Copy-Item -LiteralPath 'docs/release-rc1-validation.md' -Destination 'wcs-candidate-stage/VALIDATION.md'
-Copy-Item -LiteralPath 'tools/wcs-candidate/RC1-activation.cfg' -Destination 'wcs-candidate-stage/RC1-activation.cfg'
+Copy-Item -LiteralPath 'docs/release-rc2-validation.md' -Destination 'wcs-candidate-stage/VALIDATION.md'
+Copy-Item -LiteralPath 'tools/wcs-candidate/RC2-activation.cfg' -Destination 'wcs-candidate-stage/RC2-activation.cfg'
 $m|ConvertTo-Json -Depth 5|Set-Content -Encoding UTF8 'wcs-candidate-stage/manifest.json'
 if((Get-FileHash 'wcs-candidate-stage/version.dll').Hash.ToLowerInvariant() -ne $hash){throw 'Staging mismatch'}
 Get-ChildItem -LiteralPath 'wcs-candidate-stage' -File|Sort-Object Name|ForEach-Object{
     "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)"
 }|Set-Content -Encoding ascii 'wcs-candidate-stage/SHA256SUMS.txt'
 & ./tools/wcs-candidate/Test-Installer.ps1 -Package 'wcs-candidate-stage'
-$zip='NWN-EE-First-Person-v1.0-RC1-'+$source.Substring(0,8)+'.zip'
+$zip='NWN-EE-First-Person-v1.0-RC2-'+$source.Substring(0,8)+'.zip'
 Compress-Archive -Path 'wcs-candidate-stage/*' -DestinationPath $zip
 # Verify the extracted archive, including the checksum list itself,
 # against the exact staged files. A ZIP merely existing is not enough.
-$roundtrip=Join-Path ([IO.Path]::GetTempPath()) ('wcs-rc1-'+[guid]::NewGuid().ToString('N'))
+$roundtrip=Join-Path ([IO.Path]::GetTempPath()) ('wcs-rc2-'+[guid]::NewGuid().ToString('N'))
 try {
     Expand-Archive -LiteralPath $zip -DestinationPath $roundtrip
     $files=@(Get-ChildItem -LiteralPath 'wcs-candidate-stage' -File)
@@ -67,7 +67,7 @@ try {
     foreach($file in $files){
         if((Get-FileHash -LiteralPath (Join-Path $roundtrip $file.Name)).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash){throw "Archive mismatch: $($file.Name)"}
     }
-    Write-Host 'WCS_RC1_ARCHIVE_ROUNDTRIP_PASS'
+    Write-Host 'WCS_RC2_ARCHIVE_ROUNDTRIP_PASS'
 }finally{if(Test-Path -LiteralPath $roundtrip){Remove-Item -LiteralPath $roundtrip -Recurse -Force}}
 $zh=(Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
 "$zh  $zip"|Set-Content -Encoding ascii 'candidate-archive-sha256.txt'

@@ -51,6 +51,21 @@ internal static class GroundInputFixture
         Expect(!GroundInputPolicy.ValidOrigins(new(float.NaN),Vector3.Zero),"invalid origin");
         Expect(GroundInputPolicy.OwnsDrain(true,100,100)&&GroundInputPolicy.OwnsDrain(true,100,1600)&&
             !GroundInputPolicy.OwnsDrain(true,100,1601)&&!GroundInputPolicy.OwnsDrain(true,100,99),"bounded stop drain");
+        var continuity=new GroundInputContinuity();
+        var axis=continuity.Select(1,1,Vector2.UnitY,100,wall);
+        Expect(axis.Kind==GroundInputKind.Axis,"continuity enters tangent");
+        Expect(continuity.Select(1,1,Vector2.UnitY,120,new VerdictProbe(clear,clear,clear))==axis,"hold freshly checked tangent");
+        Expect(continuity.Select(1,1,Vector2.UnitY,181,new VerdictProbe(clear,clear,clear)).Kind==GroundInputKind.Requested,"bounded tangent retention");
+        continuity.Reset();
+        Expect(continuity.Select(1,0,Vector2.UnitY,200,wall).Kind==GroundInputKind.Stopped,"continuity blocked");
+        Expect(continuity.Select(1,0,Vector2.UnitY,210,new VerdictProbe(clear,clear,clear)).Kind==GroundInputKind.Stopped,"single clear does not chatter");
+        Expect(continuity.Select(1,0,Vector2.UnitY,220,new VerdictProbe(clear,clear,clear)).Kind==GroundInputKind.Requested,"confirmed clear resumes");
+        continuity.Reset();
+        continuity.Select(1,0,Vector2.UnitY,230,wall);
+        Expect(continuity.Select(-1,0,Vector2.UnitY,240,wall).Kind==GroundInputKind.Requested,"reverse immediate");
+        continuity.Reset();
+        continuity.Select(1,0,Vector2.UnitY,250,wall);
+        Expect(continuity.Select(1,0,Vector2.UnitY,260,new VerdictProbe(unknown,unknown,unknown)).Kind==GroundInputKind.NativeFallback,"unknown never cached");
         ReleaseMovementChecks();
         Console.WriteLine($"EFP_GROUND_INPUT_POLICY_SELFCHECK_PASS ({n} assertions, exact requested axes, native fallback, no recovery latch)");
     }
@@ -127,6 +142,9 @@ internal static class GroundInputFixture
         Expect(ReleaseWallPolicy.TryFind(new[]{wallBox},new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,
             out var bracket)&&bracket.Face==0&&MathF.Abs(bracket.Near.Y-.22f)<.00001f&&
             MathF.Abs(bracket.Beyond.Y+.05f)<.00001f,"appearance-specific approach bracket");
+        var closeRoot=new Vector3(0,.15f,1);
+        Expect(ReleaseWallPolicy.TryFind(new[]{wallBox},new[]{face},closeRoot,closeRoot,-Vector2.UnitY,.1f,2,
+            out var close)&&close.Near.Y>0&&close.Near.Y<closeRoot.Y,"positive bracket close to wall");
         Expect(!Approach(Vector2.UnitY,wallBox,face),"retreat never gets new veto");
         Expect(!Approach(Vector2.UnitX,wallBox,face),"parallel movement never gets new veto");
         Expect(!Approach(-Vector2.UnitY,wallBox with {Lo=new(-.1f,-.01f,1)},face),"initial overlap delegated to native");

@@ -13,7 +13,7 @@ try {
     Put $bin.FullName 'nwmain.exe' 'game'
     Put $bin.FullName 'cx.ini' 'preserve legacy configuration'
     Put $bin.FullName 'cx.cfg' 'preserve current configuration'
-    foreach($name in @('LICENSES.txt','VALIDATION.md','RC1-activation.cfg')){Put $pkg.FullName $name "fixture $name"}
+    foreach($name in @('LICENSES.txt','VALIDATION.md','RC2-activation.cfg')){Put $pkg.FullName $name "fixture $name"}
     $companions=[ordered]@{}
     foreach($name in @('cx_openal.dll','phonon.dll','shaderc_shared.dll','vma.dll')){
         Put $bin.FullName $name $name
@@ -22,18 +22,18 @@ try {
     $old=Get-WcsFixtureHash $bin.FullName 'version.dll';$new=Get-WcsFixtureHash $pkg.FullName 'version.dll'
     $legacyConfig=Get-WcsFixtureHash $bin.FullName 'cx.ini'
     $config=Get-WcsFixtureHash $bin.FullName 'cx.cfg'
-    $m=[ordered]@{schema=3;release='1.0-rc1';gameplay_qualified=$false;profile_applied_by_installer=$false;source=('a'*40);tree=('b'*40);host_clearance_active=$false;render_mesh_enforcement=$false
+    $m=[ordered]@{schema=3;release='1.0-rc2';gameplay_qualified=$false;profile_applied_by_installer=$false;source=('a'*40);tree=('b'*40);host_clearance_active=$false;render_mesh_enforcement=$false
         version_sha256=$new;version_bytes=(Get-Item (Join-Path $pkg.FullName 'version.dll')).Length
         baseline_game_sha256=(Get-WcsFixtureHash $bin.FullName 'nwmain.exe');baseline_version_sha256=$old;companion_sha256=$companions}
     $m|ConvertTo-Json -Depth 5|Set-Content (Join-Path $pkg.FullName 'manifest.json')
-    $required=@('version.dll','LICENSES.txt','WCS-Install.ps1','VALIDATION.md','RC1-activation.cfg','manifest.json')
+    $required=@('version.dll','LICENSES.txt','WCS-Install.ps1','VALIDATION.md','RC2-activation.cfg','manifest.json')
     $required|ForEach-Object{"$(Get-WcsFixtureHash $pkg.FullName $_)  $_"}|Set-Content -Encoding ascii (Join-Path $pkg.FullName 'SHA256SUMS.txt')
     function Run($mode){& $script -Mode $mode -GameBin $bin.FullName}
     function Check($hash){if((Get-WcsFixtureHash $bin.FullName 'version.dll') -ne $hash -or (Get-WcsFixtureHash $bin.FullName 'cx.ini') -ne $legacyConfig -or (Get-WcsFixtureHash $bin.FullName 'cx.cfg') -ne $config){throw 'Unexpected file change'}}
     function Refuses($mode){$refused=$false;try{Run $mode}catch{$refused=$true};if(!$refused){throw "Expected refusal: $mode"}}
     Run Verify;Check $old
-    Put $pkg.FullName 'RC1-activation.cfg' 'tampered';Refuses Verify;Check $old
-    Put $pkg.FullName 'RC1-activation.cfg' 'fixture RC1-activation.cfg'
+    Put $pkg.FullName 'RC2-activation.cfg' 'tampered';Refuses Verify;Check $old
+    Put $pkg.FullName 'RC2-activation.cfg' 'fixture RC2-activation.cfg'
     $sumPath=Join-Path $pkg.FullName 'SHA256SUMS.txt'
     $sums=Get-Content -LiteralPath $sumPath -Raw
     Add-Content -LiteralPath $sumPath -Value ("{0}  ../version.dll" -f ('0'*64));Refuses Verify;Check $old
@@ -60,5 +60,5 @@ try {
     & $script -Mode Install -GameBin $bin.FullName -ExpectedInstalledSha256 $prior
     Check $new
     Run Rollback;Check $prior
-    Write-Host 'WCS_CANDIDATE_INSTALLER_SELFCHECK_PASS (RC1 full inventory, tamper refusal, configuration preservation and rollback)'
+    Write-Host 'WCS_CANDIDATE_INSTALLER_SELFCHECK_PASS (RC2 full inventory, tamper refusal, configuration preservation and rollback)'
 }finally{if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}}

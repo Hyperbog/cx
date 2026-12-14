@@ -12,8 +12,11 @@ internal struct JumpEyeHeight
 
     internal void Reset() => this = default;
 
-    internal float Resolve(float sharedRootZ, float liveEyeZ, bool airborne, float dt)
+    internal float Resolve(float sharedRootZ, float liveEyeZ, bool airborne, float dt, bool tracked = false)
     {
+        // Validated animated head is already in world space. Never add an
+        // independently stored height to it, including the landing frame.
+        if (tracked) { Reset(); return liveEyeZ; }
         float liveHeight = liveEyeZ - sharedRootZ;
         if (!float.IsFinite(liveHeight))
         {

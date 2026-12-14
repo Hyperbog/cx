@@ -107,6 +107,8 @@ public sealed unsafe class CameraDriveService : IExtenderService
     private static long _m11StopAt,_m11StopSerial;
     internal static long M11StopToken=>_m11Stopped?_m11StopSerial:0;
     private static int _m11Blocks, _m11Slides;
+    private static GroundInputContinuity _m11Continuity;
+    private static long _m11NextStopLog, _m11NextBlockLog;
 
     private static bool M11Scope => _probeOk && CameraService.Mode == 2 &&
         CameraModes.Driving.Enabled.V && CameraModes.Driving.FirstPersonActive &&
@@ -116,6 +118,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
     {
         _m11Player = _m11Area = IntPtr.Zero;
         _m11PlayerId=_m11AreaId=0;
+        _m11Continuity.Reset();
         _m11Stopped = false; _m11StopAt = 0;
     }
 
@@ -130,7 +133,11 @@ public sealed unsafe class CameraDriveService : IExtenderService
         if (_m11Player == IntPtr.Zero || _m11Stopped) return;
         _m11Stopped = true; _m11StopAt = Environment.TickCount64;
         ++_m11StopSerial;
-        _log?.Info("[m11drive] keyboard drive stopped; native local path may finish");
+        if (_m11StopAt >= _m11NextStopLog)
+        {
+            _m11NextStopLog = _m11StopAt + 1000;
+            _log?.Info($"[m11drive] keyboard drive stopped; serial={_m11StopSerial} native local path may finish");
+        }
     }
 
     internal static bool M11KeyboardPath(IntPtr creature, IntPtr area, out bool stop)
@@ -160,7 +167,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
     }
     private static GroundInputChoice M11Filter(IntPtr creature, Vector3 right, ref float f, ref float s)
     {
-        var choice=GroundInputPolicy.Select(f,s,new M11InputProbe(creature,right));
+        var choice=_m11Continuity.Select(f,s,new Vector2(right.X,right.Y),Environment.TickCount64,new M11InputProbe(creature,right));
         if(choice.Kind==GroundInputKind.Axis)_m11Slides++;
         f=choice.Forward;s=choice.Side;return choice;
     }
@@ -219,7 +226,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
         D2ObserveInput(a); // observer only, before the existing manual/native abort paths
         if (!M11Scope || (_m11Player != IntPtr.Zero && M11Area() != _m11Area))
             M11Reset();
-        else if (DriveTraceMask(a) == 0) M11Stop();
+        else if (DriveTraceMask(a) == 0) { _m11Continuity.Reset(); M11Stop(); }
         if (FreeCameraService.Active)
         {
             // The keys fly the camera; the engine sees none held (a drive under way is aborted, once).
@@ -295,7 +302,12 @@ public sealed unsafe class CameraDriveService : IExtenderService
                     if (!_m11Stopped)
                     {
                         _m11Blocks++;
-                        _log?.Info($"[m11drive] blocked input #{_m11Blocks}; slides={_m11Slides}");
+                        long tick=Environment.TickCount64;
+                        if(tick>=_m11NextBlockLog)
+                        {
+                            _m11NextBlockLog=tick+1000;
+                            _log?.Info($"[m11drive] blocked input #{_m11Blocks}; slides={_m11Slides}");
+                        }
                         abort=_active&&ClientApi.Message()!=IntPtr.Zero;
                     }
                     M11Stop();
@@ -308,7 +320,8 @@ public sealed unsafe class CameraDriveService : IExtenderService
             if (_m11Stopped) a.DriveChanged = 1; // clear direction resumes immediately
             _m11Stopped = false; _m11StopAt = 0;
         }
-        else if (M11Scope && why == Why.Cancelled) M11Stop();
+        else { _m11Continuity.Reset(); if (M11Scope && why == Why.Cancelled) M11Stop(); }
+        if (JumpPositionService.AirborneFor(cre)) _m11Continuity.Reset();
         _why = why;
         AirWish = Vector2.Zero;
         if (why == Why.Active && firstPersonStrafe && (f != 0f || s != 0f))

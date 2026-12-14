@@ -166,7 +166,7 @@ public sealed unsafe class StepGuardService : IExtenderService
         // No radius changes, forced positions or native-clear overrides.
         if(verdict==GroundProbe.Clear&&ReleaseWallGuard.TryFind(creature,area.Ptr,actual,desired,direction,
             MathF.Min(.25f,WalkProbeDistance(Gait.Rate(actor.Animation,c),c.SpecialWalk,actor.StepMs)),
-            height,out var wall))
+            height,_log,out var wall))
         {
             int near=TestStep(area,creature,actual,wall.Bracket.Near,0,height,NoCreatures);
             if(!Current()||!ReleaseWallGuard.Current(wall))return GroundProbe.Unknown;

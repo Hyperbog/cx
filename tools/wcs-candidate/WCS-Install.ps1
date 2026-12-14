@@ -23,7 +23,7 @@ function Closed {
 }
 # Verify the entire expected RC inventory before trusting its manifest.
 # The archive hash must still be verified independently before executing us.
-$required=@('version.dll','LICENSES.txt','WCS-Install.ps1','VALIDATION.md','RC1-activation.cfg','manifest.json')
+$required=@('version.dll','LICENSES.txt','WCS-Install.ps1','VALIDATION.md','RC2-activation.cfg','manifest.json')
 $seen=@{}
 foreach($line in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SHA256SUMS.txt')){
     if($line -notmatch '^([0-9a-fA-F]{64})  ([A-Za-z0-9_.-]+)$'){throw 'Invalid checksum entry'}
@@ -34,7 +34,7 @@ foreach($line in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SHA256SUMS.t
 }
 if($seen.Count -ne $required.Count){throw 'Incomplete package inventory'}
 $m=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
-if ($m.schema -ne 3 -or $m.release -ne '1.0-rc1' -or $m.source -notmatch '^[0-9a-f]{40}$' -or $m.tree -notmatch '^[0-9a-f]{40}$' -or
+if ($m.schema -ne 3 -or $m.release -ne '1.0-rc2' -or $m.source -notmatch '^[0-9a-f]{40}$' -or $m.tree -notmatch '^[0-9a-f]{40}$' -or
     $m.host_clearance_active -ne $false -or $m.render_mesh_enforcement -ne $false -or
     $m.gameplay_qualified -ne $false -or $m.profile_applied_by_installer -ne $false) {throw 'Unexpected manifest'}
 $payload=Join-Path $PSScriptRoot 'version.dll'
@@ -73,7 +73,7 @@ function Swap([string]$From,[string]$Expected,[string]$Current) {
 if($Mode -eq 'Verify'){
     Write-Host "VERIFIED payload=$($m.version_sha256) game=$($m.baseline_game_sha256) installed=$installed"
     Write-Host "Source=$($m.source) Tree=$($m.tree) Release=$($m.release)"
-    Write-Host 'Settings are not modified. Follow VALIDATION.md to opt in to RC1 features.'
+    Write-Host 'Settings are not modified. Follow VALIDATION.md to opt in to RC2 features.'
     return
 }
 Closed

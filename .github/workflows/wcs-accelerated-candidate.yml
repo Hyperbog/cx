@@ -1,4 +1,4 @@
-name: NWN EE first-person RC1 qualification
+name: NWN EE first-person RC2 qualification
 on:
   workflow_dispatch:
   push:
@@ -6,7 +6,7 @@ on:
     paths:
       - '.github/workflows/wcs-accelerated-candidate.yml'
       - 'tools/wcs-candidate/**'
-      - 'docs/release-rc1-validation.md'
+      - 'docs/release-rc2-validation.md'
       - 'managed/Services/Camera/CameraDriveService.cs'
       - 'managed/Services/Camera/GroundInputPolicy.cs'
 permissions:
@@ -63,8 +63,8 @@ jobs:
           & ./tools/wcs-candidate/Stage-Candidate.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: NWN-EE-First-Person-v1.0-RC1
+          name: NWN-EE-First-Person-v1.0-RC2
           path: |
-            NWN-EE-First-Person-v1.0-RC1-*.zip
+            NWN-EE-First-Person-v1.0-RC2-*.zip
             candidate-archive-sha256.txt
           if-no-files-found: error

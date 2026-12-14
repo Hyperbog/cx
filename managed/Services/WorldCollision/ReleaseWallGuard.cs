@@ -11,8 +11,8 @@ using CX.Services.Camera;
 
 namespace CX.Services.WorldCollision;
 
-// Opt-in positive-only approach veto. All DB access stays on the thread
-// that published the matching world view. No sample is a native permit.
+// Opt-in positive-only approach veto. Capture on the native input thread,
+// independently of diagnostic camera review. No sample is a native permit.
 internal static class ReleaseWallGuard
 {
     private const int CaptureBudget=262144,FaceBudget=8192;
@@ -24,8 +24,12 @@ internal static class ReleaseWallGuard
     [ThreadStatic] private static Sample? _sample;
     [ThreadStatic] private static long _serial;
     [ThreadStatic] private static int _stops;
+    [ThreadStatic] private static long _attemptFrame, _nextReport;
+    [ThreadStatic] private static bool _attempted;
+    [ThreadStatic] private static string? _captureStatus;
+    [ThreadStatic] private static int _attempts, _captures, _stale, _noBracket;
 
-    internal static void Invalidate()=>_sample=null;
+    internal static void Invalidate(){_sample=null;_attempted=false;}
     private static SceneMutationStamp Marks()=>SceneMutationStamp.Read() with {Frame=0};
     private static bool Touches(in MotionTriangle t,Vector3 lo,Vector3 hi)
     {
@@ -124,9 +128,9 @@ internal static class ReleaseWallGuard
         }
         return count>0;
     }
-    internal static void Capture(nint player,nint area,DbId scene,DbId body,Vector3 root,long frame,ExtenderLog log)
+    private static void Capture(nint player,nint area,DbId scene,DbId body,Vector3 root,long frame,ExtenderLog log)
     {
-        _sample=null;
+        _sample=null;_attempts++;_captureStatus="identity";
         if(!EmbeddedHostDriveTrace.WallGuardReady)return;
         try
         {
@@ -136,28 +140,34 @@ internal static class ReleaseWallGuard
                 SceneDb.ObjFacade[body.Index]!=PoseService.GobOf(player)||
                 SceneDb.ObjWorld[body.Index].Translation!=root||
                 !SampleBodyBox.Point(root)||JumpPositionService.AirborneFor(player))return;
+            _captureStatus="native_root";
             var actor=new CNWCObject(player);var creature=new CNWCCreature(player);
             if(actor.AreaPtr!=area||actor.Position!=root||creature.PathFromServer!=0||creature.CorrectionMs!=0)return;
+            _captureStatus="pose_owner";
             var marks=Marks();var pose=DbAnim.ReadTemporalPose(body);long attachment=DbAnim.AttachmentRevision;
             if(pose.Owner!=body.Value||pose.End<=0||pose.Thread!=Environment.CurrentManagedThreadId)return;
+            _captureStatus="wall_inventory";
             Span<FaceRow> rows=stackalloc FaceRow[ReleaseWallPolicy.MaxFaces];
             if(!ReadWalls(scene,root,rows,out int faces))return;
+            _captureStatus="rigid_body_inventory";
             Span<SampleBodyBox> boxes=stackalloc SampleBodyBox[ReleaseWallPolicy.MaxBoxes];
             if(!ReadBoxes(body,root,boxes,out int count)||count*faces>ReleaseWallPolicy.MaxPairs)return;
+            _captureStatus="capture_changed";
             if(Marks()!=marks||DbAnim.ReadTemporalPose(body)!=pose||DbAnim.AttachmentRevision!=attachment||
                 CameraService.PlayerCreature()!=player||actor.Position!=root||actor.AreaPtr!=area)return;
             var triangles=new MotionTriangle[faces];for(int i=0;i<faces;i++)triangles[i]=rows[i].Triangle;
             _sample=new(++_serial,player,area,actor.Id,new CNWCArea(area).Id,scene,body,frame,Environment.TickCount64,
                 root,actor.Orientation,marks,pose,attachment,boxes[..count].ToArray(),rows[..faces].ToArray(),triangles,log);
+            _captures++;_captureStatus="ready";
         }
-        catch(Exception){_sample=null;}
+        catch(Exception){_sample=null;_captureStatus="capture_fault";}
     }
     private static bool SampleCurrent(Sample s)
     {
         long now=Environment.TickCount64;
         if(!ReferenceEquals(_sample,s)||!EmbeddedHostDriveTrace.WallGuardReady||
             now<s.Tick||now-s.Tick>=100||CameraService.PlayerCreature()!=s.Player||
-            CameraMotionReview.Current(s.Player,s.Area,s.ActorId,s.AreaId)?.Frame!=s.Frame||
+            RenderSnapshot.FrameSeq!=s.Frame||
             !SceneDb.Scenes.Valid(s.Scene)||!SceneDb.Objects.Valid(s.Body)||
             SceneDb.ObjScene[s.Body.Index]!=s.Scene||SceneDb.ObjFacade[s.Body.Index]!=PoseService.GobOf(s.Player)||
             SceneDb.ObjWorld[s.Body.Index].Translation!=s.Root||Marks()!=s.Marks||
@@ -181,15 +191,39 @@ internal static class ReleaseWallGuard
         return false;
     }
     internal static bool TryFind(nint player,nint area,Vector3 actual,Vector3 desired,Vector2 wish,
-        float distance,float height,out Candidate candidate)
+        float distance,float height,ExtenderLog? log,out Candidate candidate)
     {
         candidate=default;
-        var s=_sample;
+        if(log==null||!EmbeddedHostDriveTrace.WallGuardReady)return false;
         try
         {
-            if(s==null||s.Player!=player||s.Area!=area||actual!=s.Root||!SampleCurrent(s)||
-                !ReleaseWallPolicy.TryFind(s.Boxes,s.Faces,actual,desired,wish,distance,height,out var bracket)||
-                !FaceCurrent(s,bracket.Face)||!JumpTerrainRules.TryWalkable(s.Rows[bracket.Face].Surface,out bool walkable)||
+            long frame=RenderSnapshot.FrameSeq;
+            var s=_sample;
+            if(s==null||s.Player!=player||s.Area!=area||actual!=s.Root||!SampleCurrent(s))
+            {
+                if(s!=null)_stale++;
+                _sample=null;
+                // At most one capture per frame even if multiple axes are probed.
+                if(!_attempted||_attemptFrame!=frame)
+                {
+                    _attempted=true;_attemptFrame=frame;
+                    var scope=JumpTerrainRules.Scope(CameraService.Module(),player);
+                    if(scope.Area==area&&scope.Scene!=0)
+                        Capture(player,area,new DbId(scope.Scene),FirstPersonVisibility.TrackedBody,actual,frame,log);
+                    else _captureStatus="scope";
+                }
+                s=_sample;
+            }
+            long now=Environment.TickCount64;
+            if(now>=_nextReport)
+            {
+                _nextReport=now+1000;
+                log.Info($"[efp-wall] capture={_captureStatus??"unavailable"} attempts={_attempts} ready={_captures} stale={_stale} no_bracket={_noBracket} stops={_stops}");
+            }
+            if(s==null||s.Player!=player||s.Area!=area||actual!=s.Root||!SampleCurrent(s))return false;
+            if(!ReleaseWallPolicy.TryFind(s.Boxes,s.Faces,actual,desired,wish,distance,height,out var bracket))
+            {_noBracket++;return false;}
+            if(!FaceCurrent(s,bracket.Face)||!JumpTerrainRules.TryWalkable(s.Rows[bracket.Face].Surface,out bool walkable)||
                 walkable||!SampleCurrent(s))return false;
             candidate=new(s.Serial,bracket);return true;
         }

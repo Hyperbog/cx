@@ -24,7 +24,7 @@ internal static class ReleaseWallPolicy
         double d=axis==0?wish.X:wish.Y;
         if(Math.Abs(d)<.15)return false;
         double t=((double)face.A[axis]-root[axis])/d;
-        double lo=t-.22/Math.Abs(d),hi=t+.05/Math.Abs(d);
+        double lo=t-Math.Min(.22,Math.Abs(t*d)*.5)/Math.Abs(d),hi=t+.05/Math.Abs(d);
         if(lo<.01||hi>2||!double.IsFinite(t))return false;
         Vector3 At(double x)=>new((float)(root.X+wish.X*x),(float)(root.Y+wish.Y*x),root.Z);
         Vector3 mid=At(t);mid[axis]=face.A[axis];mid.Z=(float)((double)root.Z+height*.5);

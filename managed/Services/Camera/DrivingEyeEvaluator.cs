@@ -25,7 +25,7 @@ internal static class DrivingEyeEvaluator
     }
 
     private static void SetJumpEyeHeight(IntPtr camera, IntPtr player, float sharedRootZ,
-                                         bool airborne, float dt, ref Vector3 eye)
+                                         bool airborne, float dt, bool tracked, ref Vector3 eye)
     {
         IntPtr module = CameraService.Module();
         IntPtr area = module == IntPtr.Zero ? IntPtr.Zero : new CNWCModule(module).CurrentArea.Ptr;
@@ -40,7 +40,7 @@ internal static class DrivingEyeEvaluator
             _jumpEyeHeight.Reset();
             _jumpEyeOwner = owner;
         }
-        eye.Z = _jumpEyeHeight.Resolve(sharedRootZ, eye.Z, airborne, dt);
+        eye.Z = _jumpEyeHeight.Resolve(sharedRootZ, eye.Z, airborne, dt, tracked);
     }
 
     internal static void ResetAnimatedEye()
@@ -103,7 +103,7 @@ internal static class DrivingEyeEvaluator
     {
         var fallbackPose = new FirstPersonEyePose(fallback, aim);
         bool tracked = RestoreAnimatedEye(player, dt, dialog, fallback, ref dock, ref aim);
-        if (!dialog) SetJumpEyeHeight(camera, player, sharedRoot.Z, airborne, dt, ref dock);
+        if (!dialog) SetJumpEyeHeight(camera, player, sharedRoot.Z, airborne, dt, tracked, ref dock);
         else ResetJumpEye();
         var desired = new FirstPersonEyePose(dock, aim);
         EyeRunEvidence runs = EyeRunEvidence.Unavailable;
