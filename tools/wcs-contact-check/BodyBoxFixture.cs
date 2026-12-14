@@ -51,6 +51,7 @@ internal static class BodyBoxFixture
         }
         NumericalConditioning();
         IndependentOracle();
+        RepeatedMovement();
         Console.WriteLine($"EFP_BODY_BOX_SELFCHECK_PASS ({n} assertions, finite common-time sweep, per-part CPU bounds, sphere-only separation, no authority)");
     }
 
@@ -292,6 +293,202 @@ internal static class BodyBoxFixture
             conservative++;
         }
         Console.WriteLine($"EFP_6E54_ORACLE_PASS ({assertions} assertions; random_cases=576 initial={initial} impact={impact} clear={clear} conservative_permutations={conservative})");
+    }
+
+
+    // Offline fixed-pose sequence only. Rebase the outward enclosure from
+    // the immutable original box, never repeatedly round the previous box.
+    // New declarations per interval are synthetic, not native receipts.
+    private static void RepeatedMovement()
+    {
+        const int budget=2000000;
+        int assertions=0,steps=0,legs=0,holds=0,recoverySteps=0,exactChecks=0;
+        int epoch=0;
+        void Require(bool ok,string why)
+        {
+            assertions++;
+            if(!ok)throw new InvalidOperationException("EFP-6E.5.4D: "+why);
+        }
+        double Dist(Vector3 a,Vector3 b)
+        {
+            double x=(double)a.X-b.X,y=(double)a.Y-b.Y,z=(double)a.Z-b.Z;
+            return Math.Sqrt(x*x+y*y+z*z);
+        }
+        MotionTriangle[] Wall(float ax,float ay,float bx,float by)
+        {
+            Vector3 a=new(ax,ay,-4),b=new(bx,by,-4),c=new(bx,by,4),d=new(ax,ay,4);
+            return new[]{new MotionTriangle(a,b,c),new MotionTriangle(a,c,d)};
+        }
+        MotionTriangle[] Join(MotionTriangle[] a,MotionTriangle[] b)
+        {
+            var both=new MotionTriangle[a.Length+b.Length];
+            a.CopyTo(both,0);b.CopyTo(both,a.Length);return both;
+        }
+        DeclaredFiniteScope Scope()
+        {
+            long from=2L*epoch++;
+            return new(new(75,8,1),3,from,from+1);
+        }
+        DeclaredFiniteFace[] Faces(DeclaredFiniteScope scope,MotionTriangle[] triangles)
+        {
+            var result=new DeclaredFiniteFace[triangles.Length];
+            for(int i=0;i<triangles.Length;i++)
+                result[i]=new(scope,(uint)i+1,99,FiniteFaceRole.BarrierCandidate,triangles[i],triangles[i],0);
+            return result;
+        }
+        SampleBodyBox Box(Vector3 root)=>new(root-new Vector3(.25f),root+new Vector3(.25f),true);
+        DeclaredFinitePart[] Parts(DeclaredFiniteScope scope,SampleBodyBox box)
+            =>new[]{new DeclaredFinitePart(scope,1,3,FinitePartRole.Body,box,box,0)};
+        SampleBodyBox Rebase(SampleBodyBox box,Vector3 original,Vector3 current)
+            =>DeclaredDirectionalSlideReference.Shift(box,original,current);
+        void ClearLeg(Vector3 a,Vector3 b,SampleBodyBox start,MotionTriangle[] triangles,string label)
+        {
+            // The exact oracle expects the box at chord END. Reverse the
+            // segment so the supplied START box is exact; occupied set
+            // is identical. No rounded endpoint translation is needed.
+            foreach(var t in triangles)
+            {
+                exactChecks++;
+                Require(ExactContact(new(b,a),start,t)==EnvelopeContact.Clear,label+" exact leg");
+            }
+            if(a!=b)legs++;
+        }
+        Vector3 Step(Vector3 original,SampleBodyBox box,Vector3 root,Vector3 delta,
+            MotionTriangle[] triangles,string label)
+        {
+            var scope=Scope();var current=Rebase(box,original,root);
+            var target=root+delta;var parts=Parts(scope,current);var faces=Faces(scope,triangles);
+            var r=DeclaredDirectionalSlideReference.Review(scope,root,target,parts,faces,0,budget);
+            steps++;
+            Require(r.Kind!=DeclaredSlideKind.Unknown&&r.Kind!=DeclaredSlideKind.InitialContact,
+                label+" unexpected refusal "+r.Kind);
+            Require(r.Gaps!=0&&r.Work<=budget&&(r.Selected&FiniteContactRole.BodyBarrier)==0,label+" scope/work");
+            Require(r.Via.Z==root.Z&&r.End.Z==root.Z,label+" horizontal");
+            Require(Dist(root,r.Via)+Dist(r.Via,r.End)<=Dist(root,target),label+" path length");
+            Require(r.End==root||Dist(r.End,target)<Dist(root,target),label+" goal progress");
+            ClearLeg(root,r.Via,current,triangles,label);
+            var via=Rebase(current,root,r.Via);
+            ClearLeg(r.Via,r.End,via,triangles,label);
+            // Also check the freshly rebased envelope at the next root;
+            // this is the declared starting geometry of the next interval.
+            ClearLeg(r.End,r.End,Rebase(box,original,r.End),triangles,label+" next");
+            if(r.End==root)holds++;
+            return r.End;
+        }
+
+        var wall=Wall(-16,0,16,0);
+        Vector3 origin=new(0,.5f,1),root=origin;
+        var box=Box(origin);
+        for(int i=0;i<48;i++)
+        {
+            var before=root;
+            root=Step(origin,box,root,new(0,-.125f,0),wall,"head-on");
+            Require(root.X==origin.X&&root.Y<=before.Y&&root.Y>.25f,"head-on no penetration or side drift");
+        }
+        Require(root.Y<.26f,"approach converges near wall");
+        Vector3 settled=root;
+        for(int i=0;i<16;i++)root=Step(origin,box,root,new(0,-.125f,0),wall,"held contact");
+        Require(root==settled,"settled head-on hold");
+        var retreat=root+new Vector3(0,.5f,0);
+        root=Step(origin,box,root,new(0,.5f,0),wall,"retreat");
+        Require(root==retreat,"unrestricted retreat");
+
+        root=origin;
+        for(int i=0;i<32;i++)
+        {
+            var before=root;
+            root=Step(origin,box,root,new(.25f,-.125f,0),wall,"repeated slide");
+            Require(root.X>=before.X&&root.Y<=before.Y&&root.Y>.25f,"slide direction and clearance");
+        }
+        Require(root.X>=4&&root.Y<.26f,"sustained tangent progress");
+
+        var corridor=Join(wall,Wall(-16,.625f,16,.625f));
+        origin=root=new(0,.3125f,1);box=Box(origin);
+        for(int i=0;i<32;i++)
+            root=Step(origin,box,root,new(.25f,i%2==0?.125f:-.125f,0),corridor,"narrow corridor");
+        Require(root.X>=4&&root.Y>.25f&&root.Y<.375f,"alternating corridor progress");
+
+        foreach(int sign in new[]{-1,1})
+        {
+            // Two intersecting walls, on the +Y / +X side of both.
+            // The two cases represent a 45 or 135 degree free sector.
+            var corner=Join(wall,Wall(-16,-16*sign,16,16*sign));
+            origin=root=new(2,.75f,1);box=Box(origin);
+            for(int i=0;i<32;i++)
+                root=Step(origin,box,root,new(-.125f,-.125f,0),corner,"oblique corner "+sign);
+            Require(root.Y>.25f,"corner stays above wall");
+            Vector3 away=new(.5f,.125f,0);
+            var target=root+away;
+            root=Step(origin,box,root,away,corner,"corner retreat");
+            Require(root==target,"corner retreat remains available");
+        }
+
+        var finite=Wall(-2,0,0,0);
+        origin=root=new(-1,.5f,1);box=Box(origin);
+        for(int i=0;i<12;i++)
+            root=Step(origin,box,root,new(.25f,-.125f,0),finite,"finite endpoint");
+        Require(root.X>1&&root.Y<0,"pass wall endpoint without infinite-plane obstruction");
+
+        // Start already overlapping. Witness is explicitly hypothetical,
+        // not a historical safe state. Accept only exact-pair noncreation.
+        origin=root=new(0,.125f,1);box=Box(origin);
+        int previous=int.MaxValue;
+        for(int i=0;i<3;i++)
+        {
+            var scope=Scope();var current=Rebase(box,origin,root);
+            var faces=Faces(scope,wall);var target=root+new Vector3(0,.0625f,0);
+            var witness=new DeclaredClearWitness(scope,new(0,1,1));
+            var r=DeclaredOverlapRecoveryReference.Review(scope,root,target,witness,Parts(scope,current),faces,0,budget);
+            Require(r.Kind==DeclaredRecoveryKind.FiniteRelief&&r.End==target&&r.NewPairs==0,
+                "incremental recovery "+i+" "+r.Kind);
+            int remaining=0;
+            foreach(var t in wall)
+            {
+                var at=ExactContact(new(root,root),current,t);
+                var swept=ExactContact(new(target,root),current,t);
+                var endBox=Rebase(box,origin,target);
+                var end=ExactContact(new(target,target),endBox,t);
+                exactChecks+=3;
+                Require(at!=EnvelopeContact.Invalid&&swept!=EnvelopeContact.Invalid&&end!=EnvelopeContact.Invalid,
+                    "recovery oracle supported");
+                Require(at!=EnvelopeContact.Clear||swept==EnvelopeContact.Clear,"no new swept pair");
+                Require(at!=EnvelopeContact.Clear||end==EnvelopeContact.Clear,"no new endpoint pair");
+                if(end!=EnvelopeContact.Clear)remaining++;
+            }
+            Require(remaining<=previous,"nonincreasing endpoint contact count");
+            previous=remaining;root=r.End;recoverySteps++;
+        }
+        Require(previous==0&&root.Y>.25f,"recovery exits candidate overlap");
+        retreat=root+new Vector3(0,.25f,0);
+        Require(Step(origin,box,root,new(0,.25f,0),wall,"after recovery")==retreat,"ordinary movement restored");
+
+        // Contradictory corridor narrower than the body: never manufacture
+        // a clear state by selecting a direction without recovery evidence.
+        origin=root=new(0,.1875f,1);box=Box(origin);
+        var narrow=Join(wall,Wall(-16,.375f,16,.375f));
+        var narrowScope=Scope();
+        var blocked=DeclaredDirectionalSlideReference.Review(narrowScope,root,root+Vector3.UnitX,
+            Parts(narrowScope,box),Faces(narrowScope,narrow),0,budget);
+        Require(blocked.Kind==DeclaredSlideKind.InitialContact&&blocked.End==root,"impossible corridor defers");
+        var missing=DeclaredOverlapRecoveryReference.Review(narrowScope,root,root+Vector3.UnitX,null,
+            Parts(narrowScope,box),Faces(narrowScope,narrow),0,budget);
+        Require(missing.Kind==DeclaredRecoveryKind.Unknown&&missing.End==root,"no invented escape");
+
+        // Outward rounding is safe per translation but not idempotent under
+        // chained rebasing. Demonstrate why immutable-source rebasing matters.
+        origin=Vector3.Zero;box=Box(origin);var chained=box;
+        Vector3 there=new(.125f,0,0);
+        for(int i=0;i<256;i++)
+        {
+            chained=Rebase(chained,origin,there);
+            chained=Rebase(chained,there,origin);
+            Require(chained.Lo.X<=box.Lo.X&&chained.Hi.X>=box.Hi.X,"chained containment");
+            Require(Rebase(box,origin,origin)==box,"immutable rebase no growth");
+        }
+        double growth=((double)chained.Hi.X-chained.Lo.X)-((double)box.Hi.X-box.Lo.X);
+        Require(growth>0,"chained rounding growth characterized");
+        Console.WriteLine(FormattableString.Invariant(
+            $"EFP_6E54_CONVERGENCE_PASS ({assertions} assertions; steps={steps} nonzero_legs={legs} holds={holds} recovery_steps={recoverySteps} exact_checks={exactChecks} chained_growth_m={growth:R})"));
     }
 
 }
