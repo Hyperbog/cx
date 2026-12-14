@@ -52,6 +52,7 @@ internal static class BodyBoxFixture
         NumericalConditioning();
         IndependentOracle();
         RepeatedMovement();
+        RefinedBoundary();
         Console.WriteLine($"EFP_BODY_BOX_SELFCHECK_PASS ({n} assertions, finite common-time sweep, per-part CPU bounds, sphere-only separation, no authority)");
     }
 
@@ -133,11 +134,11 @@ internal static class BodyBoxFixture
             Require(BodyBoxSweep.Classify(chord,End(1f),t)==EnvelopeContact.InitialContact,"initial edge contact");
             // Exact Y separation persists throughout, and even the slack
             // window begins after X contact ends. Clip intentionally omits
-            // the near-parallel entering time (delta <= slack).
+            // the legacy near-parallel entering time (delta <= slack).
             var slow=new NativeRootChord(new(0,-.75e-6f,0),new(1,0,0));
             var result=BodyBoxSweep.Classify(slow,End(-.5e-6f),t);
-            Require(result==EnvelopeContact.Impact,"documented conservative near-parallel candidate");
-            if(result==EnvelopeContact.Impact)conservative++;
+            Require(result==EnvelopeContact.Clear,"coordinate interval certificate resolves near-parallel candidate");
+            if(result==EnvelopeContact.Clear)conservative++;
         }
 
         // Shape gate has a dimensionless ratio, not an absolute area floor.
@@ -159,7 +160,7 @@ internal static class BodyBoxFixture
         Require(BodyBoxSweep.Classify(new NativeRootChord(Vector3.Zero,new(float.NaN)),valid,face)==EnvelopeContact.Invalid,"nan chord");
         Require(BodyBoxSweep.Classify(stay,valid,new MotionTriangle(face.A,face.B,face.B))==EnvelopeContact.Invalid,"collapsed triangle");
         Require(roundedAway>0&&near>0&&clear>0,"boundary matrix coverage");
-        Console.WriteLine($"EFP_6E54_NUMERICAL_PASS ({n} assertions; collapsed_gaps={roundedAway} positive_slack_gaps={near} clear_gaps={clear} conservative_permutations={conservative})");
+        Console.WriteLine($"EFP_6E54_NUMERICAL_PASS ({n} assertions; collapsed_gaps={roundedAway} positive_slack_gaps={near} clear_gaps={clear} refined_permutations={conservative})");
     }
 
 
@@ -289,10 +290,10 @@ internal static class BodyBoxFixture
         foreach(var t in permutations)
         {
             Require(ExactContact(slow,End(-.5e-6f),t)==EnvelopeContact.Clear,"exact near-parallel separation");
-            Require(BodyBoxSweep.Classify(slow,End(-.5e-6f),t)==EnvelopeContact.Impact,"known conservative contact");
+            Require(BodyBoxSweep.Classify(slow,End(-.5e-6f),t)==EnvelopeContact.Clear,"known conservative contact resolved");
             conservative++;
         }
-        Console.WriteLine($"EFP_6E54_ORACLE_PASS ({assertions} assertions; random_cases=576 initial={initial} impact={impact} clear={clear} conservative_permutations={conservative})");
+        Console.WriteLine($"EFP_6E54_ORACLE_PASS ({assertions} assertions; random_cases=576 initial={initial} impact={impact} clear={clear} refined_permutations={conservative})");
     }
 
 
@@ -489,6 +490,47 @@ internal static class BodyBoxFixture
         Require(growth>0,"chained rounding growth characterized");
         Console.WriteLine(FormattableString.Invariant(
             $"EFP_6E54_CONVERGENCE_PASS ({assertions} assertions; steps={steps} nonzero_legs={legs} holds={holds} recovery_steps={recoverySteps} exact_checks={exactChecks} chained_growth_m={growth:R})"));
+    }
+
+
+    private static void RefinedBoundary()
+    {
+        int n=0,hit=0,clear=0,retained=0;
+        void Require(bool ok,string why)
+        {
+            n++;
+            if(!ok)throw new InvalidOperationException("EFP-6E.5.4F1: "+why);
+        }
+        uint state=0x6e54f1u;
+        double Unit()
+        {
+            state^=state<<13;state^=state>>17;state^=state<<5;
+            return state/(double)uint.MaxValue;
+        }
+        var edge=new MotionTriangle(new(0,0,-4),new(0,0,4),new(0,4,0));
+        for(int i=0;i<2048;i++)
+        {
+            float y=(float)((Unit()*4-2)*1e-6),dy=(float)((Unit()*4-2)*1e-6);
+            float x=(float)(.01+1.19*Unit());
+            var box=new SampleBodyBox(new(x,y-.25f,-.125f),new(x+.25f,y,.125f),true);
+            var chord=new NativeRootChord(new(0,dy,0),Vector3.UnitX);
+            var face=i%2==0?edge:new MotionTriangle(edge.C,edge.B,edge.A);
+            var exact=ExactContact(chord,box,face);
+            var actual=BodyBoxSweep.Classify(chord,box,face);
+            Require(exact!=EnvelopeContact.Invalid&&actual!=EnvelopeContact.Invalid,"supported boundary");
+            Require(actual!=EnvelopeContact.Clear||exact==EnvelopeContact.Clear,
+                $"no missed exact contact seed=6e54f1 case={i} exact={exact} actual={actual}");
+            if(exact!=EnvelopeContact.Clear)hit++;
+            else if(actual==EnvelopeContact.Clear)clear++;
+            else retained++;
+        }
+        Require(hit>0&&clear>0&&retained>0,"mixed boundary coverage");
+        var valid=new SampleBodyBox(new(-.25f),new(.25f),true);
+        Require(BodyBoxSweep.Classify(new NativeRootChord(Vector3.Zero,Vector3.Zero,false),valid,edge)==EnvelopeContact.Invalid,"invalid chord flag");
+        Require(BodyBoxSweep.Classify(new NativeRootChord(new(MathF.BitIncrement(32768f),0,0),Vector3.Zero),valid,edge)==EnvelopeContact.Invalid,"out of domain start");
+        Require(BodyBoxSweep.Classify(new NativeRootChord(Vector3.Zero,new(0,MathF.BitDecrement(-32768f),0)),valid,edge)==EnvelopeContact.Invalid,"out of domain end");
+        Require(BodyBoxSweep.Classify(new NativeRootChord(new(32768f,0,0),Vector3.Zero),valid,edge)!=EnvelopeContact.Invalid,"domain endpoint admitted");
+        Console.WriteLine($"EFP_6E54_REFINED_BOUNDARY_PASS ({n} assertions; cases=2048 exact_hits={hit} clear={clear} retained={retained})");
     }
 
 }

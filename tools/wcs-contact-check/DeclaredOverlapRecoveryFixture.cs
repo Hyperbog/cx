@@ -142,15 +142,29 @@ internal static class DeclaredOverlapRecoveryFixture
             Require(expected.Kind==DeclaredSlideKind.ApproachSlide&&expected.Work<=budget&&
                 expected.Tests<=12+3*count,"scaled candidate bound "+count);
             const int repeats=32;
+            for(int i=0;i<repeats;i++)Require(Run()==expected,"warmup repeatability");
+            var ticks=new long[repeats];
             long bytes=GC.GetAllocatedBytesForCurrentThread();
             long start=System.Diagnostics.Stopwatch.GetTimestamp();
             bool same=true;
-            for(int i=0;i<repeats;i++)same&=Run()==expected;
+            for(int i=0;i<repeats;i++)
+            {
+                long t=System.Diagnostics.Stopwatch.GetTimestamp();
+                same&=Run()==expected;
+                ticks[i]=System.Diagnostics.Stopwatch.GetTimestamp()-t;
+            }
             long elapsed=System.Diagnostics.Stopwatch.GetTimestamp()-start;
             long allocated=GC.GetAllocatedBytesForCurrentThread()-bytes;
             Require(same,"scaled repeatability");
             Console.WriteLine(FormattableString.Invariant(
                 $"EFP_6E54_METRIC faces={count} repeats={repeats} work={expected.Work} tests={expected.Tests} mean_us={elapsed*1000000.0/System.Diagnostics.Stopwatch.Frequency/repeats:F3} bytes_per_query={allocated/(double)repeats:F1}"));
+            Array.Sort(ticks);
+            double micros=1000000.0/System.Diagnostics.Stopwatch.Frequency;
+            var refused=DeclaredDirectionalSlideReference.Review(scope,root,target,parts,faces,0,expected.Work-1);
+            Require(refused.Kind==DeclaredSlideKind.Unknown&&refused.End==root&&refused.Via==root&&
+                refused.Selected==0&&(refused.Gaps&GeometryGap.Budget)!=0&&refused.Work<expected.Work,"scaled budget refusal");
+            Console.WriteLine(FormattableString.Invariant(
+                $"EFP_6E54_TAIL faces={count} samples={repeats} median_us={(ticks[15]+ticks[16])*.5*micros:F3} p95_us={ticks[30]*micros:F3} max_us={ticks[31]*micros:F3} refusal_work={refused.Work}"));
         }
         Console.WriteLine($"EFP_6E54_FOUNDATION_PASS ({assertions} assertions; offline reference only)");
     }

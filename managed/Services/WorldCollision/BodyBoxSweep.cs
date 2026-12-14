@@ -10,7 +10,7 @@ namespace CX.Services.WorldCollision;
 internal readonly record struct SampleBodyBox(Vector3 Lo,Vector3 Hi,bool Valid)
 {
     internal bool Supported=>Valid&&Point(Lo)&&Point(Hi)&&Lo.X<=Hi.X&&Lo.Y<=Hi.Y&&Lo.Z<=Hi.Z;
-    private static bool Point(Vector3 v)=>FiniteWallFace.Finite(v)&&
+    internal static bool Point(Vector3 v)=>FiniteWallFace.Finite(v)&&
         Math.Abs(v.X)<=CameraRegionalSweep.CoordinateLimit&&
         Math.Abs(v.Y)<=CameraRegionalSweep.CoordinateLimit&&Math.Abs(v.Z)<=CameraRegionalSweep.CoordinateLimit;
     internal bool Matches(ActorPartEnvelope s)=>Supported&&
@@ -42,12 +42,12 @@ internal static class BodyBoxSweep
     internal static EnvelopeContact Classify(NativeRootChord c,SampleBodyBox box,in MotionTriangle t)
     {
         if(!box.Supported||!c.Supported||
-            !CameraRegionalSweep.Bounds(c.Start,c.End,1,out _,out _)||
+            !SampleBodyBox.Point(c.Start)||!SampleBodyBox.Point(c.End)||
             !CameraRegionalSweep.Supported(t))return EnvelopeContact.Invalid;
         D a=new(t.A),b=new(t.B),d=new(t.C),lo=new(box.Lo),hi=new(box.Hi);
         D shift=new D(c.Start)-new D(c.End);
         D x=new(1,0,0),y=new(0,1,0),z=new(0,0,1);
-        double enter=0,exit=1;bool initial=true;
+        double enter=0,exit=1;bool initial=true,coordinate=true,refine=false;
         // A linear inequality g(t)<=Slack, using the gaps at both ends.
         bool Clip(double g0,double g1)
         {
@@ -57,9 +57,13 @@ internal static class BodyBoxSweep
             {
                 // Near-parallel constraints do not claim a separating time.
                 if(g0-g1>Slack)enter=Math.Max(enter,Math.BitDecrement((g0-Slack)/(g0-g1)));
+                else if(coordinate)refine=true;
             }
-            else if(g1>Slack&&g1-g0>Slack)
-                exit=Math.Min(exit,Math.BitIncrement((Slack-g0)/(g1-g0)));
+            else if(g1>Slack)
+            {
+                if(g1-g0>Slack)exit=Math.Min(exit,Math.BitIncrement((Slack-g0)/(g1-g0)));
+                else if(coordinate)refine=true;
+            }
             return enter<=exit;
         }
         bool Axis(D v)
@@ -74,12 +78,51 @@ internal static class BodyBoxSweep
             return Clip(sLo+move-tHi,sLo-tHi)&&Clip(tLo-sHi-move,tLo-sHi);
         }
         D ab=b-a,bc=d-b,ca=a-d;
-        if(!Axis(x)||!Axis(y)||!Axis(z)||!Axis(ab.Cross(d-a))||
+        if(!Axis(x)||!Axis(y)||!Axis(z))return EnvelopeContact.Clear;
+        coordinate=false;
+        if(!Axis(ab.Cross(d-a))||
             !Axis(ab.Cross(x))||!Axis(ab.Cross(y))||!Axis(ab.Cross(z))||
             !Axis(bc.Cross(x))||!Axis(bc.Cross(y))||!Axis(bc.Cross(z))||
             !Axis(ca.Cross(x))||!Axis(ca.Cross(y))||!Axis(ca.Cross(z)))
             return EnvelopeContact.Clear;
+        // A new Clear is possible only from an independent, outward
+        // coordinate-axis certificate; never tighten the uncertain oblique axes.
+        if(refine&&CoordinateSeparated(c,box,t))return EnvelopeContact.Clear;
         return initial?EnvelopeContact.InitialContact:EnvelopeContact.Impact;
+    }
+
+    private static double Down(double x)=>Math.BitDecrement(x);
+    private static double Up(double x)=>Math.BitIncrement(x);
+
+    // Lower bounds of the two exact endpoint gaps yield a lower bound
+    // on their affine interpolation. Intersect conservative time windows
+    // of those lower bounds. Use these windows alone, not the original
+    // approximate oblique-axis intervals, for any additional rejection.
+    private static bool CoordinateSeparated(NativeRootChord c,SampleBodyBox box,in MotionTriangle t)
+    {
+        double enter=0,exit=1;
+        bool Clip(double g0,double g1)
+        {
+            if(g0>Slack&&g1>Slack)return false;
+            if(g0>Slack)
+                enter=Math.Max(enter,Down(Down(g0-Slack)/Up(g0-g1)));
+            else if(g1>Slack)
+            {
+                double den=Down(g1-g0);
+                if(den>0)exit=Math.Min(exit,Up(Up(Slack-g0)/den));
+            }
+            return enter<=exit;
+        }
+        for(int j=0;j<3;j++)
+        {
+            double low=Math.Min(t.A[j],Math.Min(t.B[j],t.C[j]));
+            double high=Math.Max(t.A[j],Math.Max(t.B[j],t.C[j]));
+            double a=Down((double)box.Lo[j]-high),b=Down(low-box.Hi[j]);
+            double forward=Down((double)c.End[j]-c.Start[j]);
+            double reverse=Down((double)c.Start[j]-c.End[j]);
+            if(!Clip(Down(a+reverse),a)||!Clip(Down(b+forward),b))return true;
+        }
+        return false;
     }
 }
 #endif
