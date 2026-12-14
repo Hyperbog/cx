@@ -57,6 +57,102 @@ internal static class DeclaredOverlapRecoveryFixture
         Expect(Run(Vector3.UnitY,ps:new[]{body,body}).Kind==DeclaredRecoveryKind.Unknown,"duplicate part");
         r=Run(Vector3.UnitY,new[]{wall,side with {Id=2,Scope=scope with {To=22}}});
         Expect(r.Kind==DeclaredRecoveryKind.Unknown&&r.End==root&&r.Initial==0,"no partial verdict");
+        Qualify();
         Console.WriteLine($"EFP_DECLARED_OVERLAP_RECOVERY_PASS ({n} assertions, fixed declared geometry only)");
     }
+
+    // Offline-only measurement. Timing is observational, never a CI speed gate.
+    private static void Qualify()
+    {
+        int assertions=0;
+        void Require(bool ok,string label)
+        {
+            assertions++;
+            if(!ok)throw new InvalidOperationException("EFP-6E.5.4: "+label);
+        }
+        var scope=new DeclaredFiniteScope(new(74,8,1),3,10,20);
+        const int budget=20000000;
+        foreach(float offset in new[]{0f,128f,1024f,8192f,16384f})
+        {
+            Vector3 origin=new(offset,offset,1);
+            var root=origin+new Vector3(0,.125f,0);
+            var target=root+Vector3.UnitY;
+            var box=new SampleBodyBox(root-new Vector3(.25f),root+new Vector3(.25f),true);
+            var parts=new[]{new DeclaredFinitePart(scope,1,3,FinitePartRole.Body,box,box,0)};
+            var tri=new MotionTriangle(origin+new Vector3(-5,0,-3),
+                origin+new Vector3(5,0,-3),origin+new Vector3(0,0,4));
+            var faces=new[]{new DeclaredFiniteFace(scope,1,99,FiniteFaceRole.BarrierCandidate,tri,tri,0)};
+            var witness=new DeclaredClearWitness(scope,root+new Vector3(1,1,0));
+            DeclaredRecoveryResult Recovery(int cap)=>DeclaredOverlapRecoveryReference.Review(
+                scope,root,target,witness,parts,faces,0,cap);
+            var r=Recovery(budget);
+            Require(r.Kind==DeclaredRecoveryKind.FiniteRelief&&r.End==target&&r.Initial==1&&r.Remaining==0,
+                "translated recovery "+offset);
+            Require(r.Work==66,"one pair accounting");
+            Require(Recovery(r.Work)==r,"exact recovery budget");
+            var low=Recovery(r.Work-1);
+            Require(low.Kind==DeclaredRecoveryKind.Unknown&&low.End==root&&low.Initial==0&&
+                (low.Gaps&GeometryGap.Budget)!=0&&low.Work<=r.Work-1,"recovery budget refusal");
+            var reversed=new MotionTriangle(tri.C,tri.B,tri.A);
+            faces[0]=faces[0] with {Start=reversed,End=reversed};
+            Require(Recovery(budget)==r,"winding independence");
+            faces[0]=faces[0] with {Start=tri,End=tri};
+
+            // Binary fractions remain representable at all chosen offsets.
+            // Large margins deliberately avoid making a near-contact claim.
+            var clearRoot=origin+new Vector3(0,.5f,0);
+            var clearBox=new SampleBodyBox(clearRoot-new Vector3(.25f),clearRoot+new Vector3(.25f),true);
+            parts[0]=parts[0] with {Start=clearBox,End=clearBox};
+            var requested=clearRoot+new Vector3(2,-1,0);
+            DeclaredSlideResult Slide(int cap)=>DeclaredDirectionalSlideReference.Review(
+                scope,clearRoot,requested,parts,faces,0,cap);
+            var s=Slide(budget);
+            Require(s.Kind is DeclaredSlideKind.Prefix or DeclaredSlideKind.Tangent or DeclaredSlideKind.ApproachSlide,
+                "translated slide "+offset);
+            Require((s.Selected&FiniteContactRole.BodyBarrier)==0&&s.End!=clearRoot,"selected slide");
+            double Length(Vector3 a,Vector3 b)
+            {
+                double x=(double)a.X-b.X,y=(double)a.Y-b.Y,z=(double)a.Z-b.Z;
+                return Math.Sqrt(x*x+y*y+z*z);
+            }
+            Require(Length(clearRoot,s.Via)+Length(s.Via,s.End)<=Length(clearRoot,requested),
+                "slide length");
+            Require(s.Work>0&&s.Work<=budget&&s.Tests<=15,"one face work/test bounds");
+            Require(Slide(s.Work)==s,"exact slide budget");
+            var refused=Slide(s.Work-1);
+            Require(refused.Kind==DeclaredSlideKind.Unknown&&refused.End==clearRoot&&refused.Via==clearRoot&&
+                refused.Selected==0&&(refused.Gaps&GeometryGap.Budget)!=0&&refused.Work<=s.Work-1,
+                "late budget discards partial selection");
+            for(int i=0;i<16;i++)Require(Slide(budget)==s,"repeatable slide");
+        }
+
+        // Scale the declared inventory with distinct IDs and duplicate
+        // geometry to exercise worst-case repeated blocking-face scans.
+        // Duplicate triangles are valid supplied candidates, not asset data.
+        foreach(int count in new[]{1,4,16,64})
+        {
+            Vector3 root=new(0,.5f,1),target=root+new Vector3(2,-1,0);
+            var box=new SampleBodyBox(root-new Vector3(.25f),root+new Vector3(.25f),true);
+            var parts=new[]{new DeclaredFinitePart(scope,1,3,FinitePartRole.Body,box,box,0)};
+            var tri=new MotionTriangle(new(-5,0,-2),new(5,0,-2),new(0,0,5));
+            var faces=new DeclaredFiniteFace[count];
+            for(int i=0;i<count;i++)faces[i]=new(scope,(uint)i+1,99,FiniteFaceRole.BarrierCandidate,tri,tri,0);
+            DeclaredSlideResult Run()=>DeclaredDirectionalSlideReference.Review(scope,root,target,parts,faces,0,budget);
+            var expected=Run();
+            Require(expected.Kind==DeclaredSlideKind.ApproachSlide&&expected.Work<=budget&&
+                expected.Tests<=12+3*count,"scaled candidate bound "+count);
+            const int repeats=32;
+            long bytes=GC.GetAllocatedBytesForCurrentThread();
+            long start=System.Diagnostics.Stopwatch.GetTimestamp();
+            bool same=true;
+            for(int i=0;i<repeats;i++)same&=Run()==expected;
+            long elapsed=System.Diagnostics.Stopwatch.GetTimestamp()-start;
+            long allocated=GC.GetAllocatedBytesForCurrentThread()-bytes;
+            Require(same,"scaled repeatability");
+            Console.WriteLine(FormattableString.Invariant(
+                $"EFP_6E54_METRIC faces={count} repeats={repeats} work={expected.Work} tests={expected.Tests} mean_us={elapsed*1000000.0/System.Diagnostics.Stopwatch.Frequency/repeats:F3} bytes_per_query={allocated/(double)repeats:F1}"));
+        }
+        Console.WriteLine($"EFP_6E54_FOUNDATION_PASS ({assertions} assertions; offline reference only)");
+    }
+
 }
