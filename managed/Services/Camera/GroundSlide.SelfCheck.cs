@@ -11,6 +11,7 @@ internal static partial class GroundSlide
     private readonly record struct Planes(Vector2 Normal, float Gap,
                                           Vector2 Other = default) : ISweep
     {
+        public GroundProbe Probe(Vector2 delta)=>Clear(delta)?GroundProbe.Clear:GroundProbe.Blocked;
         public bool Clear(Vector2 delta) =>
             Vector2.Dot(delta, Normal) <= Gap &&
             (Other == Vector2.Zero || Vector2.Dot(delta, Other) <= 0f);
@@ -18,6 +19,7 @@ internal static partial class GroundSlide
 
     private readonly record struct Disc(Vector2 Centre, float Radius) : ISweep
     {
+        public GroundProbe Probe(Vector2 delta)=>Clear(delta)?GroundProbe.Clear:GroundProbe.Blocked;
         public bool Clear(Vector2 delta)
         {
             float t = Math.Clamp(Vector2.Dot(Centre, delta) / delta.LengthSquared(), 0f, 1f);

@@ -8,7 +8,7 @@ internal static partial class GroundSlide
 {
     internal interface ISweep
     {
-        bool Clear(Vector2 delta);
+        GroundProbe Probe(Vector2 delta);
     }
 
     private const float MinStep = 0.003f;
@@ -19,9 +19,16 @@ internal static partial class GroundSlide
     // for choosing a side (for example, facing the centre of a creature).
     internal static Vector2 ResolveBlocked<T>(Vector2 wish, T sweep, bool allowTangent = true)
         where T : struct, ISweep
+        => TryResolveBlocked(wish,sweep,out var move,allowTangent)?move:Vector2.Zero;
+
+    // Unknown never supplies a reason to alter a native path.
+    internal static bool TryResolveBlocked<T>(Vector2 wish,T sweep,out Vector2 move,bool allowTangent=true)
+        where T:struct,ISweep
     {
-        float length = wish.Length();
-        if (!float.IsFinite(length) || length <= MinStep) return Vector2.Zero;
+        move=Vector2.Zero;
+        float length=wish.Length();
+        if(!float.IsFinite(length))return false;
+        if(length<=MinStep)return true;
 
         // One native waypoint can represent one straight segment. Spend
         // the first step approaching contact and solve the tangent from the
@@ -30,42 +37,51 @@ internal static partial class GroundSlide
         for (int i = 0; i < 6; i++)
         {
             float middle = (low + high) * 0.5f;
-            if (sweep.Clear(wish * middle)) low = middle;
-            else high = middle;
+            var verdict=sweep.Probe(wish*middle);
+            if(verdict==GroundProbe.Unknown)return false;
+            if(verdict==GroundProbe.Clear)low=middle;
+            else high=middle;
         }
-        if (length * low > MinStep) return wish * low;
-        if (!allowTangent) return Vector2.Zero;
-
-        float left = FirstClearAngle(wish, 1, sweep);
-        float right = FirstClearAngle(wish, -1, sweep);
-        if (MathF.Abs(left - right) <= TieAngle) return Vector2.Zero;
-        float angle = left < right ? left : -right;
-        Vector2 tangent = Rotate(wish, angle) * MathF.Cos(angle);
-        return tangent.LengthSquared() > MinStep * MinStep && sweep.Clear(tangent)
-            ? tangent : Vector2.Zero;
+        if(length*low>MinStep){move=wish*low;return true;}
+        if(!allowTangent)return true;
+        if(!FirstClearAngle(wish,1,sweep,out float left)||
+            !FirstClearAngle(wish,-1,sweep,out float right))return false;
+        if(MathF.Abs(left-right)<=TieAngle)return true;
+        float angle=left<right?left:-right;
+        Vector2 tangent=Rotate(wish,angle)*MathF.Cos(angle);
+        if(tangent.LengthSquared()<=MinStep*MinStep)return true;
+        var final=sweep.Probe(tangent);
+        if(final==GroundProbe.Unknown)return false;
+        if(final==GroundProbe.Clear)move=tangent;
+        return true;
     }
 
-    private static float FirstClearAngle<T>(Vector2 wish, int side, T sweep) where T : struct, ISweep
+    private static bool FirstClearAngle<T>(Vector2 wish,int side,T sweep,out float angle) where T:struct,ISweep
     {
+        angle=MathF.PI*.5f;
         float outside = 0f;
         // Probe the same length on either side so shortening alone cannot
         // make one heading look like a valid tangent.
         for (int i = 1; i <= 6; i++)
         {
             float inside = i * AngleStep;
-            if (sweep.Clear(Rotate(wish, side * inside)))
+            var verdict=sweep.Probe(Rotate(wish,side*inside));
+            if(verdict==GroundProbe.Unknown)return false;
+            if(verdict==GroundProbe.Clear)
             {
                 for (int j = 0; j < 4; j++)
                 {
                     float middle = (outside + inside) * 0.5f;
-                    if (sweep.Clear(Rotate(wish, side * middle))) inside = middle;
-                    else outside = middle;
+                    verdict=sweep.Probe(Rotate(wish,side*middle));
+                    if(verdict==GroundProbe.Unknown)return false;
+                    if(verdict==GroundProbe.Clear)inside=middle;
+                    else outside=middle;
                 }
-                return inside;
+                angle=inside;return true;
             }
             outside = inside;
         }
-        return MathF.PI * 0.5f;
+        return true;
     }
 
     private static Vector2 Rotate(Vector2 v, float angle)

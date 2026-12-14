@@ -20,6 +20,8 @@ internal static unsafe class EmbeddedDriveWindows
     private static nint _appManager;
 #if CX_EMBEDDED_HOST_CLEARANCE
     internal static delegate* unmanaged<nint, System.Numerics.Vector3*, float> ComputeHeight;
+#endif
+#if CX_EMBEDDED_HOST_CLEARANCE || CX_CAMERA_MOTION_REVIEW
     internal static delegate* unmanaged<nint, int, void> RetirePath;
     private const int DriveRefusedRva = 0xdf04e4;
     internal static uint DriveRefused => *(uint*)(EngineLayout.ImageBase + DriveRefusedRva);
@@ -79,6 +81,16 @@ internal static unsafe class EmbeddedDriveWindows
     }
 
 #if CX_CAMERA_MOTION_REVIEW
+    internal static bool BindReleaseStop(ExtenderLog log)
+    {
+        if(!OperatingSystem.IsWindows()||ClientBuilds.Current?.Name!="8193.37-17"||
+            !EngineLayout.Require(log,"ReleaseGroundStop","CNWSDriveAction","CNWSDrivePath","CNWSCreature")||
+            !EngineLayout.InImage(EngineLayout.ImageBase+DriveRefusedRva+sizeof(uint)-1)||DriveRefused!=3)return false;
+        RetirePath=(delegate* unmanaged<nint,int,void>)Verified(log,"TerminateClientSidePath",
+            0x3da7f0,0x80,"32cebea2ea49c4ea2aeb23ef998b147b1b0f8fc0759346e466619250bc803ec1");
+        return RetirePath!=null;
+    }
+
     internal static nint QueueAddTail { get; private set; }
     internal static bool BindQueueInsertion(ExtenderLog log)
     {

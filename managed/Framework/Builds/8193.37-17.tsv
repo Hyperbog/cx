@@ -1191,6 +1191,8 @@ offset	CAppManager	server	-	0x8	# AppManagerServer
 offset	CNWSCreature	drivePath	-	0x530	# HostCreatureDrivePath
 offset	CNWSArea	drivePath	-	0x280	# HostAreaDrivePath
 offset	CNWSDriveAction	sequence	-	0x50	# HostDriveActionSequence
+offset	CNWSDriveAction	remaining	-	0x60	# HostDriveActionRemaining
+offset	CNWSDriveAction	rebuild	-	0x68	# HostDriveActionRebuild
 offset	CNWSDrivePath	sequence	-	0x20	# HostPathSequence
 offset	CNWSDrivePath	waypointComponents	-	0x7c	# HostWaypointComponents
 offset	CNWSDrivePath	waypoints	-	0x80	# HostWaypoints

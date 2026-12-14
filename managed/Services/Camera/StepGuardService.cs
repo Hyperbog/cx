@@ -61,7 +61,7 @@ public sealed unsafe class StepGuardService : IExtenderService
     private static bool M11Finite(Vector3 v) =>
         float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 
-    private static bool M11Line(IntPtr creature, CNWCArea area, CPathfindInformation path,
+    private static GroundProbe M11Line(IntPtr creature, CNWCArea area, CPathfindInformation path,
                                 Vector3 from, Vector3 to)
     {
         Span<float> space = path.SpaceArgs;
@@ -71,9 +71,10 @@ public sealed unsafe class StepGuardService : IExtenderService
 #if CX_CONTACT_CAPTURE
             NativeContactTrace.Note("invalid_probe_no_query");
 #endif
-            return true;
+            return GroundProbe.Unknown;
         }
-        return TestStep(area, creature, from, to, space[0], space[1], M11CheckCreatures) == 1;
+        int native=TestStep(area,creature,from,to,space[0],space[1],M11CheckCreatures);
+        return GroundInputPolicy.Combine(native,native);
     }
 
     // Preflight the requested native movement, not the camera. Fail open
@@ -92,8 +93,10 @@ public sealed unsafe class StepGuardService : IExtenderService
 #if CX_CONTACT_CAPTURE
         using var capture = NativeContactTrace.Begin(new CNWCCreature(creature), area, "keyboard_preflight", true, new Vector3(wish, 0f));
 #endif
-        bool allowed = sweep.Clear(wish)
-            || (allowSlide && GroundSlide.ResolveBlocked(wish, sweep) != Vector2.Zero);
+        var verdict=sweep.Probe(wish);
+        bool allowed=verdict!=GroundProbe.Blocked;
+        if(!allowed&&allowSlide)
+            allowed=!GroundSlide.TryResolveBlocked(wish,sweep,out var move)||move!=Vector2.Zero;
 #if CX_CONTACT_CAPTURE
         NativeContactTrace.Note(allowed ? "preflight_allowed" : "preflight_refused");
 #endif
@@ -167,8 +170,15 @@ public sealed unsafe class StepGuardService : IExtenderService
                                                Vector2 Grade = default,Vector3? Actual=null) : GroundSlide.ISweep
     {
         internal Vector3 Endpoint(Vector2 delta) => Start + new Vector3(delta, Vector2.Dot(delta, Grade));
-        public bool Clear(Vector2 delta) => M11Line(Creature, Area, Path, Start, Endpoint(delta))&&
-            (Actual is not { } a||a==Start||M11Line(Creature,Area,Path,a,Endpoint(delta)));
+        public GroundProbe Probe(Vector2 delta)
+        {
+            Vector3 end=Endpoint(delta);
+            var first=M11Line(Creature,Area,Path,Start,end);
+            if(first==GroundProbe.Unknown||Actual is not { } a||a==Start)return first;
+            var second=M11Line(Creature,Area,Path,a,end);
+            return second==GroundProbe.Unknown?second:
+                first==GroundProbe.Clear&&second==GroundProbe.Clear?GroundProbe.Clear:GroundProbe.Blocked;
+        }
     }
 
     private readonly record struct LocalRedirect(IntPtr Path, Vector3 Original, Vector3 Redirected);
@@ -214,8 +224,14 @@ public sealed unsafe class StepGuardService : IExtenderService
         if (xy < 0.001f) return default; // already at arrival; native owns cleanup
         float lookAhead = WalkProbeDistance(Gait.Rate(actor.Animation, c), c.SpecialWalk, actor.StepMs);
         float fraction = MathF.Min(1f, lookAhead / xy);
-        if (!stop && M11Line(c.Ptr, area, path, from, from + delta * fraction)&&
-            (actual==from||M11Line(c.Ptr,area,path,actual,from+delta*fraction))) return default;
+        if(!stop)
+        {
+            Vector3 end=from+delta*fraction;
+            var a=M11Line(c.Ptr,area,path,from,end);
+            if(a==GroundProbe.Unknown)return default;
+            var b=actual==from?a:M11Line(c.Ptr,area,path,actual,end);
+            if(b==GroundProbe.Unknown||(a==GroundProbe.Clear&&b==GroundProbe.Clear))return default;
+        }
         if(!Current())return default;
         if (!stop)
         {
@@ -225,7 +241,7 @@ public sealed unsafe class StepGuardService : IExtenderService
             // its 3D segment, but only a level path can redirect laterally.
             Vector2 grade = level ? Vector2.Zero : pathDelta * (delta.Z / (xy * xy));
             var sweep = new GroundSweep(c.Ptr, area, path, from, grade,actual);
-            Vector2 move = GroundSlide.ResolveBlocked(pathDelta * fraction, sweep, allowTangent: level);
+            if(!GroundSlide.TryResolveBlocked(pathDelta*fraction,sweep,out var move,allowTangent:level))return default;
             if (move != Vector2.Zero)
             {
                 if(!Current())return default;
@@ -436,6 +452,15 @@ public sealed unsafe class StepGuardService : IExtenderService
             clear = TestStep(area, cre, actualBefore, actualAfter, stepSpace, stepHeight, checkCreatures);
         }
         Fix14CProbe.Guard(clear, creature.Driving, before, after);
+        // Indeterminate native status is not evidence authorizing a rewind.
+        if(clear!=0&&clear!=1)
+        {
+#if CX_CONTACT_CAPTURE
+            NativeContactTrace.Note("post_query_unknown_no_rewind");
+            Ownership("unknown_native_query");
+#endif
+            return r;
+        }
         if (clear == 1)
         {
 #if CX_CONTACT_CAPTURE

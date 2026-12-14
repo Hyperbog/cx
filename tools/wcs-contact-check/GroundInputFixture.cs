@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using CX.Services.Camera;
+using CX.Services.WorldCollision;
 
 internal static class GroundInputFixture
 {
@@ -50,6 +51,31 @@ internal static class GroundInputFixture
         Expect(!GroundInputPolicy.ValidOrigins(new(float.NaN),Vector3.Zero),"invalid origin");
         Expect(GroundInputPolicy.OwnsDrain(true,100,100)&&GroundInputPolicy.OwnsDrain(true,100,1600)&&
             !GroundInputPolicy.OwnsDrain(true,100,1601)&&!GroundInputPolicy.OwnsDrain(true,100,99),"bounded stop drain");
+        ReleaseMovementChecks();
         Console.WriteLine($"EFP_GROUND_INPUT_POLICY_SELFCHECK_PASS ({n} assertions, exact requested axes, native fallback, no recovery latch)");
     }
+
+    private readonly record struct UnknownSweep(int At):GroundSlide.ISweep
+    {
+        public GroundProbe Probe(Vector2 d)=>At==0?GroundProbe.Unknown:
+            At==1&&d.Y!=0?GroundProbe.Unknown:
+            d.X<=0?GroundProbe.Clear:GroundProbe.Blocked;
+    }
+    private static void ReleaseMovementChecks()
+    {
+        int n=0;
+        void Expect(bool ok,string why){n++;if(!ok)throw new InvalidOperationException("Release movement: "+why);}
+        Expect(!GroundSlide.TryResolveBlocked(new(.1f,0),new UnknownSweep(0),out var a)&&a==Vector2.Zero,"unknown prefix");
+        Expect(!GroundSlide.TryResolveBlocked(new(.1f,0),new UnknownSweep(1),out a)&&a==Vector2.Zero,"unknown tangent");
+        Expect(GroundSlide.TryResolveBlocked(new(.1f,0),new UnknownSweep(2),out a)&&a==Vector2.Zero,"known symmetric stop");
+        var good=new ReleaseGroundStopEvidence(true,10,10,100,101,4,4,0,0,7,7,2,true,true);
+        Expect(ReleaseGroundStopPolicy.Refuse(good),"scoped cancelled continuation");
+        foreach(var bad in new[]{good with {FilteredStop=false},good with {Request=11},good with {Epoch=0},
+            good with {CurrentEpoch=5},good with {Now=99},good with {Now=350},good with {Remaining=1},
+            good with {Rebuild=1},good with {PathSequence=8},good with {Sequence=256},good with {Components=3},
+            good with {PathStable=false},good with {RootStable=false}})
+            Expect(!ReleaseGroundStopPolicy.Refuse(bad),"unsupported cancellation");
+        Console.WriteLine($"EFP_RELEASE_MOVEMENT_PASS ({n} assertions; local unknown preservation and restricted host stop predicate)");
+    }
+
 }

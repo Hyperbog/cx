@@ -26,6 +26,12 @@ public static unsafe partial class EngineLayout
     /// CNWSDriveAction is a scoped layout view of that action argument, not a claim of a distinct C++ class.</summary>
     public static readonly int HostDriveActionSequence = Field<int>("CNWSDriveAction", "sequence");
 
+    /// <summary>Remaining drive continuations; native abort zeros this field.</summary>
+    public static readonly int HostDriveActionRemaining = Field<int>("CNWSDriveAction", "remaining");
+
+    /// <summary>Nonzero requests native route selection/recovery before the ordinary step.</summary>
+    public static readonly int HostDriveActionRebuild = Field<int>("CNWSDriveAction", "rebuild");
+
     /// <summary>The drive packet sequence copied by AIActionDrive.</summary>
     public static readonly int HostPathSequence = Field<int>("CNWSDrivePath", "sequence");
 

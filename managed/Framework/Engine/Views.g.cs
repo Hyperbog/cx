@@ -2528,6 +2528,10 @@ public readonly unsafe partial struct CNWSDriveAction(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.HostDriveActionSequence"/>
     public ref int Sequence => ref *(int*)(Ptr + EngineLayout.HostDriveActionSequence);
+    /// <inheritdoc cref="EngineLayout.HostDriveActionRemaining"/>
+    public ref int Remaining => ref *(int*)(Ptr + EngineLayout.HostDriveActionRemaining);
+    /// <inheritdoc cref="EngineLayout.HostDriveActionRebuild"/>
+    public ref int Rebuild => ref *(int*)(Ptr + EngineLayout.HostDriveActionRebuild);
 }
 
 /// <summary>Typed view of an engine <c>CNWSDrivePath*</c>.</summary>

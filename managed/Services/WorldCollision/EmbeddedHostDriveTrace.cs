@@ -33,9 +33,9 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #endif
 
 #if CX_CAMERA_MOTION_REVIEW
-    private sealed record ClientArea(uint Id, long Tick, uint ActorId, CameraMotionReview.Sample? Motion,DriveInputAssociation Input,int Thread);
+    private sealed record ClientArea(uint Id,long Tick,uint ActorId,CameraMotionReview.Sample? Motion,DriveInputAssociation Input,int Thread,bool FilteredStop,long ControllerEpoch);
     internal readonly record struct ClientDrive(nint Actor,nint Area,CameraMotionReview.Sample? Motion,DriveInputAssociation Input);
-    private readonly record struct HostDrive(nint Actor,nint Area,long Sequence,CameraMotionReview.Sample? Motion,DriveInputAssociation Input);
+    private readonly record struct HostDrive(nint Actor,nint Area,long Sequence,CameraMotionReview.Sample? Motion,DriveInputAssociation Input,ReleaseStopScope Stop);
     private static long _inputSerial;
     private static int _auditRows;
     private const int AuditLimit=1024;
@@ -97,7 +97,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         _clientLine = hooks.InstallTestDirectLine(&OnClientLine);
         _ready &= _clientLine != null;
         log.Info(_ready ? "[wcs-motion] enabled observe-only; native decisions unchanged" : "[wcs-motion] disabled hook preparation failed");
-        if(_ready)InstallLifetime(log,hooks);
+        if(_ready){InstallLifetime(log,hooks);InstallReleaseStop(log);}
 #else
         log.Info(_ready ? "[wcs-host] enabled observe-only" : "[wcs-host] disabled a hook failed preparation");
 #endif
@@ -122,7 +122,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         uint actorId = new CNWCObject(player).Id, areaId = new CNWCArea(areaPtr).Id;
         var motion = CameraMotionReview.Current(player,areaPtr,actorId,areaId);
         var input=new DriveInputAssociation(Interlocked.Increment(ref _inputSerial),held,releaseGrace);
-        Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion,input,Environment.CurrentManagedThreadId));
+        Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion,input,Environment.CurrentManagedThreadId,filteredStop&&!held,StableControllerEpoch()));
         _client = new(player,areaPtr,motion,input);
         WatchLifetime(player,areaPtr,input.Active,input.ReleaseGrace);
         BeginCoordinated(player,areaPtr,actorId,areaId,input,filteredStop,legacyInput);
@@ -194,7 +194,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
                 return _ai(actor, action);
             }
 #if CX_CAMERA_MOTION_REVIEW
-            _drive = new(actor,area,seq,local.Motion,local.Input);
+            _drive = new(actor,area,seq,local.Motion,local.Input,CaptureReleaseStop(local,actor,action,area,controller,root));
             ObserveHostSequence(action,seq,local.ActorId,local.Id);
             if(AuditAvailable)Audit($"event=host_action host={seq} input_candidate={local.Input.Serial} active={local.Input.Active} actor={obj.Id:x8} area={hostArea:x8}");
 #else
@@ -226,6 +226,9 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         if (actor == 0 || actor != scope.Actor) return _update(actor, gait);
         var obj = new CNWSObject(actor);
         Vector3 start = obj.Position;
+#if CX_CAMERA_MOTION_REVIEW
+        if(TryRefuseReleaseStop(scope,actor,start))return EmbeddedDriveWindows.DriveRefused;
+#endif
 #if CX_EMBEDDED_HOST_CLEARANCE
         var path = new CNWSCreature(actor).DrivePath;
         if (!path.IsNull && path.WaypointComponents == 2 && path.Waypoints != 0)
