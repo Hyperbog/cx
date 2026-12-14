@@ -65,6 +65,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     [UnmanagedCallersOnly]
     private static int OnReceiveDrive(nint message,nint player)
     {
+        InvalidateReleaseAbort();
         if(_queueCall!=null)_queueCall.Invalid=true;
         var previous=_receive;
         var previousClient=_receiveClient;
@@ -108,6 +109,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     [UnmanagedCallersOnly]
     private static int OnAddDrive(nint actor,ushort group,Vector3* point,int heading,int sequence,int flags,int count)
     {
+        InvalidateReleaseAbort();
         long epoch=StableControllerEpoch();
         bool observed=_deliveryReady&&_receive.EnterAction(actor,epoch);
         long receive=observed?_receive.Serial:0;

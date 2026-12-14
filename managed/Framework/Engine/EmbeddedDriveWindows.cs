@@ -81,6 +81,7 @@ internal static unsafe class EmbeddedDriveWindows
     }
 
 #if CX_CAMERA_MOTION_REVIEW
+    internal static nint ReceiveAbortDrive { get; private set; }
     internal static bool BindReleaseStop(ExtenderLog log)
     {
         if(!OperatingSystem.IsWindows()||ClientBuilds.Current?.Name!="8193.37-17"||
@@ -88,7 +89,9 @@ internal static unsafe class EmbeddedDriveWindows
             !EngineLayout.InImage(EngineLayout.ImageBase+DriveRefusedRva+sizeof(uint)-1)||DriveRefused!=3)return false;
         RetirePath=(delegate* unmanaged<nint,int,void>)Verified(log,"TerminateClientSidePath",
             0x3da7f0,0x80,"32cebea2ea49c4ea2aeb23ef998b147b1b0f8fc0759346e466619250bc803ec1");
-        return RetirePath!=null;
+        ReceiveAbortDrive=Verified(log,"ReceiveAbortDriveControl",0x452ba0,0x1a6,
+            "162b9992f9d37975d0fee9be007dd62c8c24ed7c2c29632faf45d51dab7bedab");
+        return RetirePath!=null&&ReceiveAbortDrive!=0;
     }
 
     internal static nint QueueAddTail { get; private set; }

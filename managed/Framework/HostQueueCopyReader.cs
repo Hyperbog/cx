@@ -2,6 +2,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using CX.Services.WorldCollision;
 
 namespace CX.Framework;
@@ -97,6 +98,38 @@ internal static class HostQueueCopyReader
         if(node!=0||prev!=tail||!s.TryStamp(out var end)||end!=stamp)return HostQueueCopyStatus.Changed;
         header=new(stamp.Key,(int)count,headId,tailId,activeId);return HostQueueCopyStatus.Observed;
     }
+
+    // Mirrors the abort receiver's queue-head lookup. The caller owns
+    // the synchronous host scope; readable memory alone does not attest life.
+    [DllImport("kernel32.dll",ExactSpelling=true)]
+    private static extern unsafe int ReadProcessMemory(nint process,nint address,byte* buffer,nuint size,out nuint read);
+    private static unsafe bool CopyField<T>(nint address,int offset,out T value) where T:unmanaged
+    {
+        value=default;
+        ulong a=unchecked((ulong)address);
+        if(!Address(a)||offset<0||a>0x00007fffffffffffUL-(ulong)offset-(ulong)(sizeof(T)-1))return false;
+        T copy=default;
+        if(ReadProcessMemory((nint)(-1),(nint)(a+(ulong)offset),(byte*)&copy,(nuint)sizeof(T),out nuint read)==0||
+            read!=(nuint)sizeof(T))return false;
+        value=copy;return true;
+    }
+    internal static bool TryAbortHead(nint actor,HostQueueCopyLayout l,int sequence,int remaining,int rebuild,
+        out ReleaseAbortHead head)
+    {
+        head=default;
+        if(!OperatingSystem.IsWindows()||!l.Valid||sequence<0||sequence>156||remaining<0||remaining>156||
+            rebuild<0||rebuild>156||!CopyField(actor,l.List,out nint list)||
+            !CopyField(list,l.Head,out nint wrapper)||!CopyField(wrapper,l.Payload,out nint action)||
+            !CopyField(action,l.Type,out int type)||type!=0x33||!CopyField(action,sequence,out int seq)||
+            !CopyField(action,remaining,out int count)||!CopyField(action,rebuild,out int build))return false;
+        var observed=new ReleaseAbortHead(list,wrapper,action,seq,count,build);
+        // Repeat the address chain before publishing even a local snapshot.
+        if(!observed.Valid||!CopyField(actor,l.List,out nint list2)||list2!=list||
+            !CopyField(list,l.Head,out nint wrapper2)||wrapper2!=wrapper||
+            !CopyField(wrapper,l.Payload,out nint action2)||action2!=action)return false;
+        head=observed;return true;
+    }
+
     // Two complete declared copies, not a lifetime or ABA proof. No partial
     // publication; no native source, hooks, or authority at this checkpoint.
     internal static HostQueueCopyStatus Capture(IHostQueueCopySource source,HostQueueCopyLayout layout,

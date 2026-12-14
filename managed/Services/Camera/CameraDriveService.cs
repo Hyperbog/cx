@@ -92,7 +92,8 @@ public sealed unsafe class CameraDriveService : IExtenderService
     private static IntPtr _m11Player, _m11Area;
     private static uint _m11PlayerId,_m11AreaId;
     private static bool _m11Stopped;
-    private static long _m11StopAt;
+    private static long _m11StopAt,_m11StopSerial;
+    internal static long M11StopToken=>_m11Stopped?_m11StopSerial:0;
     private static int _m11Blocks, _m11Slides;
 
     private static bool M11Scope => _probeOk && CameraService.Mode == 2 &&
@@ -116,6 +117,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
     {
         if (_m11Player == IntPtr.Zero || _m11Stopped) return;
         _m11Stopped = true; _m11StopAt = Environment.TickCount64;
+        ++_m11StopSerial;
         _log?.Info("[m11drive] keyboard drive stopped; native local path may finish");
     }
 
@@ -160,14 +162,14 @@ public sealed unsafe class CameraDriveService : IExtenderService
         if(outer==IntPtr.Zero)return false;
         return GroundInputPolicy.DriveContextMatches(app,a.Ptr,new CClientExoApp(outer).Internal.Ptr);
     }
-    private static void M11ZeroStep(IntPtr app, CClientExoAppInternal a,GroundInputChoice? legacyInput)
+    private static void M11ZeroStep(IntPtr app, CClientExoAppInternal a,GroundInputChoice? legacyInput,bool abort)
     {
         Span<int> keys = a.DriveKeys;
         Span<int> saved = stackalloc int[KeyCount];
         keys.CopyTo(saved);
         int walk = a.DriveWalk;
         a.DriveWalk = 0; keys.Clear();
-        try { Step(app, a, filteredStop:true,legacyInput:legacyInput); }
+        try { Step(app, a, filteredStop:true,legacyInput:legacyInput,abortFiltered:abort); }
         finally
         {
             if(CurrentDriveApp(app,a))
@@ -275,17 +277,17 @@ public sealed unsafe class CameraDriveService : IExtenderService
                 {M11Reset();_active=false;Held=false;return;}
                 if (f == 0f && s == 0f)
                 {
+                    bool abort=false;
                     if (!_m11Stopped)
                     {
                         _m11Blocks++;
                         _log?.Info($"[m11drive] blocked input #{_m11Blocks}; slides={_m11Slides}");
-                        if (_active && ClientApi.Message() != IntPtr.Zero)
-                        { ClientApi.Send(MajorInput, MinorAbortDrive, null, 0); _aborts++; }
+                        abort=_active&&ClientApi.Message()!=IntPtr.Zero;
                     }
                     M11Stop();
                     _active = false; NoForward = false; TurnAxis = 0;
                     _why = Why.Idle; AirWish = Vector2.Zero;
-                    M11ZeroStep(app, a,legacyInput);
+                    M11ZeroStep(app, a,legacyInput,abort);
                     return;
                 }
             }
@@ -388,18 +390,26 @@ public sealed unsafe class CameraDriveService : IExtenderService
     }
 
     /// <summary>The engine's drive step, <see cref="Held"/> read off the keys exactly as it is handed them.</summary>
-    private static void Step(IntPtr app, CClientExoAppInternal a,bool filteredStop=false,GroundInputChoice? legacyInput=null)
+    private static void Step(IntPtr app, CClientExoAppInternal a,bool filteredStop=false,GroundInputChoice? legacyInput=null,bool abortFiltered=false)
     {
         Span<int> keys = a.DriveKeys;
         Held = (a.DriveWalk | keys[Fwd] | keys[Back] | keys[StrafeL] | keys[StrafeR]) != 0;
         Fix14CProbe.Drive(Held, a.DriveWalk, keys[Fwd], keys[Back], keys[TurnL], keys[TurnR], keys[StrafeL], keys[StrafeR]);
         DriveReleaseTraceSample trace = DriveReleaseTraceBefore(a);
         D3StepSample d3 = D3Before(a); // observation only; do not alter native arguments
+        bool SendAbort()
+        {
+            if(abortFiltered&&ClientApi.Message()!=IntPtr.Zero)
+            {ClientApi.Send(MajorInput,MinorAbortDrive,null,0);_aborts++;}
+            return CurrentDriveApp(app,a);
+        }
 #if CX_EMBEDDED_HOST_TRACE
         nint player = M11KeyboardPath(_m11Player, _m11Area, out bool releaseGrace) && !JumpPositionService.AirborneFor(_m11Player)
             ? _m11Player : 0;
         using (EmbeddedHostDriveTrace.BeginClient(player, _m11Area,Held,releaseGrace,filteredStop,legacyInput))
         {
+            // Publish the filtered stop before the abort can reach the embedded host.
+            if(!SendAbort()){M11Reset();_active=false;Held=false;return;}
 #if CX_CAMERA_MOTION_REVIEW
             long beforeSend=a.DriveLastSend;
             long command=EmbeddedHostDriveTrace.BeginCommandBoundary(app,beforeSend);
@@ -419,6 +429,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
 #endif
         }
 #else
+        if(!SendAbort()){M11Reset();_active=false;Held=false;return;}
         _orig(app);
 #endif
         if(!CurrentDriveApp(app,a))

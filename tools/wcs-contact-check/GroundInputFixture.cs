@@ -68,13 +68,31 @@ internal static class GroundInputFixture
         Expect(!GroundSlide.TryResolveBlocked(new(.1f,0),new UnknownSweep(0),out var a)&&a==Vector2.Zero,"unknown prefix");
         Expect(!GroundSlide.TryResolveBlocked(new(.1f,0),new UnknownSweep(1),out a)&&a==Vector2.Zero,"unknown tangent");
         Expect(GroundSlide.TryResolveBlocked(new(.1f,0),new UnknownSweep(2),out a)&&a==Vector2.Zero,"known symmetric stop");
-        var good=new ReleaseGroundStopEvidence(true,10,10,100,101,4,4,0,0,7,7,2,true,true);
+        var good=new ReleaseGroundStopEvidence(true,10,10,100,101,4,4,0,0,7,7,2,true,true,true);
         Expect(ReleaseGroundStopPolicy.Refuse(good),"scoped cancelled continuation");
         foreach(var bad in new[]{good with {FilteredStop=false},good with {Request=11},good with {Epoch=0},
             good with {CurrentEpoch=5},good with {Now=99},good with {Now=350},good with {Remaining=1},
             good with {Rebuild=1},good with {PathSequence=8},good with {Sequence=256},good with {Components=3},
-            good with {PathStable=false},good with {RootStable=false}})
+            good with {PathStable=false},good with {RootStable=false},good with {AbortMatched=false}})
             Expect(!ReleaseGroundStopPolicy.Refuse(bad),"unsupported cancellation");
+        var before=new ReleaseAbortStamp(1,4,8,100,1,2,3,4,5,Vector3.Zero,new(6,7,8,9,2,0));
+        var after=before with {Tick=101,Head=before.Head with {Remaining=0}};
+        Expect(ReleaseAbortStamp.Observed(before,after,1),"observed native abort count transition");
+        Expect(!ReleaseAbortStamp.Observed(before,after,0),"native failure");
+        Expect(!ReleaseAbortStamp.Observed(after,after,1),"already zero not a receipt");
+        Expect(!ReleaseAbortStamp.Observed(before,after with {Head=after.Head with {Action=99}},1),"changed head");
+        Expect(!ReleaseAbortStamp.Observed(before,after with {Mutation=9},1),"new drive");
+        Expect(!ReleaseAbortStamp.Observed(before,after with {Root=Vector3.One},1),"moved during abort");
+        Expect(!ReleaseAbortStamp.Observed(before,after with {StopToken=2},1),"new stop");
+        Expect(after.Matches(1,4,8,102,1,2,3,4,5,8,9,Vector3.Zero),"exact host continuation");
+        Expect(!after.Matches(2,4,8,102,1,2,3,4,5,8,9,Vector3.Zero),"stale stop");
+        Expect(!after.Matches(1,5,8,102,1,2,3,4,5,8,9,Vector3.Zero),"controller changed");
+        Expect(!after.Matches(1,4,9,102,1,2,3,4,5,8,9,Vector3.Zero),"new host command");
+        Expect(!after.Matches(1,4,8,351,1,2,3,4,5,8,9,Vector3.Zero),"expired receipt");
+        Expect(!after.Matches(1,4,8,102,1,2,3,4,5,9,9,Vector3.Zero),"different action");
+        Expect(!after.Matches(1,4,8,102,1,2,3,4,5,8,10,Vector3.Zero),"different sequence");
+        Expect(!after.Matches(1,4,8,102,1,2,3,4,6,8,9,Vector3.Zero),"different buffer");
+        Expect(!after.Matches(1,4,8,102,1,2,3,4,5,8,9,Vector3.One),"different root");
         Console.WriteLine($"EFP_RELEASE_MOVEMENT_PASS ({n} assertions; local unknown preservation and restricted host stop predicate)");
     }
 
