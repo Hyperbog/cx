@@ -5,10 +5,10 @@ if($source -ne $env:GITHUB_SHA -or $tree -notmatch '^[0-9a-f]{40}$'){throw 'Sour
 git diff --exit-code HEAD
 if($LASTEXITCODE -ne 0){throw 'Tracked source changed'}
 # Packaging-only checkpoint: no runtime or build source changes relative
-# to the exact RC3D.2 source that passed Windows qualification.
-$runtimeSource='820964dd0e42ece7ce0bcfbb5efb722f36785ec0'
+# to the exact RC3 startup hotfix source that passed Windows qualification.
+$runtimeSource='bcd979a1e025e6103761658d90de99c227be8789'
 $runtimeTree=(git rev-parse "$runtimeSource^{tree}").Trim()
-if($runtimeTree -ne '6212f9d54b0c0994c35196930cbd2671a4e8cf07'){throw 'Qualified runtime tree mismatch'}
+if($runtimeTree -ne '2b0d00e93bf2878b7d43ea09e62a6ee21cdc87c7'){throw 'Qualified runtime tree mismatch'}
 $changed=@(git diff --name-only $runtimeSource HEAD)
 if($LASTEXITCODE -ne 0){throw 'Unable to compare qualified source'}
 foreach($p in $changed){
@@ -42,7 +42,9 @@ try{
 $hash=(Get-FileHash -LiteralPath $dll).Hash.ToLowerInvariant()
 $m=[ordered]@{
     schema=4;release='1.0-rc3';purpose='Experimental integrated single-player gameplay qualification candidate'
-    qualified_runtime_source=$runtimeSource;qualified_runtime_tree=$runtimeTree;qualified_runtime_ci=49451280800
+    qualified_runtime_source=$runtimeSource;qualified_runtime_tree=$runtimeTree;qualified_runtime_ci=49455220286
+    hotfix='HF1';startup_knob_regression_passed=$true;game_startup_qualified=$false
+    supersedes_source='cfd736d976587c6aafcf1ccc2ffc0a7f2f1b00ee'
     source=$source;tree=$tree;workflow_run=$env:GITHUB_RUN_ID;workflow_attempt=$env:GITHUB_RUN_ATTEMPT
     contact_capture=$true;clearance_preview=$true;host_trace=$true;camera_motion_review=$true
     host_clearance_active=$false;render_mesh_enforcement=$false;native_input_intervention=$true
@@ -71,7 +73,7 @@ Get-ChildItem -LiteralPath 'wcs-rc3-stage' -File|Sort-Object Name|ForEach-Object
     "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)"
 }|Set-Content -Encoding ascii 'wcs-rc3-stage/SHA256SUMS.txt'
 & ./tools/wcs-rc3-candidate/Test-Installer.ps1 -Package 'wcs-rc3-stage'
-$zip='NWN-EE-First-Person-v1.0-RC3-'+$source.Substring(0,8)+'.zip'
+$zip='NWN-EE-First-Person-v1.0-RC3-HF1-'+$source.Substring(0,8)+'.zip'
 Compress-Archive -Path 'wcs-rc3-stage/*' -DestinationPath $zip
 # Verify the extracted archive, including the checksum list itself,
 # against the exact staged files. A ZIP merely existing is not enough.

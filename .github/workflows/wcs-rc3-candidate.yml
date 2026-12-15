@@ -1,4 +1,4 @@
-name: NWN EE first-person RC3 qualification
+name: NWN EE first-person RC3 HF1 qualification
 on:
   workflow_dispatch:
   push:
@@ -38,6 +38,13 @@ jobs:
         run: dotnet run --project tools/wcs-contact-check/wcs-contact-check.csproj -c Release
       - name: Full scene database regression
         run: dotnet run --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:CXContactCapture=true -p:PublishAot=false -p:RuntimeIdentifier=win-x64
+      - name: Actual RC3 startup configuration regression (fresh processes)
+        shell: pwsh
+        run: |
+          dotnet run --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:PublishAot=false -p:RuntimeIdentifier=win-x64 -- --startup-knobs=default
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --no-build --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:PublishAot=false -p:RuntimeIdentifier=win-x64 -- --startup-knobs=enabled
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
       - name: Execute off-game NativeAOT qualification
         shell: pwsh
@@ -61,8 +68,8 @@ jobs:
           & ./tools/wcs-rc3-candidate/Stage-Candidate.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: NWN-EE-First-Person-v1.0-RC3
+          name: NWN-EE-First-Person-v1.0-RC3-HF1
           path: |
-            NWN-EE-First-Person-v1.0-RC3-*.zip
+            NWN-EE-First-Person-v1.0-RC3-HF1-*.zip
             candidate-archive-sha256.txt
           if-no-files-found: error
