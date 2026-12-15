@@ -33,7 +33,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #endif
 
 #if CX_CAMERA_MOTION_REVIEW
-    private sealed record ClientArea(uint Id,long Tick,uint ActorId,CameraMotionReview.Sample? Motion,DriveInputAssociation Input,int Thread,bool FilteredStop,long ControllerEpoch,long StopToken);
+    private sealed record ClientArea(uint Id,long Tick,uint ActorId,CameraMotionReview.Sample? Motion,DriveInputAssociation Input,int Thread,bool FilteredStop,long ControllerEpoch,long StopToken,long Schedule);
     internal readonly record struct ClientDrive(nint Actor,nint Area,CameraMotionReview.Sample? Motion,DriveInputAssociation Input);
     private readonly record struct HostDrive(nint Actor,nint Area,long Sequence,CameraMotionReview.Sample? Motion,DriveInputAssociation Input,ReleaseStopScope Stop,
         ClientArea Local,nint Action,nint Controller);
@@ -125,7 +125,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         uint actorId = new CNWCObject(player).Id, areaId = new CNWCArea(areaPtr).Id;
         var motion = CameraMotionReview.Current(player,areaPtr,actorId,areaId);
         var input=new DriveInputAssociation(Interlocked.Increment(ref _inputSerial),held,releaseGrace);
-        Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion,input,Environment.CurrentManagedThreadId,filteredStop&&!held,StableControllerEpoch(),CameraDriveService.M11StopToken));
+        Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion,input,Environment.CurrentManagedThreadId,filteredStop&&!held,StableControllerEpoch(),CameraDriveService.M11StopToken,Rc3ClientSchedule));
         _client = new(player,areaPtr,motion,input);
         WatchLifetime(player,areaPtr,input.Active,input.ReleaseGrace);
         PublishRc3ClientWindow();

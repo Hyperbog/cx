@@ -37,6 +37,7 @@ internal static class ReleaseWallGuard
         try
         {
             if(r==null||s==null||s.Serial!=r.Sample||r.Actor!=actor||r.Area!=area||r.Epoch!=epoch||
+                r.Schedule<=0||r.Schedule!=EmbeddedHostDriveTrace.Rc3ClientSchedule||
                 !CurrentRc3Contact(r))return;
             var w=new Rc3ContactWindow(r,input,s.Boxes,s.Faces[r.Bracket.Face],s.Eye,s.ClearEye);
             if(CurrentRc3Contact(r))Rc3Exchange.Publish(ticket,w);
@@ -303,13 +304,13 @@ internal static class ReleaseWallGuard
     }
     // Both callers have completed native clear-near/blocked-beyond probes.
     // An old receipt may never authorize a different root, direction or pose.
-    internal static bool TryRc3Contact(uint actor,uint area,long epoch,Vector3 root,Vector3 facing,
+    internal static bool TryRc3Contact(uint actor,uint area,long epoch,long schedule,Vector3 root,Vector3 facing,
         Vector2 delta,out Rc3ContactReceipt? contact)
     {
         contact=null;
         var r=Volatile.Read(ref _rc3Contact);
         int thread=Environment.CurrentManagedThreadId;
-        if(r==null||!r.Matches(actor,area,epoch,thread,Environment.TickCount64,root,facing))return false;
+        if(r==null||schedule<=0||r.Schedule!=schedule||!r.Matches(actor,area,epoch,thread,Environment.TickCount64,root,facing))return false;
         // Source-owned revalidation only: never dereference a client DB from another thread.
         var s=_sample;
         if(s==null||s.Serial!=r.Sample||!CurrentRc3Contact(r))return false;
@@ -323,9 +324,12 @@ internal static class ReleaseWallGuard
     {
         if(r.Thread!=Environment.CurrentManagedThreadId||!ReferenceEquals(Volatile.Read(ref _rc3Contact),r))return false;
         var s=_sample;
-        return s!=null&&s.Serial==r.Sample&&r.Matches(s.ActorId,s.AreaId,EmbeddedHostDriveTrace.Rc3ContactEpoch,
+        if(s==null||s.Serial!=r.Sample||!SampleCurrent(s))return false;
+        var c=new CNWCCreature(s.Player);var path=c.Pathfind;
+        if(path.IsNull||path.SpaceArgs[1]!=r.Height)return false;
+        return r.Matches(s.ActorId,s.AreaId,EmbeddedHostDriveTrace.Rc3ContactEpoch,
             Environment.CurrentManagedThreadId,Environment.TickCount64,s.Root,s.Facing)&&SampleCurrent(s)&&
-            FaceCurrent(s,r.Bracket.Face)&&new CNWCCreature(s.Player).DesiredPos==s.Root&&
+            FaceCurrent(s,r.Bracket.Face)&&c.DesiredPos==s.Root&&c.Pathfind.Ptr==path.Ptr&&path.SpaceArgs[1]==r.Height&&
             CameraDriveService.M11KeyboardPath(s.Player,s.Area,out bool stopped)&&!stopped&&
             ReferenceEquals(Volatile.Read(ref _rc3Contact),r);
     }
@@ -335,10 +339,10 @@ internal static class ReleaseWallGuard
         if(s==null||s.Serial!=candidate.Serial)return;
         try
         {
-            long epoch=EmbeddedHostDriveTrace.Rc3ContactEpoch;
-            if(epoch>0&&candidate.Desired==s.Root&&new CNWCCreature(s.Player).DesiredPos==s.Root&&Current(candidate))
+            long epoch=EmbeddedHostDriveTrace.Rc3ContactEpoch,schedule=EmbeddedHostDriveTrace.Rc3ClientSchedule;
+            if(epoch>0&&schedule>0&&candidate.Desired==s.Root&&new CNWCCreature(s.Player).DesiredPos==s.Root&&Current(candidate))
                 Volatile.Write(ref _rc3Contact,new(s.Serial,Environment.CurrentManagedThreadId,s.ActorId,s.AreaId,
-                    epoch,s.Tick,s.Root,s.Facing,candidate.Height,candidate.Bracket));
+                    epoch,s.Tick,s.Root,s.Facing,candidate.Height,candidate.Bracket,schedule));
             EmbeddedHostDriveTrace.PublishRc3ClientWindow();
         }
         catch(Exception){Volatile.Write(ref _rc3Contact,null);}

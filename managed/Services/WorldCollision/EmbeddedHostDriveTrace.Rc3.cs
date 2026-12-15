@@ -15,7 +15,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     // Isolated restart-only prototype; never changes an installed RC2 config.
     internal static readonly Knob<bool> Rc3HostWall=ReleaseMovementGroup.Toggle("hostwall",
         "RC3 prospective host wall veto",false,Tier.ChatOnly,Effect.Restart,
-        help:"Unqualified same-thread single-player positive-contact veto. Requires hoststop and wallstop.");
+        help:"Restricted scheduled same-thread single-player positive-contact veto. Requires hoststop and wallstop.");
     private static bool _rc3Ready;
     private static delegate* unmanaged<nint,float,float,float,float,nint,int,int,uint*,int,int> _rc3Line;
     [ThreadStatic] private static Rc3StepScope? _rc3Step;
@@ -32,7 +32,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         if(!_rc3Ready)return;
         var l=Volatile.Read(ref _area);var c=_client;
         if(l==null||!c.Input.Active||l.Input!=c.Input||l.Thread!=Environment.CurrentManagedThreadId||
-            l.ControllerEpoch!=StableControllerEpoch())return;
+            l.ControllerEpoch!=StableControllerEpoch()||l.Schedule<=0||l.Schedule!=Rc3ClientSchedule)return;
         ReleaseWallGuard.PublishRc3Window(l.ActorId,l.Id,l.ControllerEpoch,l.Input.Serial);
     }
     internal static long Rc3ContactEpoch=>_rc3Ready?StableControllerEpoch():0;
@@ -51,7 +51,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static void InstallRc3HostStep(ExtenderLog log,HookService hooks)
     {
         if(!Rc3HostWall.Boot)return;
-        if(_releaseStopReady&&ReleaseWallStop.Boot&&EmbeddedDriveWindows.BindRc3HostStep(log))
+        if(_releaseStopReady&&ReleaseWallStop.Boot&&EmbeddedDriveWindows.BindRc3HostStep(log)&&InstallRc3Schedule(log,hooks))
             _rc3Line=(delegate* unmanaged<nint,float,float,float,float,nint,int,int,uint*,int,int>)
                 hooks.InstallAt(EmbeddedDriveWindows.Rc3HostStepLine,
                 (nint)(delegate* unmanaged<nint,float,float,float,float,nint,int,int,uint*,int,int>)&OnRc3HostStepLine,
@@ -135,7 +135,9 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                     try{_log?.Info($"[efp-rc3] cross_thread_contact_candidate host={s.Drive.Sequence} input={local.Input.Serial} authority=false");}catch(Exception){}
                 return native;
             }
-            if(!ReleaseWallGuard.TryRc3Contact(local.ActorId,local.Id,local.ControllerEpoch,s.Root,facing,delta,
+            // Equal thread IDs alone do not attest a live client/server interval.
+            if(!Rc3HostSchedule(local.Schedule))return native;
+            if(!ReleaseWallGuard.TryRc3Contact(local.ActorId,local.Id,local.ControllerEpoch,local.Schedule,s.Root,facing,delta,
                 out var contact)||contact==null||!Rc3Current(s))return native;
             // The native line is XY-only. Query the same host height routine
             // used before SetPosition, only for an otherwise matched witness.
@@ -144,7 +146,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             float z0=EmbeddedDriveWindows.Rc3FloorHeight(area,&start);
             float z1=EmbeddedDriveWindows.Rc3FloorHeight(area,&end);
             if(!Rc3HostStepPolicy.Refuse(native,s.Root,z0,z1,Rc3Current(s)&&
-                EmbeddedDriveWindows.Rc3HostFacing(s.Drive.Actor)==facing,ReleaseWallGuard.CurrentRc3Contact(contact)))return native;
+                EmbeddedDriveWindows.Rc3HostFacing(s.Drive.Actor)==facing,
+                ReleaseWallGuard.CurrentRc3Contact(contact)&&Rc3HostSchedule(local.Schedule)))return native;
             // The caller's verified zero branch returns native DriveRefused.
             // No root, waypoint, cache-retirement, action or replication write.
             if(Interlocked.Increment(ref _rc3Refusals)<=32)
@@ -164,7 +167,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         if(v==null||!v.UpdateConfirmed||v.HostCall!=d.Sequence||result!=EmbeddedDriveWindows.DriveRefused||v.Root!=root)return;
         try
         {
-            if(v.Mutation==Interlocked.Read(ref _releaseHostMutation)&&Rc3Owner(d,root)&&
+            if(v.Mutation==Interlocked.Read(ref _releaseHostMutation)&&Rc3HostSchedule(d.Local.Schedule)&&Rc3Owner(d,root)&&
                 v.Contact.Matches(d.Local.ActorId,d.Local.Id,d.Local.ControllerEpoch,d.Input.Serial,
                     Environment.TickCount64,root,EmbeddedDriveWindows.Rc3HostFacing(d.Actor)))
                 Volatile.Write(ref _rc3Completion,v);
@@ -179,7 +182,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     // cross-thread DB access, trial movement, path-count change or rewind.
     internal static bool TryReconcileRc3Prediction(nint actor,nint area,Vector3 desired)
     {
-        if(!_rc3Ready||!_rc3Prediction.Valid||!_releasePrediction.Valid)return false;
+        if(!_rc3Ready||Rc3ClientSchedule<=0||!_rc3Prediction.Valid||!_releasePrediction.Valid)return false;
         var l=Volatile.Read(ref _area);var v=Volatile.Read(ref _rc3Completion);
         var state=ReleaseWallGuard.Rc3Read();
         bool invoked=false;
@@ -205,7 +208,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
 
             // Historical host receipt is insufficient by itself. The source
             // owner must independently revalidate the exact pose and face now.
-            bool Current(bool consumed=false)=>ReferenceEquals(Volatile.Read(ref _area),l)&&
+            bool Current(bool consumed=false)=>Rc3ClientSchedule>0&&ReferenceEquals(Volatile.Read(ref _area),l)&&
                 (consumed?Volatile.Read(ref _rc3Completion)==null:ReferenceEquals(Volatile.Read(ref _rc3Completion),v))&&
                 ReleaseWallGuard.Rc3Current(state)&&
                 l.ControllerEpoch==StableControllerEpoch()&&

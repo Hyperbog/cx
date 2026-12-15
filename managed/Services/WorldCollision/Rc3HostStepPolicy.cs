@@ -7,7 +7,7 @@ namespace CX.Services.WorldCollision;
 // Numeric publication of an already corroborated finite physical contact.
 // Never a clearance, delivery acknowledgement, recovery or movement permit.
 internal sealed record Rc3ContactReceipt(long Sample,int Thread,uint Actor,uint Area,long Epoch,long Tick,
-    Vector3 Root,Vector3 Facing,float Height,ReleaseWallBracket Bracket)
+    Vector3 Root,Vector3 Facing,float Height,ReleaseWallBracket Bracket,long Schedule=0)
 {
     internal bool Matches(uint actor,uint area,long epoch,int thread,long now,Vector3 root,Vector3 facing)
         =>Sample>0&&Thread>0&&Thread==thread&&Actor!=0&&Actor==actor&&Area!=0&&Area==area&&

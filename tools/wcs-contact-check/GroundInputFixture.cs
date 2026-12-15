@@ -250,6 +250,20 @@ internal static class GroundInputFixture
             !refusal.CanReconcile(predictedRc3 with {Count=2,Second=predictedRc3.First+Vector3.UnitZ*.01f}),"RC3 distinct tangent and different floor preserved");
         Expect(!refusal.CanReconcile(predictedRc3 with {First=wallRoot+Vector3.UnitY*.1f})&&
             !refusal.CanReconcile(predictedRc3 with {First=wallRoot}),"RC3 retreat and already stopped unchanged");
+        var schedule=new Rc3ScheduleState();
+        schedule.Begin(10);
+        Expect(!schedule.Current(10,10,1,false)&&schedule.Enter(true)&&schedule.Current(10,10,1,true),"RC3 client before host");
+        Expect(!schedule.Current(10,10,1,false)&&!schedule.Current(10,11,1,true)&&!schedule.Current(10,10,2,true),"RC3 phase epoch overlap fences");
+        schedule.Leave(true);
+        Expect(schedule.Enter(false)&&schedule.Current(10,10,1,false)&&!schedule.Current(9,10,1,false),"RC3 exact host interval");
+        schedule.Leave(false);
+        Expect(!schedule.Current(10,10,1,false)&&!schedule.Enter(false),"RC3 repeated server phase rejected");
+        schedule.Begin(11);
+        Expect(!schedule.Enter(false)&&!schedule.Enter(true),"RC3 reversed phase poisons update");
+        schedule.Begin(12);schedule.Enter(true);
+        Expect(!schedule.Enter(true)&&!schedule.Current(12,12,1,true),"RC3 nested client rejected");
+        schedule.Begin(13);schedule.Enter(true);schedule.Leave(true);schedule.Enter(false);schedule.Poison();
+        Expect(!schedule.Current(13,13,1,false),"RC3 invalidated host interval");
         var tooManyBoxes=new SampleBodyBox[ReleaseWallPolicy.MaxBoxes+1];
         Expect(!ReleaseWallPolicy.TryFind(tooManyBoxes,new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,out _),
             "bounded positive query");

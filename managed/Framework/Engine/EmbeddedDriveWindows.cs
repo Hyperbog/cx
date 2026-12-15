@@ -87,6 +87,20 @@ internal static unsafe class EmbeddedDriveWindows
     // DriveUpdateLocation calls CNWSArea virtual slot 1 at RVA 0x3d49d2;
     // zero branches to native refusal before its final height and root commit.
     // Bind only; the RC3 owner must explicitly install and scope a hook.
+    internal static nint Rc3Update { get; private set; }
+    internal static nint Rc3ClientLoop { get; private set; }
+    internal static nint Rc3ServerLoop { get; private set; }
+    internal static bool BindRc3Schedule(ExtenderLog log)
+    {
+        if(!OperatingSystem.IsWindows()||ClientBuilds.Current?.Name!="8193.37-17")return false;
+        Rc3Update=Verified(log,"RC3 main Update",0x448b0,0x907,
+            "47f3794a30cc608a9d046242fc502a797eca3baa7bdeb3baba95ef4c9616c0e2");
+        Rc3ClientLoop=Verified(log,"RC3 client application loop",0x6db800,0x1c61,
+            "83df2590ccf22efc5792fb22bcf6d4335c3d451399e7987b141e0fc3f68b98cb");
+        Rc3ServerLoop=Verified(log,"RC3 server application loop",0x567380,0xf35,
+            "b1e9e7b0ac5ba435186d88f2ac10dafc5f64db31e3d145dc650bd791c68ef2f3");
+        return Rc3Update!=0&&Rc3ClientLoop!=0&&Rc3ServerLoop!=0;
+    }
     internal static nint Rc3HostStepLine { get; private set; }
     private const int Rc3HostAreaVtableRva = 0xddad28;
     internal static delegate* unmanaged<nint, System.Numerics.Vector3*, float> Rc3FloorHeight;
