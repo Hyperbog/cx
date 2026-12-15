@@ -16,7 +16,7 @@ Report the installed DLL identity first if it differs from manifest.baseline_ver
 
 ## Activation (after package approval)
 
-Back up the actual cx.cfg from the settings path in cx.log. Merge the nine exact keys from RC3-activation.cfg; never replace the entire config. Existing RC2 profile plus efpmove.hostwall=true and efpmove.hostreconcile=true. Experimental defaults remain false in the DLL; this is explicit test activation only. Keep detailed geometry review off. Restart. First-person Driving with captured cursor, existing controls and graphics settings.
+Back up the actual cx.cfg from the settings path in cx.log. Merge the eight exact keys from RC3-activation.cfg; never replace the entire config. Existing RC2 profile plus efpmove.hostwall=true and efpmove.hostreconcile=true. Experimental defaults remain false in the DLL; this is explicit test activation only. Keep detailed geometry review off. Restart. First-person Driving with captured cursor, existing controls and graphics settings.
 
 Readiness lines: [efp-move] restricted host stop prepared; [efp-rc3] exact Update/client/server scope prepared; [efp-rc3] restricted host step gate prepared; [efp-rc3] live host tile corroboration prepared; [cbms] single-player native rate candidate ready. Missing readiness means NOT EXERCISED. A prepared hook is not evidence it executed in game. [efp-rc3-qualification] cumulative counters distinguish candidate, returned veto, confirmed native update/AI, reconciliation readback, overlap and slide selection. Absence of a relevant counter is not a PASS.
 
