@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Camera;
 using static CX.Services.WorldCollision.PeninsulaClearancePolicy;
 
 namespace CX.Services.WorldCollision;
@@ -204,8 +205,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
 
             // Historical host receipt is insufficient by itself. The source
             // owner must independently revalidate the exact pose and face now.
-            bool Current()=>ReferenceEquals(Volatile.Read(ref _area),l)&&
-                ReferenceEquals(Volatile.Read(ref _rc3Completion),v)&&
+            bool Current(bool consumed=false)=>ReferenceEquals(Volatile.Read(ref _area),l)&&
+                (consumed?Volatile.Read(ref _rc3Completion)==null:ReferenceEquals(Volatile.Read(ref _rc3Completion),v))&&
                 ReleaseWallGuard.Rc3Current(state)&&
                 l.ControllerEpoch==StableControllerEpoch()&&
                 v.Mutation==Interlocked.Read(ref _releaseHostMutation)&&
@@ -222,6 +223,10 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             // CAS consumes the confirmed host receipt once. No raw waypoint,
             // position, cursor, correction, animation or action writes.
             if(!ReferenceEquals(Interlocked.CompareExchange(ref _rc3Completion,null,v),v))return false;
+            // The host mutation stamp can change just before the receipt CAS.
+            // Reject even a successfully consumed receipt if the fence moved.
+            if(!Current(consumed:true)||!ReadLocalPrediction(actor,area,fence,out var final)||final!=live||
+                !Current(consumed:true))return false;
             _rc3Prediction=default;_releasePrediction=default;
             invoked=true;
             fixed(Vector3* data=points)InstallObservedPath(actor,(ushort)live.Count,data);
