@@ -303,6 +303,26 @@ internal static class GroundInputFixture
         var penetrated=incidentBox with {Lo=new(141.48f,43.99f,4.9f)};
         Expect(!ReleaseWallPolicy.TryFind(new[]{penetrated},new[]{incidentFace},incidentRoot,incidentRoot,
             -Vector2.UnitY,.08f,2,out _,routeSelection:true),"RC3 existing body overlap needs recovery, not a new-impact veto");
+        Expect(Rc3OverlapPolicy.TryFind(new[]{penetrated},new[]{incidentFace},incidentRoot,incidentDelta,2,out var overlapBracket)&&
+            overlapBracket.ReliefWitness is Vector3 relief&&relief.Y>incidentRoot.Y&&
+            Rc3HostStepPolicy.TileBracket(incidentRoot,incidentDelta,overlapBracket,out _,out _),
+            "RC3C original incident initial overlap inward with bounded outward witness");
+        Expect(!Rc3OverlapPolicy.TryFind(new[]{penetrated},new[]{incidentFace},incidentRoot,-incidentDelta,2,out _)&&
+            !Rc3OverlapPolicy.TryFind(new[]{penetrated},new[]{incidentFace},incidentRoot,new(.08f,0),2,out _),
+            "RC3C retreat and tangent remain native");
+        Expect(!Rc3OverlapPolicy.TryFind(new[]{incidentBox},new[]{incidentFace},incidentRoot,incidentDelta,2,out _),
+            "RC3C no overlap is not recovery");
+        var reverseIncident=new MotionTriangle(incidentFace.C,incidentFace.B,incidentFace.A);
+        Expect(Rc3OverlapPolicy.TryFind(new[]{penetrated},new[]{reverseIncident},incidentRoot,incidentDelta,2,out var reversedOverlap)&&
+            reversedOverlap==overlapBracket,"RC3C winding-independent corroboration direction");
+        var opposed=new MotionTriangle(new(140,44.16f,4.2f),new(143,44.16f,4.2f),new(140,44.16f,7.2f));
+        Expect(!Rc3OverlapPolicy.TryFind(new[]{penetrated},new[]{incidentFace,opposed},incidentRoot,incidentDelta,2,out _),
+            "RC3C opposed wall prevents hypothetical escape proof");
+        Expect(!Rc3OverlapPolicy.TryFind(new[]{penetrated with {Lo=new(141.48f,43.1f,4.9f)}},new[]{incidentFace},
+            incidentRoot,incidentDelta,2,out _),"RC3C bounded witness not arbitrary push");
+        var overlapReceipt=rc3 with {Root=incidentRoot,Bracket=overlapBracket,HostTile=true};
+        var overlapCopy=new Rc3ContactWindow(overlapReceipt,21,new[]{penetrated},incidentFace,null,null);
+        Expect(!overlapCopy.Impact(incidentDelta,true),"RC3C partial face copy cannot authorize reconciliation");
         var tooManyBoxes=new SampleBodyBox[ReleaseWallPolicy.MaxBoxes+1];
         Expect(!ReleaseWallPolicy.TryFind(tooManyBoxes,new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,out _),
             "bounded positive query");

@@ -7,7 +7,7 @@ namespace CX.Services.WorldCollision;
 // Additive, positive-only experiment. Never treats partial pose or tile
 // observations as clear, and never supplies movement or recovery permission.
 internal readonly record struct ReleaseWallBracket(int Face,Vector3 Near,Vector3 Beyond,
-    Vector3 DesiredNear,Vector3 DesiredBeyond);
+    Vector3 DesiredNear,Vector3 DesiredBeyond,Vector3? ReliefWitness=null);
 internal static class ReleaseWallPolicy
 {
     internal const int MaxFaces=32,MaxBoxes=32,MaxPairs=256;
@@ -20,7 +20,7 @@ internal static class ReleaseWallPolicy
         if(!SampleBodyBox.Point(n)||MathF.Abs(n.Z)>1e-5f)return -1;
         return MathF.Abs(n.X)>=MathF.Abs(n.Y)?0:1;
     }
-    private static bool Bracket(Vector3 root,Vector2 wish,float height,in MotionTriangle face,int axis,
+    internal static bool Bracket(Vector3 root,Vector2 wish,float height,in MotionTriangle face,int axis,
         out Vector3 near,out Vector3 beyond)
     {
         near=beyond=default;

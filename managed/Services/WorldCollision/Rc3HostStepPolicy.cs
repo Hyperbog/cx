@@ -16,7 +16,8 @@ internal sealed record Rc3ContactReceipt(long Sample,int Thread,uint Actor,uint 
         float.IsFinite(Height)&&Height>0&&Height<=4&&Bracket.Face>=0&&
         FiniteWallFace.Finite(Bracket.Near)&&FiniteWallFace.Finite(Bracket.Beyond)&&
         Bracket.Near!=Bracket.Beyond&&Bracket.Near.Z==Root.Z&&Bracket.Beyond.Z==Root.Z&&
-        Bracket.Near==Bracket.DesiredNear&&Bracket.Beyond==Bracket.DesiredBeyond;
+        Bracket.Near==Bracket.DesiredNear&&Bracket.Beyond==Bracket.DesiredBeyond&&
+        (Bracket.ReliefWitness is not Vector3 w||(HostTile&&FiniteWallFace.Finite(w)&&w.Z==Root.Z&&w!=Root));
 }
 
 internal static class Rc3HostStepPolicy
@@ -38,7 +39,8 @@ internal static class Rc3HostStepPolicy
         int tx=(int)(root.X/10),ty=(int)(root.Y/10);
         bool Interior(Vector3 p)=>FiniteWallFace.Finite(p)&&p.Z==root.Z&&
             p.X>tx*10+.02f&&p.X<(tx+1)*10-.02f&&p.Y>ty*10+.02f&&p.Y<(ty+1)*10-.02f;
-        if(!Interior(root)||!Interior(root+new Vector3(delta,0))||!Interior(b.Near)||!Interior(b.Beyond))return false;
+        if(!Interior(root)||!Interior(root+new Vector3(delta,0))||!Interior(b.Near)||!Interior(b.Beyond)||
+            (b.ReliefWitness is Vector3 witness&&(!Interior(witness)||witness==root)))return false;
         x=tx;y=ty;return true;
     }
     internal static bool TileCorroborated(int near,int beyond,int repeat,bool stable,float rootZ,float nearZ)

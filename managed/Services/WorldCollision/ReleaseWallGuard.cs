@@ -343,7 +343,8 @@ internal static class ReleaseWallGuard
             EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.SampleCurrent);
             float length=delta.Length();
             if(!ReleaseWallPolicy.TryFind(s.Boxes,s.Faces,root,root,delta/length,length,height,out var bracket,
-                s.Eye,s.ClearEye,routeSelection:true))return false;
+                s.Eye,s.ClearEye,routeSelection:true)&&
+                !Rc3OverlapPolicy.TryFind(s.Boxes,s.Faces,root,delta,height,out bracket))return false;
             candidate=new(s.Serial,bracket,root,height,path.Ptr,radius);
             return CurrentRc3LiveCandidate(candidate,epoch,schedule);
         }

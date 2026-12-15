@@ -147,6 +147,16 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         int beyond=Probe(candidate.Bracket.Beyond);
         if(beyond!=0||!Live())return false;
         int repeat=Probe(candidate.Bracket.Near);
+        if(candidate.Bracket.ReliefWitness is Vector3 relief)
+        {
+            // Native root clearance for the hypothetical full outward
+            // placement. Never execute the move or override native refusal.
+            if(!Live())return false;
+            Vector3 point=relief;
+            if(EmbeddedDriveWindows.Rc3FloorHeight(area,&point)!=s.Root.Z||!Live()||
+                Probe(relief)!=1||!Live())return false;
+            Rc3Count(Rc3Metric.OverlapWitness);
+        }
         if(!Rc3HostStepPolicy.TileCorroborated(near,beyond,repeat,Live(),s.Root.Z,nearZ)||
             !ReleaseWallGuard.PublishRc3LiveCandidate(candidate,l.ControllerEpoch,l.Schedule,l.Input.Serial,out contact)||!Live())return false;
         proof=witness;Rc3Count(Rc3Metric.TileCorroborated);return true;
@@ -200,7 +210,9 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 liveHost=true;state=ReleaseWallGuard.Rc3Read();window=state.Window;
                 copied=window!=null&&ReferenceEquals(window.Receipt,contact)&&window.Impact(delta,true)&&
                     ReleaseWallGuard.Rc3Current(state);
-                if(!copied)return native;
+                // Overlap proof is full live inventory, not the one-face
+                // copy. It may veto but must not authorize prediction edits.
+                if(!copied&&!(contact?.Bracket.ReliefWitness.HasValue==true&&Rc3TileProofCurrent(s,facing,proof)))return native;
             }
             else Rc3Count(Rc3Metric.ClientBracket);
             if(contact==null||!Rc3Current(s))return native;
@@ -224,6 +236,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 (liveHost&&(!ReleaseWallGuard.Rc3Current(state)||!Rc3TileProofCurrent(s,facing,proof))))
             {_rc3Veto=null;Rc3Count(Rc3Metric.FinalFenceMiss);return native;}
             Rc3Count(liveHost?Rc3Metric.LiveVetoReturned:Rc3Metric.ClientVetoReturned);
+            if(contact.Bracket.ReliefWitness.HasValue)Rc3Count(Rc3Metric.OverlapVetoReturned);
             if(_rc3Veto!=null)Rc3Count(Rc3Metric.VetoReceipt);
             return 0;
         }

@@ -27,6 +27,11 @@ internal sealed class Rc3ContactWindow
         float length=delta.Length();
         if(!float.IsFinite(length)||length<.001f||length>(hostStep ? .25f : 1.25f))return false;
         var r=Receipt;
+        // Existing-overlap proof includes the full supplied face inventory.
+        // A single-face copy cannot certify escape from a corner. The host
+        // revalidates the full live candidate; never reconcile a prediction
+        // from this narrowed copy of an overlap receipt.
+        if(r.Bracket.ReliefWitness.HasValue)return false;
         return ReleaseWallPolicy.TryFind(_boxes,_face,r.Root,r.Root,delta/length,length,r.Height,
             out var bracket,_eye,_clear,routeSelection:true)&&
             (bracket with {Face=r.Bracket.Face})==r.Bracket;

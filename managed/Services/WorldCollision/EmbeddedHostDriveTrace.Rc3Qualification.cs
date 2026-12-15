@@ -14,7 +14,7 @@ internal enum Rc3Metric
     ClientOriginMiss,SampleMiss,SampleCurrent,GeometryContact,TileMiss,TileCorroborated,
     FloorOrCurrentMiss,FinalFenceMiss,ClientVetoReturned,LiveVetoReturned,VetoReceipt,
     UpdateConfirmed,UpdateUnconfirmed,AiConfirmed,PredictionConflict,
-    PredictionInstallInvoked,PredictionInstallReadback,Fault,Count
+    PredictionInstallInvoked,PredictionInstallReadback,Fault,OverlapWitness,OverlapVetoReturned,Count
 }
 public sealed unsafe partial class EmbeddedHostDriveTrace
 {
