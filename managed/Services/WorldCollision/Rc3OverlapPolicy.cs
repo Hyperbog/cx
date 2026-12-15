@@ -12,6 +12,11 @@ internal static class Rc3OverlapPolicy
 {
     private const double Margin=.005;
     private const double MaxWitness=.75;
+    // Native input must already be clear. Corroborate the finite wall
+    // using zero-radius brackets, then require an ordinary creature-aware
+    // outward query and repeat the clear bracket. Never promote a refusal.
+    internal static bool ClientVeto(int actual,int desired,int near,int far,int outward,int repeat,bool current)
+        =>current&&actual==1&&desired==1&&near==1&&far==0&&outward==1&&repeat==1;
     internal static bool TryFind(ReadOnlySpan<SampleBodyBox> boxes,ReadOnlySpan<MotionTriangle> faces,
         Vector3 root,Vector2 delta,float height,out ReleaseWallBracket bracket)
     {

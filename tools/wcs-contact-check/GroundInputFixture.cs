@@ -328,6 +328,20 @@ internal static class GroundInputFixture
         var overlapPrediction=predictedRc3 with {Root=incidentRoot,First=incidentRoot+new Vector3(incidentDelta,0)};
         Expect(overlapConfirmed.UpdateConfirmed&&!overlapConfirmed.Matches(overlapPrediction,overlapPrediction,8,101)&&
             !overlapConfirmed.CanReconcile(overlapPrediction),"RC3C confirmed refusal still cannot edit prediction");
+        Expect(Rc3OverlapPolicy.ClientVeto(1,1,1,0,1,1,true),"RC3C.2 confirmed native-clear inward input stops");
+        Expect(!Rc3OverlapPolicy.ClientVeto(0,1,1,0,1,1,true)&&
+            !Rc3OverlapPolicy.ClientVeto(1,-1,1,0,1,1,true)&&
+            !Rc3OverlapPolicy.ClientVeto(1,1,1,0,0,1,true)&&
+            !Rc3OverlapPolicy.ClientVeto(1,1,1,0,-1,1,true)&&
+            !Rc3OverlapPolicy.ClientVeto(1,1,1,0,1,0,true)&&
+            !Rc3OverlapPolicy.ClientVeto(1,1,1,1,1,1,true)&&
+            !Rc3OverlapPolicy.ClientVeto(1,1,1,0,1,1,false),"RC3C.2 native refusal unknown outward and stale proof never promoted");
+        var recoveryWall=new Wall(-Vector2.UnitX);
+        var recoveryInput=new GroundInputContinuity();
+        Expect(recoveryInput.Select(-1,0,Vector2.UnitX,100,recoveryWall).Kind==GroundInputKind.Stopped,
+            "RC3C.2 inward input enters existing stop pipeline");
+        Expect(recoveryInput.Select(1,0,Vector2.UnitX,101,recoveryWall)==new GroundInputChoice(1,0,GroundInputKind.Requested),
+            "RC3C.2 fresh requested retreat is not latched by inward stop");
         var tooManyBoxes=new SampleBodyBox[ReleaseWallPolicy.MaxBoxes+1];
         Expect(!ReleaseWallPolicy.TryFind(tooManyBoxes,new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,out _),
             "bounded positive query");

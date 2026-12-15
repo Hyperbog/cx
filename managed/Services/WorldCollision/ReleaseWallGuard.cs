@@ -259,7 +259,7 @@ internal static class ReleaseWallGuard
         return false;
     }
     internal static bool TryFind(nint player,nint area,Vector3 actual,Vector3 desired,Vector2 wish,
-        float distance,float height,ExtenderLog? log,out Candidate candidate,bool routeSelection=false)
+        float distance,float height,ExtenderLog? log,out Candidate candidate,bool routeSelection=false,bool clientOverlap=false)
     {
         candidate=default;
         if(log==null||!EmbeddedHostDriveTrace.WallGuardReady)return false;
@@ -290,7 +290,16 @@ internal static class ReleaseWallGuard
             }
             if(s==null||s.Player!=player||s.Area!=area||actual!=s.Root||!SampleCurrent(s))return false;
             if(!ReleaseWallPolicy.TryFind(s.Boxes,s.Faces,actual,desired,wish,distance,height,out var bracket,s.Eye,s.ClearEye,routeSelection))
-            {_noBracket++;return false;}
+            {
+                // Keyboard preflight only; do not reuse this proof in the
+                // native route-selection adapter, which lacks the outward probe.
+                if(!clientOverlap||routeSelection||actual!=desired||!EmbeddedHostDriveTrace.Rc3WindowEnabled||
+                    EmbeddedHostDriveTrace.Rc3ClientSchedule<=0||
+                    !Rc3OverlapPolicy.TryFind(s.Boxes,s.Faces,actual,wish*distance,height,out bracket)||
+                    !Rc3HostStepPolicy.TileBracket(actual,wish*distance,bracket,out _,out _))
+                {_noBracket++;return false;}
+                EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.ClientOverlapCandidate);
+            }
             if(!FaceCurrent(s,bracket.Face)||!JumpTerrainRules.TryWalkable(s.Rows[bracket.Face].Surface,out bool walkable)||
                 walkable||!SampleCurrent(s))return false;
             candidate=new(s.Serial,bracket,desired,height);return true;
@@ -365,18 +374,26 @@ internal static class ReleaseWallGuard
             Current(candidate)&&EmbeddedHostDriveTrace.Rc3HostSchedule(schedule);
     }
 
-    // The relief certificate used every supplied face. Revalidate all
-    // those face identities once at the final host decision, not just
-    // the selected bracket face. This is still a partial inventory.
-    internal static bool CurrentRc3OverlapInventory(Candidate candidate,long epoch,long schedule)
+    // The relief proof used every supplied face, not only its bracket.
+    // Revalidate the complete *sampled* inventory on the owning thread.
+    private static bool CurrentOverlapFaces(Candidate candidate)
     {
         var s=_sample;
-        if(s==null||!candidate.Bracket.ReliefWitness.HasValue||
-            !CurrentRc3LiveCandidate(candidate,epoch,schedule))return false;
+        if(s==null||!candidate.Bracket.ReliefWitness.HasValue||candidate.Desired!=s.Root||!Current(candidate))return false;
         for(int i=0;i<s.Rows.Length;i++)if(!FaceCurrent(s,i)||
             !JumpTerrainRules.TryWalkable(s.Rows[i].Surface,out bool walkable)||walkable)return false;
-        return CurrentRc3LiveCandidate(candidate,epoch,schedule);
+        return Current(candidate)&&ReferenceEquals(_sample,s);
     }
+    internal static bool CurrentRc3ClientOverlap(Candidate candidate,long schedule)
+    {
+        try{return EmbeddedHostDriveTrace.Rc3WindowEnabled&&schedule>0&&
+            EmbeddedHostDriveTrace.Rc3ClientSchedule==schedule&&CurrentOverlapFaces(candidate)&&
+            EmbeddedHostDriveTrace.Rc3ClientSchedule==schedule;}
+        catch(Exception){return false;}
+    }
+    internal static bool CurrentRc3OverlapInventory(Candidate candidate,long epoch,long schedule)
+        =>CurrentRc3LiveCandidate(candidate,epoch,schedule)&&CurrentOverlapFaces(candidate)&&
+            CurrentRc3LiveCandidate(candidate,epoch,schedule);
 
     // Only called after the owning host adapter attests the native bracket.
     internal static bool PublishRc3LiveCandidate(Candidate candidate,long epoch,long schedule,long input,
@@ -433,7 +450,13 @@ internal static class ReleaseWallGuard
         try
         {
             long epoch=EmbeddedHostDriveTrace.Rc3ContactEpoch,schedule=EmbeddedHostDriveTrace.Rc3ClientSchedule;
-            if(epoch>0&&schedule>0&&candidate.Desired==s.Root&&new CNWCCreature(s.Player).DesiredPos==s.Root&&Current(candidate))
+            if(candidate.Bracket.ReliefWitness.HasValue)
+            {
+                // A local input stop is not a full-inventory host receipt.
+                // Leave retirement to the existing scoped native abort/drain.
+                RevokeRc3Window();Volatile.Write(ref _rc3Contact,null);
+            }
+            else if(epoch>0&&schedule>0&&candidate.Desired==s.Root&&new CNWCCreature(s.Player).DesiredPos==s.Root&&Current(candidate))
                 Volatile.Write(ref _rc3Contact,new(s.Serial,Environment.CurrentManagedThreadId,s.ActorId,s.AreaId,
                     epoch,s.Tick,s.Root,s.Facing,candidate.Height,candidate.Bracket,schedule));
             EmbeddedHostDriveTrace.PublishRc3ClientWindow();

@@ -166,7 +166,7 @@ public sealed unsafe class StepGuardService : IExtenderService
         // No radius changes, forced positions or native-clear overrides.
         if(verdict==GroundProbe.Clear&&ReleaseWallGuard.TryFind(creature,area.Ptr,actual,desired,direction,
             MathF.Min(.25f,WalkProbeDistance(Gait.Rate(actor.Animation,c),c.SpecialWalk,actor.StepMs)),
-            height,_log,out var wall))
+            height,_log,out var wall,clientOverlap:true))
         {
             int near=TestStep(area,creature,actual,wall.Bracket.Near,0,height,NoCreatures);
             if(!Current()||!ReleaseWallGuard.Current(wall))return GroundProbe.Unknown;
@@ -180,7 +180,29 @@ public sealed unsafe class StepGuardService : IExtenderService
                 df=dn==1?TestStep(area,creature,desired,wall.Bracket.DesiredBeyond,0,height,NoCreatures):-1;
                 if(!Current()||!ReleaseWallGuard.Current(wall))return GroundProbe.Unknown;
             }
-            if(ReleaseWallPolicy.Corroborated(near,far,dn,df))
+            bool corroborated=ReleaseWallPolicy.Corroborated(near,far,dn,df);
+            if(wall.Bracket.ReliefWitness is Vector3 relief)
+            {
+                long schedule=EmbeddedHostDriveTrace.Rc3ClientSchedule;
+                // Native creature-aware TestDirectLine is the existing
+                // full input preflight. Do not use the tile-only host probe
+                // or call ComputeSafeLocation on live path scratch.
+                bool Live()=>Current()&&ReleaseWallGuard.CurrentRc3ClientOverlap(wall,schedule)&&Current();
+                corroborated=false;
+                if(near==1&&far==0&&actual==desired&&Live())
+                {
+                    int outward=TestStep(area,creature,actual,relief,radius,height,M11CheckCreatures);
+                    if(!Current())return GroundProbe.Unknown;
+                    if(outward==1&&Live())
+                    {
+                        int repeat=TestStep(area,creature,actual,wall.Bracket.Near,0,height,NoCreatures);
+                        if(!Current())return GroundProbe.Unknown;
+                        corroborated=Rc3OverlapPolicy.ClientVeto(a,b,near,far,outward,repeat,Live());
+                    }
+                }
+                if(corroborated)EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.ClientOverlapBlocked);
+            }
+            if(corroborated)
             {
                 ReleaseWallGuard.NoteStop(wall);
                 verdict=GroundProbe.Blocked;
