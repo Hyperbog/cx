@@ -365,6 +365,19 @@ internal static class ReleaseWallGuard
             Current(candidate)&&EmbeddedHostDriveTrace.Rc3HostSchedule(schedule);
     }
 
+    // The relief certificate used every supplied face. Revalidate all
+    // those face identities once at the final host decision, not just
+    // the selected bracket face. This is still a partial inventory.
+    internal static bool CurrentRc3OverlapInventory(Candidate candidate,long epoch,long schedule)
+    {
+        var s=_sample;
+        if(s==null||!candidate.Bracket.ReliefWitness.HasValue||
+            !CurrentRc3LiveCandidate(candidate,epoch,schedule))return false;
+        for(int i=0;i<s.Rows.Length;i++)if(!FaceCurrent(s,i)||
+            !JumpTerrainRules.TryWalkable(s.Rows[i].Surface,out bool walkable)||walkable)return false;
+        return CurrentRc3LiveCandidate(candidate,epoch,schedule);
+    }
+
     // Only called after the owning host adapter attests the native bracket.
     internal static bool PublishRc3LiveCandidate(Candidate candidate,long epoch,long schedule,long input,
         out Rc3ContactReceipt? receipt)

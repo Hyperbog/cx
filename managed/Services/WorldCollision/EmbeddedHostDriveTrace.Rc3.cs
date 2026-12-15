@@ -228,12 +228,18 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             {Rc3Count(Rc3Metric.FloorOrCurrentMiss);return native;}
             // The caller's verified zero branch returns native DriveRefused.
             // Count only at the final return, not before final revalidation.
-            if(copied&&window!=null&&ReferenceEquals(window.Receipt,contact)&&ReleaseWallGuard.Rc3Current(state))
+            // Preserve an overlap receipt for native outcome confirmation only.
+            // Rc3ContactWindow.Impact rejects it for prediction reconciliation.
+            if((copied||contact.Bracket.ReliefWitness.HasValue)&&window!=null&&
+                ReferenceEquals(window.Receipt,contact)&&ReleaseWallGuard.Rc3Current(state))
                 _rc3Veto=new(local.Input.Serial,local.ControllerEpoch,s.Mutation,s.Drive.Sequence,Environment.TickCount64,
                     local.ActorId,local.Id,s.Root,delta,window);
             if(!Rc3Current(s)||!Rc3HostSchedule(local.Schedule)||!ReleaseWallGuard.CurrentRc3Contact(contact)||
                 EmbeddedDriveWindows.Rc3HostFacing(s.Drive.Actor)!=facing||
-                (liveHost&&(!ReleaseWallGuard.Rc3Current(state)||!Rc3TileProofCurrent(s,facing,proof))))
+                (liveHost&&(!ReleaseWallGuard.Rc3Current(state)||!Rc3TileProofCurrent(s,facing,proof)))||
+                (contact.Bracket.ReliefWitness.HasValue&&(_rc3Veto==null||
+                    !ReleaseWallGuard.CurrentRc3OverlapInventory(proof.Candidate,local.ControllerEpoch,local.Schedule)||
+                    !Rc3TileProofCurrent(s,facing,proof)||!ReleaseWallGuard.Rc3Current(state))))
             {_rc3Veto=null;Rc3Count(Rc3Metric.FinalFenceMiss);return native;}
             Rc3Count(liveHost?Rc3Metric.LiveVetoReturned:Rc3Metric.ClientVetoReturned);
             if(contact.Bracket.ReliefWitness.HasValue)Rc3Count(Rc3Metric.OverlapVetoReturned);
@@ -255,6 +261,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             {
                 Volatile.Write(ref _rc3Completion,v);
                 Rc3Count(Rc3Metric.AiConfirmed);
+                if(v.Contact.Receipt.Bracket.ReliefWitness.HasValue)Rc3Count(Rc3Metric.OverlapAiConfirmed);
                 Rc3ConfirmedDetail(v);
             }
         }

@@ -323,6 +323,11 @@ internal static class GroundInputFixture
         var overlapReceipt=rc3 with {Root=incidentRoot,Bracket=overlapBracket,HostTile=true};
         var overlapCopy=new Rc3ContactWindow(overlapReceipt,21,new[]{penetrated},incidentFace,null,null);
         Expect(!overlapCopy.Impact(incidentDelta,true),"RC3C partial face copy cannot authorize reconciliation");
+        var overlapConfirmed=new Rc3RefusalReceipt(21,5,8,9,100,3,4,incidentRoot,incidentDelta,overlapCopy)
+            .ConfirmUpdate(9,3,3,incidentRoot,incidentRoot)!;
+        var overlapPrediction=predictedRc3 with {Root=incidentRoot,First=incidentRoot+new Vector3(incidentDelta,0)};
+        Expect(overlapConfirmed.UpdateConfirmed&&!overlapConfirmed.Matches(overlapPrediction,overlapPrediction,8,101)&&
+            !overlapConfirmed.CanReconcile(overlapPrediction),"RC3C confirmed refusal still cannot edit prediction");
         var tooManyBoxes=new SampleBodyBox[ReleaseWallPolicy.MaxBoxes+1];
         Expect(!ReleaseWallPolicy.TryFind(tooManyBoxes,new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,out _),
             "bounded positive query");

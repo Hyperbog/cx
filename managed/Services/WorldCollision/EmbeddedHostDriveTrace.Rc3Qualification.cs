@@ -14,7 +14,7 @@ internal enum Rc3Metric
     ClientOriginMiss,SampleMiss,SampleCurrent,GeometryContact,TileMiss,TileCorroborated,
     FloorOrCurrentMiss,FinalFenceMiss,ClientVetoReturned,LiveVetoReturned,VetoReceipt,
     UpdateConfirmed,UpdateUnconfirmed,AiConfirmed,PredictionConflict,
-    PredictionInstallInvoked,PredictionInstallReadback,Fault,OverlapWitness,OverlapVetoReturned,Count
+    PredictionInstallInvoked,PredictionInstallReadback,Fault,OverlapWitness,OverlapVetoReturned,OverlapAiConfirmed,Count
 }
 public sealed unsafe partial class EmbeddedHostDriveTrace
 {
@@ -26,7 +26,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static void Rc3ConfirmedDetail(Rc3RefusalReceipt v)
     {
         if(Interlocked.Increment(ref _rc3ConfirmedRows)>24)return;
-        try{_log?.Info($"[efp-rc3] native_ai_refusal_confirmed host={v.HostCall} input={v.Input} root={v.Root} delta={v.Delta} sample={v.Contact.Receipt.Sample} source={(v.Contact.Receipt.HostTile?"live_host_tile":"client_bracket")}");}
+        try{_log?.Info($"[efp-rc3] native_ai_refusal_confirmed host={v.HostCall} input={v.Input} root={v.Root} delta={v.Delta} sample={v.Contact.Receipt.Sample} source={(v.Contact.Receipt.Bracket.ReliefWitness.HasValue?"overlap_relief":v.Contact.Receipt.HostTile?"live_host_tile":"client_bracket")}");}
         catch(Exception){}
     }
     private static void FlushRc3Qualification()
