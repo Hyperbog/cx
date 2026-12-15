@@ -35,7 +35,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #if CX_CAMERA_MOTION_REVIEW
     private sealed record ClientArea(uint Id,long Tick,uint ActorId,CameraMotionReview.Sample? Motion,DriveInputAssociation Input,int Thread,bool FilteredStop,long ControllerEpoch,long StopToken);
     internal readonly record struct ClientDrive(nint Actor,nint Area,CameraMotionReview.Sample? Motion,DriveInputAssociation Input);
-    private readonly record struct HostDrive(nint Actor,nint Area,long Sequence,CameraMotionReview.Sample? Motion,DriveInputAssociation Input,ReleaseStopScope Stop);
+    private readonly record struct HostDrive(nint Actor,nint Area,long Sequence,CameraMotionReview.Sample? Motion,DriveInputAssociation Input,ReleaseStopScope Stop,
+        ClientArea Local,nint Action,nint Controller);
     private static long _inputSerial;
     private static int _auditRows;
     private const int AuditLimit=1024;
@@ -97,7 +98,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         _clientLine = hooks.InstallTestDirectLine(&OnClientLine);
         _ready &= _clientLine != null;
         log.Info(_ready ? "[wcs-motion] enabled observe-only; native decisions unchanged" : "[wcs-motion] disabled hook preparation failed");
-        if(_ready){InstallLifetime(log,hooks);InstallReleaseStop(log,hooks);InstallCbms(log,hooks);}
+        if(_ready){InstallLifetime(log,hooks);InstallReleaseStop(log,hooks);InstallCbms(log,hooks);InstallRc3HostStep(log,hooks);}
 #else
         log.Info(_ready ? "[wcs-host] enabled observe-only" : "[wcs-host] disabled a hook failed preparation");
 #endif
@@ -198,7 +199,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
                 return _ai(actor, action);
             }
 #if CX_CAMERA_MOTION_REVIEW
-            _drive = new(actor,area,seq,local.Motion,local.Input,CaptureReleaseStop(local,actor,action,area,controller,root));
+            _drive = new(actor,area,seq,local.Motion,local.Input,CaptureReleaseStop(local,actor,action,area,controller,root),local,action,controller);
             ObserveHostSequence(action,seq,local.ActorId,local.Id);
             if(AuditAvailable)Audit($"event=host_action host={seq} input_candidate={local.Input.Serial} active={local.Input.Active} actor={obj.Id:x8} area={hostArea:x8}");
 #else
@@ -232,6 +233,18 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 
     [UnmanagedCallersOnly]
     private static uint OnDriveUpdate(nint actor, int gait)
+    {
+#if CX_CAMERA_MOTION_REVIEW
+        // Suppress an outer prospective scope even on an unscoped recursive update.
+        var previous=_rc3Step;_rc3Step=null;
+        try{return DriveUpdateCore(actor,gait);}
+        finally{_rc3Step=previous;}
+#else
+        return DriveUpdateCore(actor,gait);
+#endif
+    }
+
+    private static uint DriveUpdateCore(nint actor,int gait)
     {
         var scope = _drive;
         if (actor == 0 || actor != scope.Actor) return _update(actor, gait);
@@ -273,14 +286,18 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
             Area=scope.Area,Path=beforePath }:default;
         if(_nested.HostSerial>0)Audit($"event=host_update_enter host={scope.Sequence} input_candidate={scope.Input.Serial} path={beforePath:x} sequence={beforeSequence} gait={gait}");
 #endif
-        // Preserve the existing enforcement scope suppression. Only the
-        // separate observation scope survives inside the original call.
+#if CX_CAMERA_MOTION_REVIEW
+        _rc3Step=CaptureRc3Step(scope,actor,start);
+#endif
+        // Preserve the legacy scope suppression. The independent prospective
+        // scope is valid only for this synchronous native update.
         _drive = default;
         try { result = _update(actor, gait); }
         finally
         {
             _drive = scope;
 #if CX_CAMERA_MOTION_REVIEW
+            _rc3Step=null;
             var completed=_nested;
             _nested=previousNested;
             if(completed.HostSerial>0&&AuditAvailable)

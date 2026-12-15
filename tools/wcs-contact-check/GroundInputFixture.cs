@@ -190,6 +190,27 @@ internal static class GroundInputFixture
         foreach(var invalid in new[]{(-1,0,1,0),(1,1,1,0),(1,0,0,0),(1,0,1,-1)})
             Expect(!ReleaseWallPolicy.Corroborated(invalid.Item1,invalid.Item2,invalid.Item3,invalid.Item4),
                 "indeterminate or conflicting native bracket");
+        var rc3=new Rc3ContactReceipt(1,2,3,4,5,100,wallRoot,Vector3.UnitY,2,bracket);
+        bool Rc3Match(Rc3ContactReceipt r,long now=101,int thread=2,long epoch=5,Vector3? root=null,Vector3? facing=null)
+            =>r.Matches(3,4,epoch,thread,now,root??wallRoot,facing??Vector3.UnitY);
+        Expect(Rc3Match(rc3),"RC3 current numeric contact");
+        Expect(!Rc3Match(rc3,now:99)&&!Rc3Match(rc3,now:200),"RC3 receipt age");
+        Expect(!Rc3Match(rc3,thread:3)&&!Rc3Match(rc3,epoch:6),"RC3 thread and epoch");
+        Expect(!Rc3Match(rc3,root:wallRoot+new Vector3(.001f,0,0))&&
+            !Rc3Match(rc3,facing:Vector3.UnitX),"RC3 root and facing");
+        Expect(!Rc3Match(rc3 with {Actor=9})&&!Rc3Match(rc3 with {Area=9})&&
+            !Rc3Match(rc3 with {Height=float.NaN}),"RC3 actor area height");
+        Expect(!Rc3Match(rc3 with {Bracket=bracket with {DesiredNear=Vector3.Zero}}),"RC3 divergent origin");
+        Expect(Rc3HostStepPolicy.Chord(wallRoot,wallRoot.X,wallRoot.Y,wallRoot.X,wallRoot.Y-.1f,out _),"RC3 bounded chord");
+        Expect(!Rc3HostStepPolicy.Chord(wallRoot,1,wallRoot.Y,1,wallRoot.Y-.1f,out _)&&
+            !Rc3HostStepPolicy.Chord(wallRoot,0,wallRoot.Y,0,wallRoot.Y-1,out _),"RC3 wrong origin or long step");
+        Expect(Rc3HostStepPolicy.Refuse(1,wallRoot,1,1,true,true),"RC3 positive same-floor veto");
+        Expect(!Rc3HostStepPolicy.Refuse(0,wallRoot,1,1,true,true)&&
+            !Rc3HostStepPolicy.Refuse(-1,wallRoot,1,1,true,true),"RC3 native refusal and unknown unchanged");
+        Expect(!Rc3HostStepPolicy.Refuse(1,wallRoot,1,1,false,true)&&
+            !Rc3HostStepPolicy.Refuse(1,wallRoot,1,1,true,false),"RC3 ownership and contact mandatory");
+        Expect(!Rc3HostStepPolicy.Refuse(1,wallRoot,1,1.01f,true,true)&&
+            !Rc3HostStepPolicy.Refuse(1,new(0,0,-6),-6,-6,true,true),"RC3 slope and missing floor delegated");
         var tooManyBoxes=new SampleBodyBox[ReleaseWallPolicy.MaxBoxes+1];
         Expect(!ReleaseWallPolicy.TryFind(tooManyBoxes,new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,out _),
             "bounded positive query");

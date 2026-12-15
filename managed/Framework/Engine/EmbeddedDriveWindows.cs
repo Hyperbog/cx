@@ -89,9 +89,13 @@ internal static unsafe class EmbeddedDriveWindows
     // Bind only; the RC3 owner must explicitly install and scope a hook.
     internal static nint Rc3HostStepLine { get; private set; }
     private const int Rc3HostAreaVtableRva = 0xddad28;
+    internal static delegate* unmanaged<nint, System.Numerics.Vector3*, float> Rc3FloorHeight;
+    // CNWSObject::SetOrientation writes the three floats at +b0/+b8.
+    internal static System.Numerics.Vector3 Rc3HostFacing(nint actor) => *(System.Numerics.Vector3*)(actor+0xb0);
     internal static bool BindRc3HostStep(ExtenderLog log)
     {
         Rc3HostStepLine = 0;
+        Rc3FloorHeight = null;
         if(!OperatingSystem.IsWindows()||ClientBuilds.Current?.Name!="8193.37-17"||
             DriveUpdate!=EngineLayout.ImageBase+0x3d4750)return false;
         nint entry=Verified(log,"RC3 host NoCreaturesOnLine",0x36ec90,0x787,
@@ -104,6 +108,12 @@ internal static unsafe class EmbeddedDriveWindows
             log.Info("[efp-rc3] host step virtual slot not verified");
             return false;
         }
+        nint facing=Verified(log,"RC3 CNWSObject orientation layout",0x49b910,0x16,
+            "58f6600ffd83e1800e2cbe6770e05b95c0abf4dc68beff497dcdf84ea15d9a88");
+        var height=(delegate* unmanaged<nint, System.Numerics.Vector3*, float>)Verified(log,
+            "RC3 host ComputeHeight",0x36a210,0x160,"85b776dc05c4f3dd9f2f48e4c3ae218fffe5a3624139a65b12ce650bce5df875");
+        if(facing==0||height==null)return false;
+        Rc3FloorHeight=height;
         Rc3HostStepLine=entry;
         return true;
     }

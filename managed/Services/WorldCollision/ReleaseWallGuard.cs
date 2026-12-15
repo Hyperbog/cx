@@ -1,6 +1,7 @@
 #if CX_CAMERA_MOTION_REVIEW
 using System;
 using System.Numerics;
+using System.Threading;
 using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
@@ -21,7 +22,9 @@ internal static class ReleaseWallGuard
         long Frame,long Tick,Vector3 Root,Vector3 Facing,SceneMutationStamp Marks,TemporalPoseStamp Pose,
         long Attachment,SampleBodyBox[] Boxes,FaceRow[] Rows,MotionTriangle[] Faces,
         CameraEnvelope? Eye,CameraEnvelope? ClearEye,ExtenderLog Log);
-    internal readonly record struct Candidate(long Serial,ReleaseWallBracket Bracket);
+    internal readonly record struct Candidate(long Serial,ReleaseWallBracket Bracket,Vector3 Desired,float Height);
+    // Value-only handoff. No renderer object, array or client pointer leaves its owner.
+    private static Rc3ContactReceipt? _rc3Contact;
     [ThreadStatic] private static Sample? _sample;
     [ThreadStatic] private static long _serial;
     [ThreadStatic] private static int _stops;
@@ -30,7 +33,7 @@ internal static class ReleaseWallGuard
     [ThreadStatic] private static string? _captureStatus;
     [ThreadStatic] private static int _attempts, _captures, _stale, _noBracket, _bodySamples, _eyeSamples;
 
-    internal static void Invalidate(){_sample=null;_attempted=false;}
+    internal static void Invalidate(){_sample=null;_attempted=false;Volatile.Write(ref _rc3Contact,null);}
     private static SceneMutationStamp Marks()=>SceneMutationStamp.Read() with {Frame=0};
     private static bool Touches(in MotionTriangle t,Vector3 lo,Vector3 hi)
     {
@@ -169,7 +172,7 @@ internal static class ReleaseWallGuard
     }
     private static void Capture(nint player,nint area,DbId scene,DbId body,Vector3 root,long frame,ExtenderLog log)
     {
-        _sample=null;_attempts++;_captureStatus="identity";
+        _sample=null;Volatile.Write(ref _rc3Contact,null);_attempts++;_captureStatus="identity";
         if(!EmbeddedHostDriveTrace.WallGuardReady)return;
         try
         {
@@ -247,7 +250,7 @@ internal static class ReleaseWallGuard
             if(s==null||s.Player!=player||s.Area!=area||actual!=s.Root||!SampleCurrent(s))
             {
                 if(s!=null)_stale++;
-                _sample=null;
+                _sample=null;Volatile.Write(ref _rc3Contact,null);
                 // At most one capture per frame even if multiple axes are probed.
                 if(!_attempted||_attemptFrame!=frame)
                 {
@@ -270,7 +273,7 @@ internal static class ReleaseWallGuard
             {_noBracket++;return false;}
             if(!FaceCurrent(s,bracket.Face)||!JumpTerrainRules.TryWalkable(s.Rows[bracket.Face].Surface,out bool walkable)||
                 walkable||!SampleCurrent(s))return false;
-            candidate=new(s.Serial,bracket);return true;
+            candidate=new(s.Serial,bracket,desired,height);return true;
         }
         catch(Exception){return false;}
     }
@@ -280,10 +283,47 @@ internal static class ReleaseWallGuard
         try{return s!=null&&s.Serial==candidate.Serial&&SampleCurrent(s)&&FaceCurrent(s,candidate.Bracket.Face);}
         catch(Exception){return false;}
     }
+    // Both callers have completed native clear-near/blocked-beyond probes.
+    // An old receipt may never authorize a different root, direction or pose.
+    internal static bool TryRc3Contact(uint actor,uint area,long epoch,Vector3 root,Vector3 facing,
+        Vector2 delta,out Rc3ContactReceipt? contact)
+    {
+        contact=null;
+        var r=Volatile.Read(ref _rc3Contact);
+        int thread=Environment.CurrentManagedThreadId;
+        if(r==null||!r.Matches(actor,area,epoch,thread,Environment.TickCount64,root,facing))return false;
+        // Source-owned revalidation only: never dereference a client DB from another thread.
+        var s=_sample;
+        if(s==null||s.Serial!=r.Sample||!CurrentRc3Contact(r))return false;
+        float length=delta.Length();
+        if(!Rc3HostStepPolicy.StepLength(length)||!ReleaseWallPolicy.TryFind(s.Boxes,s.Faces,root,root,
+            delta/length,length,r.Height,out var bracket,s.Eye,s.ClearEye,routeSelection:true)||
+            bracket!=r.Bracket||!CurrentRc3Contact(r))return false;
+        contact=r;return true;
+    }
+    internal static bool CurrentRc3Contact(Rc3ContactReceipt r)
+    {
+        if(r.Thread!=Environment.CurrentManagedThreadId||!ReferenceEquals(Volatile.Read(ref _rc3Contact),r))return false;
+        var s=_sample;
+        return s!=null&&s.Serial==r.Sample&&r.Matches(s.ActorId,s.AreaId,EmbeddedHostDriveTrace.Rc3ContactEpoch,
+            Environment.CurrentManagedThreadId,Environment.TickCount64,s.Root,s.Facing)&&SampleCurrent(s)&&
+            FaceCurrent(s,r.Bracket.Face)&&new CNWCCreature(s.Player).DesiredPos==s.Root&&
+            CameraDriveService.M11KeyboardPath(s.Player,s.Area,out bool stopped)&&!stopped&&
+            ReferenceEquals(Volatile.Read(ref _rc3Contact),r);
+    }
     internal static void NoteStop(Candidate candidate)
     {
         var s=_sample;
-        if(s==null||s.Serial!=candidate.Serial||_stops>=40)return;
+        if(s==null||s.Serial!=candidate.Serial)return;
+        try
+        {
+            long epoch=EmbeddedHostDriveTrace.Rc3ContactEpoch;
+            if(epoch>0&&candidate.Desired==s.Root&&new CNWCCreature(s.Player).DesiredPos==s.Root&&Current(candidate))
+                Volatile.Write(ref _rc3Contact,new(s.Serial,Environment.CurrentManagedThreadId,s.ActorId,s.AreaId,
+                    epoch,s.Tick,s.Root,s.Facing,candidate.Height,candidate.Bracket));
+        }
+        catch(Exception){Volatile.Write(ref _rc3Contact,null);}
+        if(_stops>=40)return;
         ++_stops;
         try{s.Log.Info($"[efp-wall] sampled approach stop #{_stops} root={s.Root} face={s.Rows[candidate.Bracket.Face].Index} boxes={s.Boxes.Length} wall_faces={s.Rows.Length}");}
         catch(Exception){}
