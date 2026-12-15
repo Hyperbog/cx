@@ -65,6 +65,7 @@ internal sealed class CameraMotionWindow
     }
 
     internal CameraEnvelope Pose => _envelope;
+    internal CameraEnvelope? ClearReference => _clearReference;
 
     internal bool IsClear(in CameraEnvelope pose)
     {

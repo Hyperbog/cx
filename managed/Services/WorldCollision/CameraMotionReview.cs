@@ -18,6 +18,27 @@ internal static class CameraMotionReview
     private sealed record Solve(nint Player, nint Area, uint ActorId, uint AreaId, DbId Scene,
         DbId Camera, DbId Body, Vector3 Root, Vector3 Eye, long Frame, ExtenderLog Log);
     private static Solve? _solve;
+    // Game-thread only. Unlike the host diagnostic window, this witness
+    // is usable only while the exact actor, rig and camera columns match.
+    private sealed record WallEye(nint Player,nint Area,uint ActorId,uint AreaId,DbId Scene,DbId Body,
+        DbId Camera,Vector3 Root,TemporalPoseStamp Pose,long Attachment,long Tick,
+        Vector3 EyePosition,Quaternion Rotation,float Fov,CameraEnvelope Eye,CameraEnvelope? Clear);
+    [ThreadStatic] private static WallEye? _wallEye;
+    internal static bool TryWallEye(nint player,nint area,DbId scene,DbId body,Vector3 root,
+        out CameraEnvelope eye,out CameraEnvelope? clear)
+    {
+        eye=default;clear=null;
+        var s=_wallEye;long now=Environment.TickCount64;
+        if(s==null||now<s.Tick||now-s.Tick>=100||s.Player!=player||s.Area!=area||
+            s.Scene!=scene||s.Body!=body||s.Root!=root||CameraService.PlayerCreature()!=player||
+            new CNWCObject(player).Id!=s.ActorId||new CNWCArea(area).Id!=s.AreaId||
+            !SceneDb.Objects.Valid(body)||SceneDb.ObjScene[body.Index]!=scene||
+            DbAnim.ReadTemporalPose(body)!=s.Pose||DbAnim.AttachmentRevision!=s.Attachment||
+            !SceneDb.Cameras.Valid(s.Camera)||SceneDb.CamFollow[s.Camera.Index]!=body||
+            SceneDb.CamPos[s.Camera.Index]!=s.EyePosition||SceneDb.CamRot[s.Camera.Index]!=s.Rotation||
+            SceneDb.CamViewAngle[s.Camera.Index]!=s.Fov)return false;
+        eye=s.Eye;clear=s.Clear;return true;
+    }
     private static Sample? _sample;
     private static ulong _epoch;
     private static long _nextLog, _nextSummary;
@@ -37,6 +58,7 @@ internal static class CameraMotionReview
     internal static void Invalidate()
     {
         _solve = null;
+        _wallEye=null;
         History.Gap();
         ReleaseWallGuard.Invalidate();
         Volatile.Write(ref _sample,null);
@@ -64,6 +86,7 @@ internal static class CameraMotionReview
     {
         var s = _solve;
         _solve = null;
+        _wallEye=null;
         long flushTick=Environment.TickCount64;
         if(flushTick>=_nextSummary)
         {
@@ -109,6 +132,18 @@ internal static class CameraMotionReview
                 contacts=resolved.OutstandingContacts; evidenceLost=resolved.LocalEvidenceLost;
                 Volatile.Write(ref _sample,new Sample(s.Player,s.Area,owner,frame.Index,resolved.Window));
                 status="published";
+                var pose=DbAnim.ReadTemporalPose(s.Body);
+                if(pose.Owner==s.Body.Value&&pose.End>0&&pose.Thread==Environment.CurrentManagedThreadId&&
+                    SceneDb.ObjWorld[s.Body.Index].Translation==s.Root&&
+                    Vector3.DistanceSquared(SceneDb.CamPos[v.Camera.Index],v.CamPos)<=.000001f)
+                {
+                    CameraEnvelope? clear=resolved.LocalEvidenceLost?null:resolved.Window.ClearReference;
+                    if(clear is { } r&&(!r.TryBridgeBounds(envelope,out var travel,out _,out _,out _)||
+                        travel.LengthSquared()>1f))clear=null;
+                    _wallEye=new(s.Player,s.Area,s.ActorId,s.AreaId,s.Scene,s.Body,s.Camera,s.Root,pose,
+                        DbAnim.AttachmentRevision,now,SceneDb.CamPos[v.Camera.Index],SceneDb.CamRot[v.Camera.Index],
+                        SceneDb.CamViewAngle[v.Camera.Index],envelope,clear);
+                }
                 EmbeddedHostDriveTrace.NoteCoordinatedGeometry(s.Player,s.Area,s.Scene,s.Body,s.Root,frame.Index,envelope);
                 return;
             }

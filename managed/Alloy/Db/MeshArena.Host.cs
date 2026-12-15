@@ -67,7 +67,8 @@ public static unsafe partial class MeshArena
         =>HostNumericBounds(range,skin,palette,world,origin,ref work,budget,out radius,out generation,out _,out _);
 
     internal static bool HostNumericBounds(int range,bool skin,ReadOnlySpan<Matrix4x4> palette,
-        Matrix4x4 world,Vector3 origin,ref int work,int budget,out double radius,out int generation,out Vector3 lo,out Vector3 hi)
+        Matrix4x4 world,Vector3 origin,ref int work,int budget,out double radius,out int generation,out Vector3 lo,out Vector3 hi,
+        bool skipOversized=false)
     {
         radius=0;generation=0;lo=new(float.MaxValue);hi=new(float.MinValue);
         lock(_gate)
@@ -81,7 +82,9 @@ public static unsafe partial class MeshArena
                 at+r.Cnt0>_idx.High||at+r.Cnt0>_idx.Mirror.Length)return false;
             // Charge conservatively for all dot products and interval ops.
             long cost=(skin?512L:96L)*r.NV+r.Cnt0;
-            if(cost>budget-(long)work){work=budget;return false;}
+            // A positive-only caller can skip an oversized mesh without
+            // spending a budget on vertices that were never read.
+            if(cost>budget-(long)work){if(!skipOversized)work=budget;return false;}
             work+=(int)cost;
             for(long k=0;k<r.Cnt0;k++)if(_idx.Mirror[at+k]>=r.NV)return false;
             for(int v=0;v<r.NV;v++)

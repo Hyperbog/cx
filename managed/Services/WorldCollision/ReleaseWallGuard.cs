@@ -19,7 +19,8 @@ internal static class ReleaseWallGuard
     private readonly record struct FaceRow(DbId Part,DbId Owner,int Index,int Surface,MotionTriangle Triangle);
     private sealed record Sample(long Serial,nint Player,nint Area,uint ActorId,uint AreaId,DbId Scene,DbId Body,
         long Frame,long Tick,Vector3 Root,Vector3 Facing,SceneMutationStamp Marks,TemporalPoseStamp Pose,
-        long Attachment,SampleBodyBox[] Boxes,FaceRow[] Rows,MotionTriangle[] Faces,ExtenderLog Log);
+        long Attachment,SampleBodyBox[] Boxes,FaceRow[] Rows,MotionTriangle[] Faces,
+        CameraEnvelope? Eye,CameraEnvelope? ClearEye,ExtenderLog Log);
     internal readonly record struct Candidate(long Serial,ReleaseWallBracket Bracket);
     [ThreadStatic] private static Sample? _sample;
     [ThreadStatic] private static long _serial;
@@ -27,7 +28,7 @@ internal static class ReleaseWallGuard
     [ThreadStatic] private static long _attemptFrame, _nextReport;
     [ThreadStatic] private static bool _attempted;
     [ThreadStatic] private static string? _captureStatus;
-    [ThreadStatic] private static int _attempts, _captures, _stale, _noBracket;
+    [ThreadStatic] private static int _attempts, _captures, _stale, _noBracket, _bodySamples, _eyeSamples;
 
     internal static void Invalidate(){_sample=null;_attempted=false;}
     private static SceneMutationStamp Marks()=>SceneMutationStamp.Read() with {Frame=0};
@@ -44,7 +45,7 @@ internal static class ReleaseWallGuard
         if(!SceneDb.Objects.Valid(owner)||SceneDb.ObjScene[owner.Index]!=scene||
             !SceneDb.HitObjStatic[owner.Index]||!SceneDb.ObjAttachTo[owner.Index].IsNull||
             (SceneDb.HitObjClass[owner.Index]&HitTest.ClassTile)==0||
-            SceneDb.PartMerged[p]||SceneDb.PartModel[p] is not { } model||model.Refusals!=0||
+            SceneDb.PartMerged[p]||SceneDb.PartModel[p] is not { } model||
             (uint)SceneDb.PartNode[p]>=(uint)model.Nodes.Length)return null;
         var node=model.Nodes[SceneDb.PartNode[p]];
         return node.Kind==NodeKind.Aabb&&node.Mesh is {WalkMesh:true,Render:false} mesh?mesh:null;
@@ -56,6 +57,15 @@ internal static class ReleaseWallGuard
         var f=mesh.Faces[index];
         return PhysicalSurfaceReference.TryFace(mesh.Positions,f.V0,f.V1,f.V2,
             f.Surface,SceneDb.PartWorld[part.Index],out t);
+    }
+    // Partial inventory is a positive witness only. Prefer nearby finite
+    // faces; missing or skipped faces never imply that movement is clear.
+    private static float Distance2(in MotionTriangle t,Vector3 root)
+    {
+        var lo=Vector3.Min(t.A,Vector3.Min(t.B,t.C));
+        var hi=Vector3.Max(t.A,Vector3.Max(t.B,t.C));
+        var p=Vector3.Clamp(root,lo,hi);
+        return (p.X-root.X)*(p.X-root.X)+(p.Y-root.Y)*(p.Y-root.Y);
     }
     private static bool ReadWalls(DbId scene,Vector3 root,Span<FaceRow> rows,out int count)
     {
@@ -71,15 +81,25 @@ internal static class ReleaseWallGuard
             if(mesh==null)continue;
             for(int i=0;i<mesh.Faces.Length;i++)
             {
-                if(++work>FaceBudget)return false;
+                if(++work>FaceBudget)return count>0;
                 int surface=mesh.Faces[i].Surface;
                 if((uint)surface>=64||!ReadFace(mesh,part,i,out var t)||
                     !Touches(t,lo,hi)||ReleaseWallPolicy.Axis(t)<0)continue;
                 if(surfaces[surface]==0)
                     surfaces[surface]=(sbyte)(JumpTerrainRules.TryWalkable(surface,out bool walkable)&&!walkable?1:-1);
                 if(surfaces[surface]!=1)continue;
-                if(count==rows.Length)return false;
-                rows[count++]=new(part,owner,i,surface,t);
+                var row=new FaceRow(part,owner,i,surface,t);
+                if(count<rows.Length)rows[count++]=row;
+                else
+                {
+                    int far=0;float worst=Distance2(rows[0].Triangle,root);
+                    for(int j=1;j<count;j++)
+                    {
+                        float d=Distance2(rows[j].Triangle,root);
+                        if(d>worst){far=j;worst=d;}
+                    }
+                    if(Distance2(t,root)<worst)rows[far]=row;
+                }
             }
         }
         return count>0;
@@ -92,39 +112,58 @@ internal static class ReleaseWallGuard
         return true;
     }
 
-    // Positive witnesses only: actual direct rigid CPU ranges. Missing skin,
-    // dangly/composed/equipment meshes never become a clearance certificate.
-    private static bool ReadBoxes(DbId body,Vector3 root,Span<SampleBodyBox> boxes,out int count)
+    // Numeric witnesses from the effective mesh arena, including validated
+    // skin palettes and composed pieces. Bounded rider traversal; never
+    // infer a weapon/physics role from a node name or traverse the scene.
+    private static bool ReadBoxes(DbId scene,DbId body,Vector3 root,Span<SampleBodyBox> boxes,out int count)
     {
-        count=0;int work=0;
-        int first=SceneDb.ObjPartFirst[body.Index],n=SceneDb.ObjPartCount[body.Index];
-        if(first<0||n<=0||n>512||(long)first+n>SceneDb.Parts.High)return false;
-        for(int p=first;p<first+n;p++)
+        count=0;int work=0,links=0,parts=0;
+        Span<DbId> owners=stackalloc DbId[32];owners[0]=body;int ownersCount=1;
+        Span<Matrix4x4> palette=stackalloc Matrix4x4[64];
+        for(int o=0;o<ownersCount;o++)
         {
-            if(!Enabled(first,p,body)||SceneDb.PartMerged[p]||SceneDb.PartBoneBase[p]>=0||
-                SceneDb.PartModel[p] is not { } model||model.Refusals!=0||
-                (uint)SceneDb.PartNode[p]>=(uint)model.Nodes.Length||
-                model.Nodes[SceneDb.PartNode[p]].Kind!=NodeKind.TriMesh||
-                SceneDb.PartMeshDef[p] is not {Render:true,WalkMesh:false} mesh)continue;
-            int recipe=SceneDb.PartRecipe[p];var mtr=SceneDb.PartMtr[p];
-            if(!DrawRecipe.Held(recipe)||!ReferenceEquals(DrawRecipe.Mesh(recipe),mesh)||
-                (DrawRecipe.Flags(recipe)&(RecipeFlag.Dangly|RecipeFlag.AnimMesh|RecipeFlag.Wash|
-                    RecipeFlag.Beaming|RecipeFlag.Skinned))!=0||
-                (mtr!=null&&(mtr.ShaderVs.Length!=0||mtr.ShaderFs.Length!=0||mtr.ShaderGs.Length!=0)))continue;
-            uint gen=DrawRecipe.Gen(recipe);int range=DrawRecipe.Range(recipe);
-            var world=SceneDb.PartWorld[p];
-            if(!MeshArena.HostNumericBounds(range,false,ReadOnlySpan<Matrix4x4>.Empty,world,root,
-                ref work,CaptureBudget,out _,out int rg,out var lo,out var hi))
+            var owner=owners[o];
+            for(int k=SceneDb.FirstRider(owner.Index);k!=0&&links<64;k=SceneDb.NextRider(k-1))
             {
-                if(work>=CaptureBudget)return false;
-                continue;
+                links++;int child=k-1;
+                if(!SceneDb.Objects.LiveAt(child)||SceneDb.RiderParent(child)!=owner)continue;
+                var id=SceneDb.Objects.IdAt(child);
+                if(ActorAttachmentPolicy.Observe(scene,body,id).Kind!=ActorAttachmentKind.ComposedPiece)continue;
+                if(ownersCount<owners.Length&&!owners[..ownersCount].Contains(id))owners[ownersCount++]=id;
             }
-            var box=new SampleBodyBox(lo,hi,true);
-            if(!box.Supported||!MeshArena.HostRangeMatches(range,rg)||!DrawRecipe.Held(recipe)||
-                DrawRecipe.Gen(recipe)!=gen||DrawRecipe.Range(recipe)!=range||SceneDb.PartRecipe[p]!=recipe||
-                SceneDb.PartWorld[p]!=world)return false;
-            if(count==boxes.Length)return false;
-            boxes[count++]=box;
+            int first=SceneDb.ObjPartFirst[owner.Index],n=SceneDb.ObjPartCount[owner.Index];
+            if(first<0||n<=0||n>512||(long)first+n>SceneDb.Parts.High)continue;
+            for(int p=first;p<first+n;p++)
+            {
+                if(++parts>1024||count==boxes.Length||work>=CaptureBudget)return count>0;
+                if(!Enabled(first,p,owner)||SceneDb.PartMerged[p]||
+                    SceneDb.PartModel[p] is not { } model||model.Refusals!=0||
+                    (uint)SceneDb.PartNode[p]>=(uint)model.Nodes.Length)continue;
+                var node=model.Nodes[SceneDb.PartNode[p]];bool skin=node.Kind==NodeKind.Skin;
+                if(!skin&&(node.Kind!=NodeKind.TriMesh||SceneDb.PartBoneBase[p]>=0||
+                    SceneDb.PartMeshDef[p] is not {Render:true,WalkMesh:false}))continue;
+                int recipe=SceneDb.PartRecipe[p];var mtr=SceneDb.PartMtr[p];
+                if(!DrawRecipe.Held(recipe)||
+                    (!skin&&!ReferenceEquals(DrawRecipe.Mesh(recipe),SceneDb.PartMeshDef[p]))||
+                    ((DrawRecipe.Flags(recipe)&RecipeFlag.Skinned)!=0)!=skin||
+                    (DrawRecipe.Flags(recipe)&(RecipeFlag.Dangly|RecipeFlag.AnimMesh|RecipeFlag.Wash|RecipeFlag.Beaming))!=0||
+                    (mtr!=null&&(mtr.ShaderVs.Length!=0||mtr.ShaderFs.Length!=0||mtr.ShaderGs.Length!=0)))continue;
+                int bone=SceneDb.PartBoneBase[p];var id=SceneDb.Parts.IdAt(p);
+                DbBoneEvidence evidence=default;
+                if(skin&&(!AlloyRenderer.TryDbBoneEvidence(bone,id.Value,out evidence)||
+                    !AlloyRenderer.CopyDbSkinPalette(bone,palette)))continue;
+                uint gen=DrawRecipe.Gen(recipe);int range=DrawRecipe.Range(recipe);
+                var world=SceneDb.PartWorld[p];
+                if(!MeshArena.HostNumericBounds(range,skin,palette,world,root,ref work,CaptureBudget,
+                    out _,out int rg,out var lo,out var hi,skipOversized:true))continue;
+                var box=new SampleBodyBox(lo,hi,true);
+                if(!box.Supported||!MeshArena.HostRangeMatches(range,rg)||!DrawRecipe.Held(recipe)||
+                    DrawRecipe.Gen(recipe)!=gen||DrawRecipe.Range(recipe)!=range||
+                    !SceneDb.Parts.Valid(id)||SceneDb.PartObj[p]!=owner||SceneDb.PartRecipe[p]!=recipe||
+                    SceneDb.PartWorld[p]!=world||(skin&&(SceneDb.PartBoneBase[p]!=bone||
+                    !AlloyRenderer.DbBoneEvidenceMatches(bone,evidence,palette))))continue;
+                boxes[count++]=box;
+            }
         }
         return count>0;
     }
@@ -149,16 +188,20 @@ internal static class ReleaseWallGuard
             _captureStatus="wall_inventory";
             Span<FaceRow> rows=stackalloc FaceRow[ReleaseWallPolicy.MaxFaces];
             if(!ReadWalls(scene,root,rows,out int faces))return;
-            _captureStatus="rigid_body_inventory";
+            _captureStatus="body_or_eye_inventory";
             Span<SampleBodyBox> boxes=stackalloc SampleBodyBox[ReleaseWallPolicy.MaxBoxes];
-            if(!ReadBoxes(body,root,boxes,out int count)||count*faces>ReleaseWallPolicy.MaxPairs)return;
+            bool bodyReady=ReadBoxes(scene,body,root,boxes,out int count);
+            bool eyeReady=CameraMotionReview.TryWallEye(player,area,scene,body,root,out var eye,out var clearEye);
+            if(!bodyReady&&!eyeReady)return;
             _captureStatus="capture_changed";
             if(Marks()!=marks||DbAnim.ReadTemporalPose(body)!=pose||DbAnim.AttachmentRevision!=attachment||
                 CameraService.PlayerCreature()!=player||actor.Position!=root||actor.AreaPtr!=area)return;
             var triangles=new MotionTriangle[faces];for(int i=0;i<faces;i++)triangles[i]=rows[i].Triangle;
             _sample=new(++_serial,player,area,actor.Id,new CNWCArea(area).Id,scene,body,frame,Environment.TickCount64,
-                root,actor.Orientation,marks,pose,attachment,boxes[..count].ToArray(),rows[..faces].ToArray(),triangles,log);
-            _captures++;_captureStatus="ready";
+                root,actor.Orientation,marks,pose,attachment,boxes[..count].ToArray(),rows[..faces].ToArray(),triangles,
+                eyeReady?eye:null,eyeReady?clearEye:null,log);
+            _captures++;if(bodyReady)_bodySamples++;if(eyeReady)_eyeSamples++;
+            _captureStatus=bodyReady?(eyeReady?"body_and_eye":"body_only"):"eye_only";
         }
         catch(Exception){_sample=null;_captureStatus="capture_fault";}
     }
@@ -172,6 +215,8 @@ internal static class ReleaseWallGuard
             SceneDb.ObjScene[s.Body.Index]!=s.Scene||SceneDb.ObjFacade[s.Body.Index]!=PoseService.GobOf(s.Player)||
             SceneDb.ObjWorld[s.Body.Index].Translation!=s.Root||Marks()!=s.Marks||
             DbAnim.ReadTemporalPose(s.Body)!=s.Pose||DbAnim.AttachmentRevision!=s.Attachment)return false;
+        if(s.Eye is { } expected&&(!CameraMotionReview.TryWallEye(s.Player,s.Area,s.Scene,s.Body,s.Root,
+            out var eye,out var reference)||!eye.Equals(expected)||!Nullable.Equals(reference,s.ClearEye)))return false;
         var actor=new CNWCObject(s.Player);var c=new CNWCCreature(s.Player);
         return actor.Id==s.ActorId&&actor.AreaPtr==s.Area&&new CNWCArea(s.Area).Id==s.AreaId&&
             actor.Position==s.Root&&actor.Orientation==s.Facing&&c.PathFromServer==0&&c.CorrectionMs==0&&
@@ -191,7 +236,7 @@ internal static class ReleaseWallGuard
         return false;
     }
     internal static bool TryFind(nint player,nint area,Vector3 actual,Vector3 desired,Vector2 wish,
-        float distance,float height,ExtenderLog? log,out Candidate candidate)
+        float distance,float height,ExtenderLog? log,out Candidate candidate,bool routeSelection=false)
     {
         candidate=default;
         if(log==null||!EmbeddedHostDriveTrace.WallGuardReady)return false;
@@ -218,10 +263,10 @@ internal static class ReleaseWallGuard
             if(now>=_nextReport)
             {
                 _nextReport=now+1000;
-                log.Info($"[efp-wall] capture={_captureStatus??"unavailable"} attempts={_attempts} ready={_captures} stale={_stale} no_bracket={_noBracket} stops={_stops}");
+                log.Info($"[efp-wall] capture={_captureStatus??"unavailable"} attempts={_attempts} ready={_captures} body={_bodySamples} eye={_eyeSamples} stale={_stale} no_bracket={_noBracket} stops={_stops}");
             }
             if(s==null||s.Player!=player||s.Area!=area||actual!=s.Root||!SampleCurrent(s))return false;
-            if(!ReleaseWallPolicy.TryFind(s.Boxes,s.Faces,actual,desired,wish,distance,height,out var bracket))
+            if(!ReleaseWallPolicy.TryFind(s.Boxes,s.Faces,actual,desired,wish,distance,height,out var bracket,s.Eye,s.ClearEye,routeSelection))
             {_noBracket++;return false;}
             if(!FaceCurrent(s,bracket.Face)||!JumpTerrainRules.TryWalkable(s.Rows[bracket.Face].Surface,out bool walkable)||
                 walkable||!SampleCurrent(s))return false;

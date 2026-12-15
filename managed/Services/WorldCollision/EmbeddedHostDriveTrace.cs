@@ -441,6 +441,63 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         return result;
     }
 
+#if CX_CAMERA_MOTION_REVIEW
+    // Native candidate selection is the authority for choosing an alternate
+    // route. A positive, physical-face witness can remove one native-clear
+    // candidate; it never approves a native refusal or invents a waypoint.
+    private static bool RefuseWallRoute(nint area,nint actor,Vector3 from,Vector3 end,float height)
+    {
+        if(!WallGuardReady||!_client.Input.Active||actor!=_client.Actor||area!=_client.Area||
+            !CameraDriveService.M11KeyboardPath(actor,area,out bool stopped)||stopped||
+            JumpPositionService.AirborneFor(actor))return false;
+        try
+        {
+            var obj=new CNWCObject(actor);var c=new CNWCCreature(actor);
+            var a=new CNWCArea(area);var path=c.Pathfind;
+            uint id=obj.Id,areaId=a.Id;
+            Vector3 root=obj.Position,desired=c.DesiredPos;
+            if(path.IsNull||obj.AreaPtr!=area||c.PathFromServer!=0||c.CorrectionMs!=0||
+                !GroundInputPolicy.ValidOrigins(root,desired)||root.Z!=desired.Z||
+                (from!=root&&from!=desired)||end.Z!=from.Z||!FiniteWallFace.Finite(end)||
+                !float.IsFinite(height)||height<=0||path.SpaceArgs[1]!=height)return false;
+            Vector2 delta=new(end.X-from.X,end.Y-from.Y);float length=delta.Length();
+            if(!float.IsFinite(length)||length<.001f||length>1.25f)return false;
+            bool Current()=>CameraService.PlayerCreature()==actor&&obj.Id==id&&obj.AreaPtr==area&&
+                a.Id==areaId&&c.Pathfind.Ptr==path.Ptr&&path.SpaceArgs[1]==height&&
+                c.PathFromServer==0&&c.CorrectionMs==0&&obj.Position==root&&c.DesiredPos==desired&&
+                _client.Actor==actor&&_client.Area==area&&_client.Input.Active&&
+                CameraDriveService.M11KeyboardPath(actor,area,out bool stop)&&!stop&&
+                !JumpPositionService.AirborneFor(actor);
+            if(!Current()||!ReleaseWallGuard.TryFind(actor,area,root,desired,delta/length,
+                length,height,_log,out var wall,routeSelection:true))return false;
+            // Call the original native line function with zero creature
+            // radius/check. These are wall corroboration queries, not paths.
+            int Probe(Vector3 start,Vector3 finish)
+            {
+                Vec3 x=new(){X=start.X,Y=start.Y,Z=start.Z};
+                Vec3 y=new(){X=finish.X,Y=finish.Y,Z=finish.Z};
+                return _clientLine(area,actor,VectorArg.Of(&x),VectorArg.Of(&y),0,height,0);
+            }
+            bool Live()=>Current()&&ReleaseWallGuard.Current(wall);
+            if(!Live())return false;
+            int near=Probe(root,wall.Bracket.Near);
+            if(near!=1||!Live())return false;
+            int far=Probe(root,wall.Bracket.Beyond);
+            if(far!=0||!Live())return false;
+            if(root!=desired)
+            {
+                near=Probe(desired,wall.Bracket.DesiredNear);
+                if(near!=1||!Live())return false;
+                far=Probe(desired,wall.Bracket.DesiredBeyond);
+                if(far!=0||!Live())return false;
+            }
+            ReleaseWallGuard.NoteStop(wall);
+            return true;
+        }
+        catch(Exception){return false;}
+    }
+#endif
+
 #if CX_EMBEDDED_HOST_CLEARANCE || CX_CAMERA_MOTION_REVIEW
     [UnmanagedCallersOnly]
     private static int OnClientLine(nint area, nint actor, VectorArg from, VectorArg to, float space, float height, int flags)
@@ -453,8 +510,14 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         try { result = _clientLine(area, actor, from, to, space, height, flags); }
         finally { _selectingPrediction = true; }
 #if CX_CAMERA_MOTION_REVIEW
-        Observe(_client.Motion,"client_line",0,new CNWCObject(actor).Position,
-            new(start.X,start.Y,start.Z),new(end.X,end.Y,end.Z),result);
+        Vector3 a=new(start.X,start.Y,start.Z),b=new(end.X,end.Y,end.Z);
+        Observe(_client.Motion,"client_line",0,new CNWCObject(actor).Position,a,b,result);
+        if(result==1)
+        {
+            _selectingPrediction=false;
+            try { if(RefuseWallRoute(area,actor,a,b,height))return 0; }
+            finally { _selectingPrediction=true; }
+        }
         return result;
 #else
         if (result != 1) return result;

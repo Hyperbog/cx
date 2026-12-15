@@ -145,6 +145,32 @@ internal static class GroundInputFixture
         var closeRoot=new Vector3(0,.15f,1);
         Expect(ReleaseWallPolicy.TryFind(new[]{wallBox},new[]{face},closeRoot,closeRoot,-Vector2.UnitY,.1f,2,
             out var close)&&close.Near.Y>0&&close.Near.Y<closeRoot.Y,"positive bracket close to wall");
+        // Rotated vertical wall (x+y=0). The actual body interval reaches it.
+        var diagonal=new MotionTriangle(new(-5,5,-2),new(5,-5,-2),new(0,0,5));
+        var diagonalRoot=new Vector3(.35f,.35f,1);
+        var diagonalBox=new SampleBodyBox(new(.02f,.02f,1),new(.4f,.4f,1.2f),true);
+        var inward=Vector2.Normalize(new Vector2(-1,-1));
+        Expect(ReleaseWallPolicy.TryFind(new[]{diagonalBox},new[]{diagonal},diagonalRoot,diagonalRoot,
+            inward,.1f,2,out _),"rotated vertical wall");
+        Expect(!ReleaseWallPolicy.TryFind(new[]{diagonalBox},new[]{diagonal},diagonalRoot,diagonalRoot,
+            -inward,.1f,2,out _),"rotated wall retreat");
+        var unrelated=new MotionTriangle(new(-5,.2f,-2),new(5,.2f,-2),new(0,.2f,5));
+        Expect(ReleaseWallPolicy.TryFind(new[]{wallBox},new[]{unrelated,face},wallRoot,wallRoot,
+            -Vector2.UnitY,.1f,2,out var separate)&&separate.Face==1,"unrelated overlap cannot suppress new impact");
+        // A real view pyramid can establish a positive wall witness even
+        // when the body inventory contributes no usable boxes.
+        var corners=new[]{new Vector3(-.02f,.03f,1.6f),new Vector3(.02f,.03f,1.6f),
+            new Vector3(.02f,.03f,1.64f),new Vector3(-.02f,.03f,1.64f)};
+        Expect(CameraEnvelope.TryCreate(new(0,.08f,1.62f),corners,out var eye),"finite eye witness");
+        Expect(ReleaseWallPolicy.TryFind(Array.Empty<SampleBodyBox>(),new[]{face},wallRoot,wallRoot,
+            -Vector2.UnitY,.1f,2,out _,eye),"eye-only positive impact");
+        Expect(eye.TryTranslate(new(0,-.05f,0),out var overlappingEye),"eye overlap fixture");
+        Expect(!ReleaseWallPolicy.TryFind(Array.Empty<SampleBodyBox>(),new[]{face},wallRoot,wallRoot,
+            -Vector2.UnitY,.1f,2,out _,overlappingEye),"unknown eye overlap side");
+        Expect(ReleaseWallPolicy.TryFind(Array.Empty<SampleBodyBox>(),new[]{face},wallRoot,wallRoot,
+            -Vector2.UnitY,.1f,2,out _,overlappingEye,eye),"known-side inward overlap veto");
+        Expect(!ReleaseWallPolicy.TryFind(Array.Empty<SampleBodyBox>(),new[]{face},wallRoot,wallRoot,
+            Vector2.UnitY,.1f,2,out _,overlappingEye,eye),"known-side retreat left to native");
         Expect(!Approach(Vector2.UnitY,wallBox,face),"retreat never gets new veto");
         Expect(!Approach(Vector2.UnitX,wallBox,face),"parallel movement never gets new veto");
         Expect(!Approach(-Vector2.UnitY,wallBox with {Lo=new(-.1f,-.01f,1)},face),"initial overlap delegated to native");
@@ -154,6 +180,12 @@ internal static class GroundInputFixture
         Expect(!Approach(-Vector2.UnitY,wallBox,face,wallRoot+new Vector3(.03f,0,0)),"divergent desired root");
         Expect(!Approach(-Vector2.UnitY,wallBox,face,wallRoot+new Vector3(0,0,.01f)),"different floor");
         Expect(!Approach(-Vector2.UnitY,wallBox,face,distance:.5f),"unsupported lookahead");
+        var distantBox=new SampleBodyBox(new(-.1f,.35f,1),new(.1f,.6f,1.2f),true);
+        Expect(!Approach(-Vector2.UnitY,distantBox,face,distance:.1f),"short input remains clear");
+        Expect(ReleaseWallPolicy.TryFind(new[]{distantBox},new[]{face},wallRoot,wallRoot,-Vector2.UnitY,
+            .5f,2,out _,routeSelection:true),"positive collision on native selected route");
+        Expect(!ReleaseWallPolicy.TryFind(new[]{distantBox},new[]{face},wallRoot,wallRoot,-Vector2.UnitY,
+            1.26f,2,out _,routeSelection:true),"native route work remains bounded");
         Expect(ReleaseWallPolicy.Corroborated(1,0,1,0),"both native brackets must agree");
         foreach(var invalid in new[]{(-1,0,1,0),(1,1,1,0),(1,0,0,0),(1,0,1,-1)})
             Expect(!ReleaseWallPolicy.Corroborated(invalid.Item1,invalid.Item2,invalid.Item3,invalid.Item4),
