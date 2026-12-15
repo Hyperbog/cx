@@ -316,7 +316,10 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         Vector3 end = obj.Position;
 #if CX_CAMERA_MOTION_REVIEW
         if(_rc3Veto is { } veto)
+        {
             _rc3Veto=veto.ConfirmUpdate(scope.Sequence,result,EmbeddedDriveWindows.DriveRefused,start,end);
+            Rc3Count(_rc3Veto!=null?Rc3Metric.UpdateConfirmed:Rc3Metric.UpdateUnconfirmed);
+        }
 #endif
 #if CX_CONTACT_CAPTURE && CX_CAMERA_MOTION_REVIEW
         // Include zero-displacement returns. Do not dereference the old path

@@ -281,6 +281,28 @@ internal static class GroundInputFixture
             !Rc3HostStepPolicy.TileCorroborated(1,0,1,false,4.2f,4.2f)&&
             !Rc3HostStepPolicy.TileCorroborated(1,-1,1,true,4.2f,4.2f)&&
             !Rc3HostStepPolicy.TileCorroborated(1,0,1,true,4.2f,4.3f),"RC3 ambiguous or stale native tile result");
+        // Original TCN01_C02_01 WOK face 38, saved tile (14,4),
+        // orientation 3, height 1. The box and chord are controlled test
+        // inputs, not reconstructed live actor geometry or a native replay.
+        var incidentRoot=new Vector3(141.5623779296875f,44.114688873291016f,4.199999809265137f);
+        var incidentFace=new MotionTriangle(new(143.2237f,44,4.2f),new(140,44,4.2f),new(140,44,7.2f));
+        var incidentBox=new SampleBodyBox(new(141.48f,44.04f,4.9f),new(141.65f,44.18f,5.1f),true);
+        Vector2 incidentDelta=new(0,-.08f);
+        Expect(ReleaseWallPolicy.TryFind(new[]{incidentBox},new[]{incidentFace},incidentRoot,incidentRoot,
+            -Vector2.UnitY,.08f,2,out var incidentBracket,routeSelection:true),
+            "RC3 original Peninsula finite face and controlled inward impact");
+        Expect(Rc3HostStepPolicy.TileBracket(incidentRoot,incidentDelta,incidentBracket,out int ix,out int iy)&&ix==14&&iy==4,
+            "RC3 original incident inside one tile");
+        Expect(Rc3HostStepPolicy.Refuse(1,incidentRoot,incidentRoot.Z,incidentRoot.Z,true,
+            Rc3HostStepPolicy.TileCorroborated(1,0,1,true,incidentRoot.Z,incidentRoot.Z)),
+            "RC3 integrated positive contract with simulated native bracket");
+        Expect(!ReleaseWallPolicy.TryFind(new[]{incidentBox},new[]{incidentFace},incidentRoot,incidentRoot,
+            Vector2.UnitY,.08f,2,out _,routeSelection:true)&&
+            !ReleaseWallPolicy.TryFind(new[]{incidentBox},new[]{incidentFace},incidentRoot,incidentRoot,
+            Vector2.UnitX,.08f,2,out _,routeSelection:true),"RC3 original face retreat and tangent delegated");
+        var penetrated=incidentBox with {Lo=new(141.48f,43.99f,4.9f)};
+        Expect(!ReleaseWallPolicy.TryFind(new[]{penetrated},new[]{incidentFace},incidentRoot,incidentRoot,
+            -Vector2.UnitY,.08f,2,out _,routeSelection:true),"RC3 existing body overlap needs recovery, not a new-impact veto");
         var tooManyBoxes=new SampleBodyBox[ReleaseWallPolicy.MaxBoxes+1];
         Expect(!ReleaseWallPolicy.TryFind(tooManyBoxes,new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,out _),
             "bounded positive query");

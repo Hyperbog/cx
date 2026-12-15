@@ -320,7 +320,8 @@ internal static class ReleaseWallGuard
             if(localArea==0||obj.Id!=actor||new CNWCArea(localArea).Id!=area||
                 obj.Position!=root||obj.Orientation!=facing||c.DesiredPos!=root||
                 c.PathFromServer!=0||c.CorrectionMs!=0||JumpPositionService.AirborneFor(player)||
-                !CameraDriveService.M11KeyboardPath(player,localArea,out bool stopped)||stopped)return false;
+                !CameraDriveService.M11KeyboardPath(player,localArea,out bool stopped)||stopped)
+            {EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.ClientOriginMiss);return false;}
             var path=c.Pathfind;
             if(path.IsNull)return false;
             float height=path.SpaceArgs[1],radius=path.SpaceArgs[0];
@@ -337,7 +338,9 @@ internal static class ReleaseWallGuard
                     RenderSnapshot.FrameSeq,log);
                 s=_sample;
             }
-            if(s==null||s.ActorId!=actor||s.AreaId!=area||s.Root!=root||s.Facing!=facing||!SampleCurrent(s))return false;
+            if(s==null||s.ActorId!=actor||s.AreaId!=area||s.Root!=root||s.Facing!=facing||!SampleCurrent(s))
+            {EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.SampleMiss);return false;}
+            EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.SampleCurrent);
             float length=delta.Length();
             if(!ReleaseWallPolicy.TryFind(s.Boxes,s.Faces,root,root,delta/length,length,height,out var bracket,
                 s.Eye,s.ClearEye,routeSelection:true))return false;

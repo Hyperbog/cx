@@ -55,6 +55,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             _rc3Schedule.Poison();
             --_rc3UpdateDepth;
             Interlocked.Decrement(ref _rc3ActiveUpdates);
+            if(_rc3UpdateDepth==0)FlushRc3Qualification();
         }
     }
     [UnmanagedCallersOnly]

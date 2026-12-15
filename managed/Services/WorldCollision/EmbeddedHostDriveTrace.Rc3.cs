@@ -19,7 +19,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static bool _rc3Ready;
     private static delegate* unmanaged<nint,float,float,float,float,nint,int,int,uint*,int,int> _rc3Line;
     [ThreadStatic] private static Rc3StepScope? _rc3Step;
-    private static int _rc3Refusals,_rc3CrossThreadCandidates,_rc3PredictionConflicts,_rc3Reconciled;
+    private static int _rc3CrossThreadCandidates,_rc3PredictionConflicts;
     internal static readonly Knob<bool> Rc3Reconcile=ReleaseMovementGroup.Toggle("hostreconcile",
         "RC3 confirmed local prediction reconciliation",false,Tier.ChatOnly,Effect.Restart,
         help:"Restricted same-count native installation after a current host collision refusal. Requires hostwall.");
@@ -88,9 +88,14 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     {
         try
         {
-            if(d.Actor!=actor||!Rc3Owner(d,root)||!Rc3Head(d,out var head))return null;
+            if(!_rc3Ready)return null;
+            Rc3Count(Rc3Metric.HostUpdate);
+            if(d.Actor!=actor||!Rc3Owner(d,root)||!Rc3Head(d,out var head))
+            {Rc3Count(Rc3Metric.OwnerOrQueueMiss);return null;}
             var path=new CNWSCreature(actor).DrivePath;
-            if(path.IsNull||path.WaypointComponents!=2||path.Waypoints==0||path.Sequence!=head.Sequence)return null;
+            if(path.IsNull||path.WaypointComponents!=2||path.Waypoints==0||path.Sequence!=head.Sequence)
+            {Rc3Count(Rc3Metric.PathMiss);return null;}
+            Rc3Count(Rc3Metric.StepScope);
             return new(d,root,path.Ptr,path.Waypoints,head,Interlocked.Read(ref _releaseHostMutation));
         }
         catch(Exception){return null;}
@@ -121,11 +126,14 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     {
         contact=null;proof=default;
         var l=s.Drive.Local;
+        Rc3Count(Rc3Metric.LiveAttempt);
         if(EmbeddedDriveWindows.Rc3TileLine==null||l.Thread!=Environment.CurrentManagedThreadId||
-            !Rc3HostSchedule(l.Schedule)||!Rc3Current(s)||
-            !ReleaseWallGuard.TryRc3LiveCandidate(l.ActorId,l.Id,l.ControllerEpoch,l.Schedule,s.Root,facing,delta,_log,out var candidate)||
-            !Rc3HostStepPolicy.TileBracket(s.Root,delta,candidate.Bracket,out int x,out int y)||
-            !EmbeddedDriveWindows.Rc3TileIdentity(s.Drive.Area,x,y,out var tile))return false;
+            !Rc3HostSchedule(l.Schedule)||!Rc3Current(s))return false;
+        if(!ReleaseWallGuard.TryRc3LiveCandidate(l.ActorId,l.Id,l.ControllerEpoch,l.Schedule,s.Root,facing,delta,_log,out var candidate))return false;
+        Rc3Count(Rc3Metric.GeometryContact);
+        if(!Rc3HostStepPolicy.TileBracket(s.Root,delta,candidate.Bracket,out int x,out int y)||
+            !EmbeddedDriveWindows.Rc3TileIdentity(s.Drive.Area,x,y,out var tile))
+        {Rc3Count(Rc3Metric.TileMiss);return false;}
         var area=s.Drive.Area;
         var witness=new Rc3LiveTileProof(x,y,tile,candidate);
         bool Live()=>Rc3TileProofCurrent(s,facing,witness);
@@ -141,7 +149,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         int repeat=Probe(candidate.Bracket.Near);
         if(!Rc3HostStepPolicy.TileCorroborated(near,beyond,repeat,Live(),s.Root.Z,nearZ)||
             !ReleaseWallGuard.PublishRc3LiveCandidate(candidate,l.ControllerEpoch,l.Schedule,l.Input.Serial,out contact)||!Live())return false;
-        proof=witness;return true;
+        proof=witness;Rc3Count(Rc3Metric.TileCorroborated);return true;
     }
 
     [UnmanagedCallersOnly]
@@ -157,10 +165,14 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         int native;
         try{native=_rc3Line(area,x,y,endX,endY,path,a,b,blocker,c);}
         finally{_rc3Step=s;}
-        if(!candidate||native!=1||s==null)return native;
+        if(!candidate||s==null)return native;
+        Rc3Count(Rc3Metric.MatchedLine);
+        if(native!=1){Rc3Count(Rc3Metric.NativeNotClear);return native;}
+        Rc3Count(Rc3Metric.NativeClear);
         try
         {
-            if(!Rc3Current(s)||!Rc3HostStepPolicy.Chord(s.Root,x,y,endX,endY,out var delta))return native;
+            if(!Rc3Current(s)||!Rc3HostStepPolicy.Chord(s.Root,x,y,endX,endY,out var delta))
+            {Rc3Count(Rc3Metric.ChordOrOwnerMiss);return native;}
             var local=s.Drive.Local;
             var facing=EmbeddedDriveWindows.Rc3HostFacing(s.Drive.Actor);
             var state=ReleaseWallGuard.Rc3Read();var window=state.Window;
@@ -169,6 +181,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 ReleaseWallGuard.Rc3Current(state)&&Rc3Current(s);
             if(local.Thread!=Environment.CurrentManagedThreadId)
             {
+                Rc3Count(Rc3Metric.ForeignThread);
                 // Real host chord evaluated against an immutable source copy.
                 // Writer coverage is not yet complete; never veto on this alone.
                 if(copied&&Interlocked.Increment(ref _rc3CrossThreadCandidates)<=16)
@@ -176,7 +189,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 return native;
             }
             // Equal thread IDs alone do not attest a live client/server interval.
-            if(!Rc3HostSchedule(local.Schedule))return native;
+            if(!Rc3HostSchedule(local.Schedule)){Rc3Count(Rc3Metric.ScheduleMiss);return native;}
+            Rc3Count(Rc3Metric.ScheduledLine);
             bool liveHost=false;
             Rc3LiveTileProof proof=default;
             if(!ReleaseWallGuard.TryRc3Contact(local.ActorId,local.Id,local.ControllerEpoch,local.Schedule,s.Root,facing,delta,
@@ -188,6 +202,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                     ReleaseWallGuard.Rc3Current(state);
                 if(!copied)return native;
             }
+            else Rc3Count(Rc3Metric.ClientBracket);
             if(contact==null||!Rc3Current(s))return native;
             // The native line is XY-only. Query the same host height routine
             // used before SetPosition, only for an otherwise matched witness.
@@ -197,22 +212,22 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             float z1=EmbeddedDriveWindows.Rc3FloorHeight(area,&end);
             if(!Rc3HostStepPolicy.Refuse(native,s.Root,z0,z1,Rc3Current(s)&&
                 EmbeddedDriveWindows.Rc3HostFacing(s.Drive.Actor)==facing,
-                ReleaseWallGuard.CurrentRc3Contact(contact)&&Rc3HostSchedule(local.Schedule)))return native;
+                ReleaseWallGuard.CurrentRc3Contact(contact)&&Rc3HostSchedule(local.Schedule)))
+            {Rc3Count(Rc3Metric.FloorOrCurrentMiss);return native;}
             // The caller's verified zero branch returns native DriveRefused.
-            // No root, waypoint, cache-retirement, action or replication write.
-            if(Interlocked.Increment(ref _rc3Refusals)<=32)
-                try{_log?.Info($"[efp-rc3] host_contact_refused host={s.Drive.Sequence} root={s.Root} delta={delta} sample={contact.Sample} source={(liveHost?"live_host_tile":"client_bracket")}");}
-                catch(Exception){}
+            // Count only at the final return, not before final revalidation.
             if(copied&&window!=null&&ReferenceEquals(window.Receipt,contact)&&ReleaseWallGuard.Rc3Current(state))
                 _rc3Veto=new(local.Input.Serial,local.ControllerEpoch,s.Mutation,s.Drive.Sequence,Environment.TickCount64,
                     local.ActorId,local.Id,s.Root,delta,window);
             if(!Rc3Current(s)||!Rc3HostSchedule(local.Schedule)||!ReleaseWallGuard.CurrentRc3Contact(contact)||
                 EmbeddedDriveWindows.Rc3HostFacing(s.Drive.Actor)!=facing||
                 (liveHost&&(!ReleaseWallGuard.Rc3Current(state)||!Rc3TileProofCurrent(s,facing,proof))))
-            {_rc3Veto=null;return native;}
+            {_rc3Veto=null;Rc3Count(Rc3Metric.FinalFenceMiss);return native;}
+            Rc3Count(liveHost?Rc3Metric.LiveVetoReturned:Rc3Metric.ClientVetoReturned);
+            if(_rc3Veto!=null)Rc3Count(Rc3Metric.VetoReceipt);
             return 0;
         }
-        catch(Exception){_rc3Veto=null;return native;}
+        catch(Exception){_rc3Veto=null;Rc3Count(Rc3Metric.Fault);return native;}
     }
 
     private static void CompleteRc3Refusal(HostDrive d,uint result,Vector3 root)
@@ -224,7 +239,11 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             if(v.Mutation==Interlocked.Read(ref _releaseHostMutation)&&Rc3HostSchedule(d.Local.Schedule)&&Rc3Owner(d,root)&&
                 v.Contact.Matches(d.Local.ActorId,d.Local.Id,d.Local.ControllerEpoch,d.Input.Serial,
                     Environment.TickCount64,root,EmbeddedDriveWindows.Rc3HostFacing(d.Actor)))
+            {
                 Volatile.Write(ref _rc3Completion,v);
+                Rc3Count(Rc3Metric.AiConfirmed);
+                Rc3ConfirmedDetail(v);
+            }
         }
         catch(Exception){/* No completion without native readback. */}
     }
@@ -255,6 +274,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 !v.Matches(_rc3Prediction,Rc3Stamp(l,live,root),
                     Interlocked.Read(ref _releaseHostMutation),Environment.TickCount64)||
                 !v.PredictionConflicts(_rc3Prediction))return false;
+            Rc3Count(Rc3Metric.PredictionConflict);
             if(Interlocked.Increment(ref _rc3PredictionConflicts)<=16)
                 try{_log?.Info($"[efp-rc3] confirmed_host_prediction_conflict host={v.HostCall} input={v.Input} generation={live.Generation}");}catch(Exception){}
             if(!Rc3Reconcile.Boot||!v.CanReconcile(_rc3Prediction)||
@@ -286,9 +306,18 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 !Current(consumed:true))return false;
             _rc3Prediction=default;_releasePrediction=default;
             invoked=true;
+            Rc3Count(Rc3Metric.PredictionInstallInvoked);
             fixed(Vector3* data=points)InstallObservedPath(actor,(ushort)live.Count,data);
-            if(Interlocked.Increment(ref _rc3Reconciled)<=16)
-                try{_log?.Info($"[efp-rc3] native_prediction_reconciled host={v.HostCall} input={v.Input} count={live.Count} root={root}");}catch(Exception){}
+            // This is a native install readback, NOT proof of arrival or
+            // retirement of every movement effect. Never retry on failure.
+            var afterFence=CapturePathFence(actor,area);
+            if(CameraService.PlayerCreature()==actor&&new CNWCObject(actor).AreaPtr==area&&
+                afterFence.Watch==fence.Watch&&afterFence.Epoch==fence.Epoch&&
+                afterFence.Mutation>fence.Mutation&&afterFence.Mutation==_pathLifetime.Generation&&
+                ReadLocalPrediction(actor,area,afterFence,out var after)&&after.Buffer==live.Buffer&&
+                after.Count==live.Count&&after.First==root&&(after.Count==1||after.Second==root)&&
+                new CNWCCreature(actor).WaypointCursor==after.Buffer&&new CNWCObject(actor).Position==root&&
+                new CNWCCreature(actor).DesiredPos==root)Rc3Count(Rc3Metric.PredictionInstallReadback);
             return true;
         }
         catch(Exception){return invoked;} // never fall back to a second edit after invoking the installer
