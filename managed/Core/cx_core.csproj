@@ -24,6 +24,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="cx_managed" />
     <InternalsVisibleTo Include="cx_core.Tests" />
+    <InternalsVisibleTo Include="wcs-world-check" />
   </ItemGroup>
 
   <Import Project="core.files.props" />
