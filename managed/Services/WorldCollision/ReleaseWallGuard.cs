@@ -25,6 +25,24 @@ internal static class ReleaseWallGuard
     internal readonly record struct Candidate(long Serial,ReleaseWallBracket Bracket,Vector3 Desired,float Height);
     // Value-only handoff. No renderer object, array or client pointer leaves its owner.
     private static Rc3ContactReceipt? _rc3Contact;
+    private static readonly Rc3ContactExchange Rc3Exchange=new();
+    internal static Rc3ContactExchange.State Rc3Read()=>Rc3Exchange.Read();
+    internal static bool Rc3Current(Rc3ContactExchange.State state)=>Rc3Exchange.Current(state);
+    internal static void RevokeRc3Window(){if(EmbeddedHostDriveTrace.Rc3WindowEnabled)Rc3Exchange.Revoke();}
+    internal static void PublishRc3Window(uint actor,uint area,long epoch,long input)
+    {
+        if(!EmbeddedHostDriveTrace.Rc3WindowEnabled||input<=0)return;
+        var ticket=Rc3Exchange.Read();
+        var r=Volatile.Read(ref _rc3Contact);var s=_sample;
+        try
+        {
+            if(r==null||s==null||s.Serial!=r.Sample||r.Actor!=actor||r.Area!=area||r.Epoch!=epoch||
+                !CurrentRc3Contact(r))return;
+            var w=new Rc3ContactWindow(r,input,s.Boxes,s.Faces[r.Bracket.Face],s.Eye,s.ClearEye);
+            if(CurrentRc3Contact(r))Rc3Exchange.Publish(ticket,w);
+        }
+        catch(Exception){/* Never publish an incomplete copy. */}
+    }
     [ThreadStatic] private static Sample? _sample;
     [ThreadStatic] private static long _serial;
     [ThreadStatic] private static int _stops;
@@ -33,7 +51,7 @@ internal static class ReleaseWallGuard
     [ThreadStatic] private static string? _captureStatus;
     [ThreadStatic] private static int _attempts, _captures, _stale, _noBracket, _bodySamples, _eyeSamples;
 
-    internal static void Invalidate(){_sample=null;_attempted=false;Volatile.Write(ref _rc3Contact,null);}
+    internal static void Invalidate(){RevokeRc3Window();_sample=null;_attempted=false;Volatile.Write(ref _rc3Contact,null);}
     private static SceneMutationStamp Marks()=>SceneMutationStamp.Read() with {Frame=0};
     private static bool Touches(in MotionTriangle t,Vector3 lo,Vector3 hi)
     {
@@ -172,7 +190,7 @@ internal static class ReleaseWallGuard
     }
     private static void Capture(nint player,nint area,DbId scene,DbId body,Vector3 root,long frame,ExtenderLog log)
     {
-        _sample=null;Volatile.Write(ref _rc3Contact,null);_attempts++;_captureStatus="identity";
+        RevokeRc3Window();_sample=null;Volatile.Write(ref _rc3Contact,null);_attempts++;_captureStatus="identity";
         if(!EmbeddedHostDriveTrace.WallGuardReady)return;
         try
         {
@@ -250,7 +268,7 @@ internal static class ReleaseWallGuard
             if(s==null||s.Player!=player||s.Area!=area||actual!=s.Root||!SampleCurrent(s))
             {
                 if(s!=null)_stale++;
-                _sample=null;Volatile.Write(ref _rc3Contact,null);
+                RevokeRc3Window();_sample=null;Volatile.Write(ref _rc3Contact,null);
                 // At most one capture per frame even if multiple axes are probed.
                 if(!_attempted||_attemptFrame!=frame)
                 {
@@ -321,6 +339,7 @@ internal static class ReleaseWallGuard
             if(epoch>0&&candidate.Desired==s.Root&&new CNWCCreature(s.Player).DesiredPos==s.Root&&Current(candidate))
                 Volatile.Write(ref _rc3Contact,new(s.Serial,Environment.CurrentManagedThreadId,s.ActorId,s.AreaId,
                     epoch,s.Tick,s.Root,s.Facing,candidate.Height,candidate.Bracket));
+            EmbeddedHostDriveTrace.PublishRc3ClientWindow();
         }
         catch(Exception){Volatile.Write(ref _rc3Contact,null);}
         if(_stops>=40)return;

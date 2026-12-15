@@ -211,6 +211,32 @@ internal static class GroundInputFixture
             !Rc3HostStepPolicy.Refuse(1,wallRoot,1,1,true,false),"RC3 ownership and contact mandatory");
         Expect(!Rc3HostStepPolicy.Refuse(1,wallRoot,1,1.01f,true,true)&&
             !Rc3HostStepPolicy.Refuse(1,new(0,0,-6),-6,-6,true,true),"RC3 slope and missing floor delegated");
+        var copiedBoxes=new[]{wallBox};
+        var window=new Rc3ContactWindow(rc3,21,copiedBoxes,face,null,null);
+        copiedBoxes[0]=distantBox;
+        Expect(window.Impact(new(0,-.1f),true)&&!window.Impact(new(0,.1f),true),
+            "RC3 immutable geometry copy and positive impact");
+        Expect(!window.Impact(new(0,-.3f),true)&&window.Impact(new(0,-.3f),false),"RC3 host vs route bound");
+        Expect(window.Matches(3,4,5,21,101,wallRoot,Vector3.UnitY)&&
+            !window.Matches(3,4,5,22,101,wallRoot,Vector3.UnitY),"RC3 exact input association");
+        var exchange=new Rc3ContactExchange();
+        var ticket=exchange.Read();exchange.Revoke();
+        Expect(!exchange.Publish(ticket,window),"RC3 revocation defeats in-flight publication");
+        ticket=exchange.Read();
+        Expect(exchange.Publish(ticket,window)&&!exchange.Current(ticket),"RC3 publication consumes ticket");
+        var published=exchange.Read();
+        Expect(ReferenceEquals(published.Window,window)&&exchange.Current(published),"RC3 immutable publication visible");
+        exchange.Revoke();
+        Expect(!exchange.Current(published)&&exchange.Read().Window==null,"RC3 stale reader rejected");
+        var predictedRc3=new Rc3PredictionStamp(21,5,1,7,3,4,wallRoot,wallRoot+new Vector3(0,-.1f,0),default,1);
+        var refusal=new Rc3RefusalReceipt(21,5,8,9,100,3,4,wallRoot,new(0,-.1f),window);
+        Expect(refusal.Matches(predictedRc3,predictedRc3,8,101)&&refusal.PredictionConflicts(predictedRc3),
+            "RC3 exact confirmed host refusal conflicts with inward prediction");
+        Expect(!refusal.Matches(predictedRc3,predictedRc3 with {Generation=8},8,101)&&
+            !refusal.Matches(predictedRc3,predictedRc3,9,101)&&
+            !refusal.Matches(predictedRc3,predictedRc3,8,200),"RC3 generation mutation and age fences");
+        Expect(!refusal.PredictionConflicts(predictedRc3 with {First=wallRoot+Vector3.UnitX*.1f}),
+            "RC3 tangent is not a prediction conflict");
         var tooManyBoxes=new SampleBodyBox[ReleaseWallPolicy.MaxBoxes+1];
         Expect(!ReleaseWallPolicy.TryFind(tooManyBoxes,new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,out _),
             "bounded positive query");

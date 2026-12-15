@@ -84,6 +84,7 @@ internal static class CameraMotionReview
 
     internal static void Publish(RenderSnapshot.Frame frame)
     {
+        ReleaseWallGuard.RevokeRc3Window();
         var s = _solve;
         _solve = null;
         _wallEye=null;

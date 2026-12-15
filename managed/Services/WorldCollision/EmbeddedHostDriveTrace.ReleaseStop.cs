@@ -185,6 +185,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     {
         if(!_releaseStopReady)return false;
         _releasePrediction=default;
+        _rc3Prediction=default;
         if(nested||_releasePredicting)
         {
             _releaseInstallCount=int.MaxValue/2;
@@ -224,7 +225,15 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 fence.Watch!=_releasePredictFence.Watch||fence.Epoch!=_releasePredictFence.Epoch||
                 fence.Mutation<=_releasePredictFence.Mutation||fence.Mutation!=_pathLifetime.Generation||
                 !ReadLocalPrediction(actor,scope.Area,fence,out var live))return;
-            if(new CNWCCreature(actor).WaypointCursor==live.Buffer)_releasePrediction=live;
+            if(new CNWCCreature(actor).WaypointCursor==live.Buffer)
+            {
+                _releasePrediction=live;
+                var l=Volatile.Read(ref _area);
+                if(_rc3Ready&&l!=null&&l.Input==scope.Input&&l.Thread==Environment.CurrentManagedThreadId&&
+                    l.ControllerEpoch==fence.Epoch&&new CNWCObject(actor).Id==l.ActorId&&new CNWCArea(scope.Area).Id==l.Id)
+                    _rc3Prediction=Rc3Stamp(l,live,new CNWCObject(actor).Position);
+                PublishRc3ClientWindow();
+            }
         }
         catch(Exception){_releasePrediction=default;}
     }

@@ -110,6 +110,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         _client = default;
         if (!_ready || _log == null) return new(previous);
 #if CX_CAMERA_MOTION_REVIEW
+        ReleaseWallGuard.RevokeRc3Window();
+        _rc3Prediction=default;
         if (player == 0 || areaPtr == 0 || !SinglePlayer() || new CNWCObject(player).AreaPtr != areaPtr)
         {
             Volatile.Write(ref _area,null);
@@ -126,6 +128,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion,input,Environment.CurrentManagedThreadId,filteredStop&&!held,StableControllerEpoch(),CameraDriveService.M11StopToken));
         _client = new(player,areaPtr,motion,input);
         WatchLifetime(player,areaPtr,input.Active,input.ReleaseGrace);
+        PublishRc3ClientWindow();
         BeginCoordinated(player,areaPtr,actorId,areaId,input,filteredStop,legacyInput);
         if(AuditAvailable)Audit($"event=client_begin input={input.Serial} actor={actorId:x8} area={areaId:x8} held={held} grace={releaseGrace} active={input.Active}");
 #else
@@ -164,6 +167,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #if CX_CAMERA_MOTION_REVIEW
         long oldRefusal=_releaseRefusedSequence;
         _releaseRefusedSequence=0;
+        var oldRc3Veto=_rc3Veto;_rc3Veto=null;
 #endif
         try
         {
@@ -215,6 +219,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
             uint result = _ai(actor, action);
 #if CX_CAMERA_MOTION_REVIEW
             if(_releaseRefusedSequence==seq)PublishReleaseCompletion(local,actor,area,controller,seq,result,root);
+            CompleteRc3Refusal(_drive,result,root);
             ObserveDrainHost(drain,actor,area,controller,drainActorId,hostArea,seq,result,root);
 #endif
 #if !CX_CAMERA_MOTION_REVIEW
@@ -227,6 +232,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
             _drive=old;
 #if CX_CAMERA_MOTION_REVIEW
             _releaseRefusedSequence=oldRefusal;
+            _rc3Veto=oldRc3Veto;
 #endif
         }
     }
@@ -305,6 +311,10 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #endif
         }
         Vector3 end = obj.Position;
+#if CX_CAMERA_MOTION_REVIEW
+        if(_rc3Veto is { } veto&&veto.HostCall==scope.Sequence&&
+            (result!=EmbeddedDriveWindows.DriveRefused||start!=end))_rc3Veto=null;
+#endif
 #if CX_CONTACT_CAPTURE && CX_CAMERA_MOTION_REVIEW
         // Include zero-displacement returns. Do not dereference the old path
         // after the call; reacquire it only while controller/area still match.

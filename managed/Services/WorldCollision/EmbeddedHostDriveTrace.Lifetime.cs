@@ -76,6 +76,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         long serial=watch?Interlocked.Increment(ref _lifetimeSerial):0;
         long scope=_watchSerial;
         if(!watch){_installPath(actor,count,points);return;}
+        ReleaseWallGuard.RevokeRc3Window();
+        _rc3Prediction=default;
         _releasePrediction=default;
         if(_releasePredicting)++_releaseInstallCount;
         _pathLifetime.Begin(serial);
@@ -102,6 +104,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     {
         bool watch=_lifetimeReady&&actor!=0&&actor==_watchedActor;
         if(!watch)return _advancePath(actor);
+        ReleaseWallGuard.RevokeRc3Window();
+        _rc3Prediction=default;
         long generation=_pathLifetime.Generation,scope=_watchSerial;
         int result;
         _pathWriterDepth++;
