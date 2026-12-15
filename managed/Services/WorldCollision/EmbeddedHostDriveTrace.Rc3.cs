@@ -109,10 +109,17 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     // Native XY tile traversal is independent of the original path query.
     // Do not reuse its 0 as a general wall result: first require a loaded,
     // unchanged tile/mesh, same floor, positive finite face and clear bracket.
+    private readonly record struct Rc3LiveTileProof(int X,int Y,(nint Tile,nint Model,nint Mesh) Identity,
+        ReleaseWallGuard.Candidate Candidate);
+    private static bool Rc3TileProofCurrent(Rc3StepScope s,Vector3 facing,in Rc3LiveTileProof proof)
+        =>Rc3Current(s)&&Rc3HostSchedule(s.Drive.Local.Schedule)&&
+            EmbeddedDriveWindows.Rc3HostFacing(s.Drive.Actor)==facing&&
+            EmbeddedDriveWindows.Rc3TileIdentity(s.Drive.Area,proof.X,proof.Y,out var current)&&current==proof.Identity&&
+            ReleaseWallGuard.CurrentRc3LiveCandidate(proof.Candidate,s.Drive.Local.ControllerEpoch,s.Drive.Local.Schedule);
     private static bool TryRc3LiveHostContact(Rc3StepScope s,Vector3 facing,Vector2 delta,
-        out Rc3ContactReceipt? contact)
+        out Rc3ContactReceipt? contact,out Rc3LiveTileProof proof)
     {
-        contact=null;
+        contact=null;proof=default;
         var l=s.Drive.Local;
         if(EmbeddedDriveWindows.Rc3TileLine==null||l.Thread!=Environment.CurrentManagedThreadId||
             !Rc3HostSchedule(l.Schedule)||!Rc3Current(s)||
@@ -120,10 +127,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             !Rc3HostStepPolicy.TileBracket(s.Root,delta,candidate.Bracket,out int x,out int y)||
             !EmbeddedDriveWindows.Rc3TileIdentity(s.Drive.Area,x,y,out var tile))return false;
         var area=s.Drive.Area;
-        bool Live()=>Rc3HostSchedule(l.Schedule)&&Rc3Current(s)&&
-            EmbeddedDriveWindows.Rc3HostFacing(s.Drive.Actor)==facing&&
-            EmbeddedDriveWindows.Rc3TileIdentity(area,x,y,out var current)&&current==tile&&
-            ReleaseWallGuard.CurrentRc3LiveCandidate(candidate,l.ControllerEpoch,l.Schedule);
+        var witness=new Rc3LiveTileProof(x,y,tile,candidate);
+        bool Live()=>Rc3TileProofCurrent(s,facing,witness);
         int Probe(Vector3 end)=>EmbeddedDriveWindows.Rc3TileLine(area,s.Root.X,s.Root.Y,end.X,end.Y);
         if(!Live())return false;
         Vector3 nearPoint=candidate.Bracket.Near;
@@ -134,8 +139,9 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         int beyond=Probe(candidate.Bracket.Beyond);
         if(beyond!=0||!Live())return false;
         int repeat=Probe(candidate.Bracket.Near);
-        return Rc3HostStepPolicy.TileCorroborated(near,beyond,repeat,Live(),s.Root.Z,nearZ)&&
-            ReleaseWallGuard.PublishRc3LiveCandidate(candidate,l.ControllerEpoch,l.Schedule,l.Input.Serial,out contact)&&Live();
+        if(!Rc3HostStepPolicy.TileCorroborated(near,beyond,repeat,Live(),s.Root.Z,nearZ)||
+            !ReleaseWallGuard.PublishRc3LiveCandidate(candidate,l.ControllerEpoch,l.Schedule,l.Input.Serial,out contact)||!Live())return false;
+        proof=witness;return true;
     }
 
     [UnmanagedCallersOnly]
@@ -172,10 +178,11 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             // Equal thread IDs alone do not attest a live client/server interval.
             if(!Rc3HostSchedule(local.Schedule))return native;
             bool liveHost=false;
+            Rc3LiveTileProof proof=default;
             if(!ReleaseWallGuard.TryRc3Contact(local.ActorId,local.Id,local.ControllerEpoch,local.Schedule,s.Root,facing,delta,
                 out var contact))
             {
-                if(!TryRc3LiveHostContact(s,facing,delta,out contact))return native;
+                if(!TryRc3LiveHostContact(s,facing,delta,out contact,out proof))return native;
                 liveHost=true;state=ReleaseWallGuard.Rc3Read();window=state.Window;
                 copied=window!=null&&ReferenceEquals(window.Receipt,contact)&&window.Impact(delta,true)&&
                     ReleaseWallGuard.Rc3Current(state);
@@ -201,7 +208,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                     local.ActorId,local.Id,s.Root,delta,window);
             if(!Rc3Current(s)||!Rc3HostSchedule(local.Schedule)||!ReleaseWallGuard.CurrentRc3Contact(contact)||
                 EmbeddedDriveWindows.Rc3HostFacing(s.Drive.Actor)!=facing||
-                (liveHost&&!ReleaseWallGuard.Rc3Current(state)))
+                (liveHost&&(!ReleaseWallGuard.Rc3Current(state)||!Rc3TileProofCurrent(s,facing,proof))))
             {_rc3Veto=null;return native;}
             return 0;
         }

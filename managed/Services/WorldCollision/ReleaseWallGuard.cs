@@ -22,7 +22,8 @@ internal static class ReleaseWallGuard
         long Frame,long Tick,Vector3 Root,Vector3 Facing,SceneMutationStamp Marks,TemporalPoseStamp Pose,
         long Attachment,SampleBodyBox[] Boxes,FaceRow[] Rows,MotionTriangle[] Faces,
         CameraEnvelope? Eye,CameraEnvelope? ClearEye,ExtenderLog Log);
-    internal readonly record struct Candidate(long Serial,ReleaseWallBracket Bracket,Vector3 Desired,float Height);
+    internal readonly record struct Candidate(long Serial,ReleaseWallBracket Bracket,Vector3 Desired,float Height,
+        nint Path=0,float Radius=0);
     // Value-only handoff. No renderer object, array or client pointer leaves its owner.
     private static Rc3ContactReceipt? _rc3Contact;
     private static readonly Rc3ContactExchange Rc3Exchange=new();
@@ -322,7 +323,8 @@ internal static class ReleaseWallGuard
                 !CameraDriveService.M11KeyboardPath(player,localArea,out bool stopped)||stopped)return false;
             var path=c.Pathfind;
             if(path.IsNull)return false;
-            float height=path.SpaceArgs[1];
+            float height=path.SpaceArgs[1],radius=path.SpaceArgs[0];
+            if(!float.IsFinite(radius)||radius<0)return false;
             var s=_sample;
             if(s==null||s.Player!=player||s.Area!=localArea||!SampleCurrent(s))
             {
@@ -339,7 +341,7 @@ internal static class ReleaseWallGuard
             float length=delta.Length();
             if(!ReleaseWallPolicy.TryFind(s.Boxes,s.Faces,root,root,delta/length,length,height,out var bracket,
                 s.Eye,s.ClearEye,routeSelection:true))return false;
-            candidate=new(s.Serial,bracket,root,height);
+            candidate=new(s.Serial,bracket,root,height,path.Ptr,radius);
             return CurrentRc3LiveCandidate(candidate,epoch,schedule);
         }
         catch(Exception){return false;}
@@ -352,7 +354,8 @@ internal static class ReleaseWallGuard
             epoch!=EmbeddedHostDriveTrace.Rc3ContactEpoch||!EmbeddedHostDriveTrace.Rc3HostSchedule(schedule)||
             !Current(candidate))return false;
         var c=new CNWCCreature(s.Player);var path=c.Pathfind;
-        return !path.IsNull&&path.SpaceArgs[1]==candidate.Height&&c.DesiredPos==s.Root&&
+        return !path.IsNull&&candidate.Path!=0&&path.Ptr==candidate.Path&&path.SpaceArgs[0]==candidate.Radius&&
+            path.SpaceArgs[1]==candidate.Height&&c.DesiredPos==s.Root&&
             CameraDriveService.M11KeyboardPath(s.Player,s.Area,out bool stopped)&&!stopped&&
             JumpTerrainRules.TryWalkable(s.Rows[candidate.Bracket.Face].Surface,out bool walkable)&&!walkable&&
             Current(candidate)&&EmbeddedHostDriveTrace.Rc3HostSchedule(schedule);
@@ -366,7 +369,7 @@ internal static class ReleaseWallGuard
         var s=_sample;var ticket=Rc3Exchange.Read();
         if(s==null||input<=0||!CurrentRc3LiveCandidate(candidate,epoch,schedule))return false;
         var r=new Rc3ContactReceipt(s.Serial,Environment.CurrentManagedThreadId,s.ActorId,s.AreaId,
-            epoch,s.Tick,s.Root,s.Facing,candidate.Height,candidate.Bracket,schedule);
+            epoch,s.Tick,s.Root,s.Facing,candidate.Height,candidate.Bracket,schedule,HostTile:true);
         var window=new Rc3ContactWindow(r,input,s.Boxes,s.Faces[candidate.Bracket.Face],s.Eye,s.ClearEye);
         if(!CurrentRc3LiveCandidate(candidate,epoch,schedule)||!Rc3Exchange.Publish(ticket,window))return false;
         Volatile.Write(ref _rc3Contact,r);
@@ -383,7 +386,7 @@ internal static class ReleaseWallGuard
         contact=null;
         var r=Volatile.Read(ref _rc3Contact);
         int thread=Environment.CurrentManagedThreadId;
-        if(r==null||schedule<=0||r.Schedule!=schedule||!r.Matches(actor,area,epoch,thread,Environment.TickCount64,root,facing))return false;
+        if(r==null||r.HostTile||schedule<=0||r.Schedule!=schedule||!r.Matches(actor,area,epoch,thread,Environment.TickCount64,root,facing))return false;
         // Source-owned revalidation only: never dereference a client DB from another thread.
         var s=_sample;
         if(s==null||s.Serial!=r.Sample||!CurrentRc3Contact(r))return false;
