@@ -81,6 +81,42 @@ internal static unsafe class EmbeddedDriveWindows
     }
 
 #if CX_CAMERA_MOTION_REVIEW
+    // RC3 prospective ordinary host step. This is NOT TestDirectLine:
+    // CNWSArea::NoCreaturesOnLine(float,float,float,float,
+    // CPathfindInformation*,int,int,unsigned int*,int) -> int.
+    // DriveUpdateLocation calls CNWSArea virtual slot 1 at RVA 0x3d49d2;
+    // zero branches to native refusal before its final height and root commit.
+    // Bind only; the RC3 owner must explicitly install and scope a hook.
+    internal static nint Rc3HostStepLine { get; private set; }
+    private const int Rc3HostAreaVtableRva = 0xddad28;
+    internal static bool BindRc3HostStep(ExtenderLog log)
+    {
+        Rc3HostStepLine = 0;
+        if(!OperatingSystem.IsWindows()||ClientBuilds.Current?.Name!="8193.37-17"||
+            DriveUpdate!=EngineLayout.ImageBase+0x3d4750)return false;
+        nint entry=Verified(log,"RC3 host NoCreaturesOnLine",0x36ec90,0x787,
+            "d4fe1d7eb43d060a105f82291c3f26ac8226b26311906248a9767a04dc1f00b6");
+        nint table=EngineLayout.ImageBase+Rc3HostAreaVtableRva;
+        if(entry==0||!EngineLayout.InImage(table)||
+            !EngineLayout.InImage(table+2*sizeof(nint)-1)||
+            *(nint*)(table+sizeof(nint))!=entry)
+        {
+            log.Info("[efp-rc3] host step virtual slot not verified");
+            return false;
+        }
+        Rc3HostStepLine=entry;
+        return true;
+    }
+
+    // Only call on a currently attested live host area, on its owning thread.
+    // Do not apply to arbitrary, client, cached or unvalidated area pointers.
+    internal static bool Rc3HostStepAreaMatches(nint area)
+    {
+        if(area==0||Rc3HostStepLine==0)return false;
+        nint table=EngineLayout.ImageBase+Rc3HostAreaVtableRva;
+        return *(nint*)area==table&&*(nint*)(table+sizeof(nint))==Rc3HostStepLine;
+    }
+
     internal static nint CbmsWalk { get; private set; }
     internal static nint CbmsRun { get; private set; }
     internal static bool BindCbms(ExtenderLog log)
