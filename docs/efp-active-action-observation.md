@@ -94,3 +94,37 @@ moving obstacles and Windows in-game verification remain open.
 ## ARCH-3A and ARCH-3B integration
 
 ARCH-3A camera constraint and fixture integrated unchanged at c013bdbc9f1b5acbfc56299b999f3afcae25ec2a; Windows CI 49472246859 passed, including camera envelope checks in managed and NativeAOT runs. The earlier deferred-camera paragraph records ARCH-2A history. ARCH-3B applies only the four new code-file diffs from HF1-phase2-only.patch; documentation is appended to preserve integration history. The git apply instructions above describe the reviewer's original baseline, not a command to reapply patches to current main. No runtime enforcement, packaging, or installation changes; ARCH-3B CI and live reachability remain pending.
+
+## Phase 3 camera replay
+
+Use HF1-phase3.patch on clean HF1 or HF1-phase3-only.patch on the cumulative
+Phase 2 tree. Apply just one. Phase 3 requires the existing camera motion
+review build and its runtime prerequisites to produce telemetry.
+
+For each eligible grounded driving frame, replay starts after capture of
+the actual renderer view and publication of the existing movement sample.
+A clear observed frame seeds the simulation. Subsequent adjacent frames
+start at the previous simulated eye and use the current projected near
+plane. The arrival check includes rotation and lens changes. The previous
+simulated position never becomes a witness for actual camera history.
+
+Read [wcs-eye-replay] in cx.log alongside [wcs-motion-view]. Each line
+samples one result and shows cumulative counts across eligible captures.
+Limited reports a shorter candidate along the requested eye segment.
+Desired reached the observed position in this model. Blocked counts
+anchor contacts and obstructed transitions. Unknown includes seed frames,
+insufficient coverage and exhausted budgets. A missing capture resets
+continuity and can appear only in the motion-view rejection counters.
+Work is a per-query count, not elapsed time. The candidate field is none
+when no position is available.
+
+The replay retains at most 128 nearby faces and uses 12288 work units per
+frame. Overflow invalidates the candidate. The capture covers visible
+rigid static render geometry. Doors, animated obstacles and invisible
+barriers remain outside this model. No camera transform, character
+movement or visibility adjustment consumes the replay. A live fix still
+requires qualified geometry at the earlier camera publication point.
+
+## ARCH-3C integration
+
+ARCH-3B at 4ecd978aa187590575d18e32b53a1ee854086afd passed Windows CI 49473388068, including the 31-assertion compound sweep fixture in managed and NativeAOT runs and the full scene review. ARCH-3C integrates the four code-file diffs of HF1-phase3-only.patch unchanged; this document alone is reconciled to retain previous history. The replay is diagnostic, inherits existing capture prerequisites, has no camera publication authority, and contributes to the existing capture_us timing. Separate replay timing, runtime performance and a dedicated opt-in remain matters for package qualification. No installation, runtime authorization or packaging change in this checkpoint.

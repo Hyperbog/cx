@@ -12,7 +12,7 @@ internal readonly record struct MotionResult(MotionDecision Decision, Vector3 En
 // Immutable by-value geometry across the client/host thread boundary.
 // Actor and area IDs must be canonicalized by the eventual native adapter;
 // epoch changes on scene, actor, projection, orientation or mode invalidation.
-internal sealed class CameraMotionWindow
+internal sealed partial class CameraMotionWindow
 {
     internal const int MaxTriangles = 8192;
     internal const long LifetimeMs = 100;

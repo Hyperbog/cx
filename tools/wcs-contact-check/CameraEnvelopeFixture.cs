@@ -16,6 +16,38 @@ internal static class CameraEnvelopeFixture
         var free=e.ConstrainFrom(eye,e,facade,512);
         Expect(free.Kind==EyeConstraint.Desired&&free.Position==eye,"unchanged clear view");
         Expect(e.TryTranslate(inward,out var across),"desired behind thin wall");
+        var replay=new CameraEyeReplay();
+        var history=new CameraPoseHistory();
+        var owner=new EyeReplayOwner(new(1,2,3,4,5),6,7);
+        EyeConstraintResult Frame(int frame,CameraEnvelope pose,MotionTriangle[] faces,uint camera=6)
+        {
+            var window=CameraMotionWindow.Create(new(3,4,(ulong)frame),frame,pose,Vector3.Zero,
+                new(-5),new(5),faces,true)!;
+            var observation=history.Observe(owner.World,frame,frame,window);
+            var result=replay.Observe(owner with {Camera=camera},frame,frame,observation);
+            Expect(window.Pose.Equals(pose)&&result.Work<=12288,"isolated bounded simulation");
+            return result;
+        }
+        Expect(Frame(1,e,facade).Kind==EyeConstraint.Unknown,"seed without invented movement");
+        var first=Frame(2,across,facade);
+        Expect(first.Kind==EyeConstraint.Limited&&first.Position.Y>.1f,"replayed crossing");
+        var repeat=Frame(3,across,facade);
+        Expect(repeat.Kind==EyeConstraint.Limited&&repeat.Position.Y>.1f,$"persistent wall {repeat}");
+        var back=Frame(4,e,facade);
+        Expect(back.Kind==EyeConstraint.Desired&&back.Position==eye,$"release on retreat {back}");
+        Expect(Frame(6,across,facade).Kind==EyeConstraint.Unknown,"missing frame");
+        Frame(7,e,facade);
+        Frame(8,e,facade);
+        Expect(Frame(9,across,facade,8).Kind==EyeConstraint.Unknown,"changed camera");
+        Frame(10,e,facade);
+        Frame(11,e,facade);
+        var crowded=new MotionTriangle[129];
+        Array.Fill(crowded,facade[0]);
+        Expect(Frame(12,across,crowded).Kind==EyeConstraint.Unknown,"candidate overflow");
+        Expect(Frame(13,across,facade).Kind==EyeConstraint.Unknown,"no reuse after overflow");
+        Frame(14,e,facade);
+        Frame(15,e,facade);
+        Expect(Frame(16,across,[]).Kind==EyeConstraint.Unknown,"missing geometry");
         var limit=across.ConstrainFrom(eye,e,facade,512);
         Expect(limit.Kind==EyeConstraint.Limited&&limit.Position.Y>.1f&&limit.Position.Y<.101f,
             "near plane stops before thin wall even with clear endpoint");

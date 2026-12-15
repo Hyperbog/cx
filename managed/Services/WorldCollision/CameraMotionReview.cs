@@ -44,6 +44,8 @@ internal static class CameraMotionReview
     private static long _nextLog, _nextSummary;
     private static long _published, _rejected;
     private static string? _lastStatus, _lastHistory;
+    private static readonly CameraEyeReplay Replay=new();
+    private static long _limited,_desired,_unknown,_blocked;
     private static readonly CameraPoseHistory History = new();
 
     internal static void Track(ExtenderLog log,nint player,DbId camera,DbId body,Vector3 root,Vector3 eye)
@@ -59,7 +61,7 @@ internal static class CameraMotionReview
     {
         _solve = null;
         _wallEye=null;
-        History.Gap();
+        History.Gap(); Replay.Gap();
         ReleaseWallGuard.Invalidate();
         Volatile.Write(ref _sample,null);
     }
@@ -99,7 +101,7 @@ internal static class CameraMotionReview
         // failed/missing solve. No timer-driven null gap or unchecked reuse.
         if (s == null || s.Frame != frame.Index)
         {
-            History.Gap();
+            History.Gap(); Replay.Gap();
             ReleaseWallGuard.Invalidate();
             Volatile.Write(ref _sample,null);
             return;
@@ -108,6 +110,7 @@ internal static class CameraMotionReview
         long start = Stopwatch.GetTimestamp();
         string status = "view_unverified", history = "unavailable";
         long referenceFrame=-1;
+        EyeConstraintResult trial=default;
         int contacts=0; bool evidenceLost=false;
         try
         {
@@ -127,8 +130,8 @@ internal static class CameraMotionReview
                 MotionOwner owner = new(s.ActorId,s.AreaId,++_epoch);
                 var window = CameraWorldGeometry.Capture(v.Scene,owner,now,envelope,s.Root,new(1.5f,1.5f,.5f));
                 if (window == null) { status="geometry_incomplete"; return; }
-                var resolved=History.Observe(new(s.Player,s.Area,s.ActorId,s.AreaId,s.Scene.Value),
-                    frame.Index,now,window);
+                var identity=new CameraHistoryOwner(s.Player,s.Area,s.ActorId,s.AreaId,s.Scene.Value);
+                var resolved=History.Observe(identity,frame.Index,now,window);
                 history=resolved.Status; referenceFrame=resolved.ReferenceFrame;
                 contacts=resolved.OutstandingContacts; evidenceLost=resolved.LocalEvidenceLost;
                 Volatile.Write(ref _sample,new Sample(s.Player,s.Area,owner,frame.Index,resolved.Window));
@@ -145,6 +148,19 @@ internal static class CameraMotionReview
                         DbAnim.AttachmentRevision,now,SceneDb.CamPos[v.Camera.Index],SceneDb.CamRot[v.Camera.Index],
                         SceneDb.CamViewAngle[v.Camera.Index],envelope,clear);
                 }
+                // Replay is isolated from all published witnesses.
+                try
+                {
+                    trial=Replay.Observe(new(identity,s.Camera.Value,s.Body.Value),frame.Index,now,resolved);
+                }
+                catch(Exception) { Replay.Gap(); }
+                switch(trial.Kind)
+                {
+                    case EyeConstraint.Limited: _limited++; break;
+                    case EyeConstraint.Desired: _desired++; break;
+                    case EyeConstraint.Unknown: _unknown++; break;
+                    default: _blocked++; break;
+                }
                 EmbeddedHostDriveTrace.NoteCoordinatedGeometry(s.Player,s.Area,s.Scene,s.Body,s.Root,frame.Index,envelope);
                 return;
             }
@@ -153,10 +169,13 @@ internal static class CameraMotionReview
         finally
         {
             if (status=="published") _published++;
-            else { _rejected++; History.Gap(); Volatile.Write(ref _sample,null); }
+            else { _rejected++; History.Gap(); Replay.Gap(); Volatile.Write(ref _sample,null); }
             if (now >= _nextLog)
             {
                 _nextLog=now+1000; _lastStatus=status; _lastHistory=history;
+                string candidate=trial.Kind is EyeConstraint.Desired or EyeConstraint.Limited?
+                    FormattableString.Invariant($"{trial.Position}"):"none";
+                s.Log.Info($"[wcs-eye-replay] frame={frame.Index} result={trial.Kind} candidate={candidate} work={trial.Work} limited={_limited} desired={_desired} blocked={_blocked} unknown={_unknown}");
                 s.Log.Info(FormattableString.Invariant($"[wcs-motion-view] frame={frame.Index} epoch={_epoch} status={status} history={history} reference_frame={referenceFrame} local_contacts={contacts} local_evidence_lost={evidenceLost} published={_published} rejected={_rejected} root={s.Root} eye={s.Eye} capture_us={(Stopwatch.GetTimestamp()-start)*1000000d/Stopwatch.Frequency:F1}"));
             }
         }
