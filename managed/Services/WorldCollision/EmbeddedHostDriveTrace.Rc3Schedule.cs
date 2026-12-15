@@ -12,7 +12,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static delegate* unmanaged<nint,int> _rc3ClientLoop,_rc3ServerLoop;
     private static bool _rc3ScheduleReady;
     private static long _rc3ScheduleEpoch;
-    private static int _rc3ActiveUpdates;
+    private static int _rc3ActiveUpdates,_rc3ActiveLoops;
     [ThreadStatic] private static Rc3ScheduleState _rc3Schedule;
     [ThreadStatic] private static int _rc3UpdateDepth;
 
@@ -31,9 +31,10 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     }
 
     private static bool Rc3ScheduleCurrent(long token,bool client)
-        =>_rc3ScheduleReady&&_rc3UpdateDepth==1&&
+        =>_rc3ScheduleReady&&_rc3UpdateDepth==1&&Volatile.Read(ref _rc3ActiveLoops)==1&&
             _rc3Schedule.Current(token,Interlocked.Read(ref _rc3ScheduleEpoch),
-                Volatile.Read(ref _rc3ActiveUpdates),client);
+                Volatile.Read(ref _rc3ActiveUpdates),client)&&
+            Volatile.Read(ref _rc3ActiveLoops)==1&&Interlocked.Read(ref _rc3ScheduleEpoch)==token;
     internal static long Rc3ClientSchedule=>Rc3ScheduleCurrent(_rc3Schedule.Token,true)?_rc3Schedule.Token:0;
     private static bool Rc3HostSchedule(long token)=>Rc3ScheduleCurrent(token,false);
 
@@ -46,7 +47,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         int active=Interlocked.Increment(ref _rc3ActiveUpdates);
         long token=Interlocked.Increment(ref _rc3ScheduleEpoch);
         ++_rc3UpdateDepth;
-        if(_rc3UpdateDepth==1&&active==1)_rc3Schedule.Begin(token);
+        if(_rc3UpdateDepth==1&&active==1&&Volatile.Read(ref _rc3ActiveLoops)==0)_rc3Schedule.Begin(token);
         else _rc3Schedule.Poison();
         try{_rc3UpdateLoop(data);}
         finally
@@ -63,7 +64,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static int Rc3Loop(nint app,bool client)
     {
         if(!_rc3ScheduleReady)return client?_rc3ClientLoop(app):_rc3ServerLoop(app);
-        bool entered=_rc3UpdateDepth==1&&_rc3Schedule.Enter(client);
+        int loops=Interlocked.Increment(ref _rc3ActiveLoops);
+        bool entered=loops==1&&_rc3UpdateDepth==1&&_rc3Schedule.Enter(client);
         if(!entered)
         {
             _rc3Schedule.Poison();
@@ -72,7 +74,11 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             Interlocked.Increment(ref _rc3ScheduleEpoch);
         }
         try{return client?_rc3ClientLoop(app):_rc3ServerLoop(app);}
-        finally{if(entered)_rc3Schedule.Leave(client);}
+        finally
+        {
+            if(entered)_rc3Schedule.Leave(client);
+            Interlocked.Decrement(ref _rc3ActiveLoops);
+        }
     }
 }
 #endif
