@@ -32,12 +32,12 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     internal static long Rc3ContactEpoch=>_rc3Ready?StableControllerEpoch():0;
 
     // No pointer here survives its enclosing synchronous AI/drive call.
-    private sealed class Rc3StepScope(HostDrive drive,Vector3 root,nint path,nint points,ReleaseAbortHead head,long mutation)
+    private sealed class Rc3StepScope(HostDrive drive,Vector3 root,nint path,nint points,ActiveDriveSample sample,long mutation)
     {
         internal readonly HostDrive Drive=drive;
         internal readonly Vector3 Root=root;
         internal readonly nint Path=path,Points=points;
-        internal readonly ReleaseAbortHead Head=head;
+        internal readonly ActiveDriveSample Sample=sample;
         internal readonly long Mutation=mutation;
         internal bool Seen;
     }
@@ -53,56 +53,91 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         _rc3Ready=_rc3Line!=null;
         if(_rc3Ready)log.Info(EmbeddedDriveWindows.BindRc3LiveTile(log)?
             "[efp-rc3] live host tile corroboration prepared":"[efp-rc3] live tile binding unavailable; prior receipt only");
-        log.Info(_rc3Ready?"[efp-rc3] restricted host step gate prepared":"[efp-rc3] host step unavailable");
+        log.Info(_rc3Ready?"[efp-rc3] active action observation only, host veto and reconciliation disabled":"[efp-rc3] host step unavailable");
     }
 
-    private static bool Rc3Owner(HostDrive d,Vector3 root)
+    // A diagnostic scope may observe the original query. It cannot authorize
+    // movement, issue extra native queries or publish a refusal receipt.
+    private static bool Rc3EnforcementQualified=>false;
+    private static Rc3Metric OwnerStatus(HostDrive d,Vector3 root)
     {
-        var local=d.Local;long now=Environment.TickCount64;
-        if(!_rc3Ready||!WallGuardReady||local==null||!d.Input.Active||d.Actor==0||d.Area==0||
-            d.Action==0||d.Controller==0||
-            local.ControllerEpoch<=0||local.ControllerEpoch!=StableControllerEpoch()||
-            !ReferenceEquals(Volatile.Read(ref _area),local)||now<local.Tick||now-local.Tick>=LeaseMs||
-            !SinglePlayer()||!FiniteWallFace.Finite(root))return false;
+        var local=d.Local;
+        if(!_rc3Ready||!_releaseStopReady||!ReleaseWallStop.Boot||!_ready)return Rc3Metric.OwnerDisabled;
+        if(local==null||d.Actor==0||d.Area==0||d.Action==0||d.Controller==0)return Rc3Metric.OwnerMissing;
+        if(!d.Input.Active)return Rc3Metric.OwnerInactive;
+        if(local.ControllerEpoch<=0||local.ControllerEpoch!=StableControllerEpoch())return Rc3Metric.OwnerEpoch;
+        if(!ReferenceEquals(Volatile.Read(ref _area),local))return Rc3Metric.OwnerReplaced;
+        long now=Environment.TickCount64;
+        if(now<local.Tick||now-local.Tick>=LeaseMs)return Rc3Metric.OwnerExpired;
+        if(!SinglePlayer())return Rc3Metric.OwnerSession;
+        if(!FiniteWallFace.Finite(root))return Rc3Metric.OwnerRoot;
         var actor=new CNWSObject(d.Actor);
         nint server=EmbeddedDriveWindows.Server;
-        return server!=0&&EmbeddedDriveWindows.GetPlayerObject(d.Controller)==d.Actor&&
-            EmbeddedDriveWindows.FindController(server,actor.Id)==d.Controller&&
-            MatchesArea(actor.Id,local.ActorId,ImageNames.ServerIdBit)&&
-            EmbeddedDriveWindows.GetObjectArea(d.Actor)==d.Area&&
-            MatchesArea(new CNWSArea(d.Area).Id,local.Id,ImageNames.ServerIdBit)&&
-            actor.Position==root&&EmbeddedDriveWindows.Rc3HostStepAreaMatches(d.Area);
+        if(server==0||EmbeddedDriveWindows.GetPlayerObject(d.Controller)!=d.Actor||
+            EmbeddedDriveWindows.FindController(server,actor.Id)!=d.Controller)return Rc3Metric.OwnerController;
+        if(!MatchesArea(actor.Id,local.ActorId,ImageNames.ServerIdBit))return Rc3Metric.OwnerActor;
+        if(EmbeddedDriveWindows.GetObjectArea(d.Actor)!=d.Area||
+            !MatchesArea(new CNWSArea(d.Area).Id,local.Id,ImageNames.ServerIdBit))return Rc3Metric.OwnerArea;
+        if(actor.Position!=root)return Rc3Metric.OwnerRoot;
+        return EmbeddedDriveWindows.Rc3HostStepAreaMatches(d.Area)?Rc3Metric.OwnerAccepted:Rc3Metric.OwnerVtable;
     }
 
-    private static bool Rc3Head(HostDrive d,out ReleaseAbortHead head)
-        =>HostQueueCopyReader.TryAbortHead(d.Actor,_abortLayout,EngineLayout.HostDriveActionSequence,
-            EngineLayout.HostDriveActionRemaining,EngineLayout.HostDriveActionRebuild,out head)&&head.Action==d.Action;
+    private static bool Rc3Owner(HostDrive d,Vector3 root)=>OwnerStatus(d,root)==Rc3Metric.OwnerAccepted;
+    private static ActiveDriveStatus ReadActive(HostDrive d,out ActiveDriveSample sample)
+        =>HostQueueCopyReader.ObserveActive(d.Actor,d.Action,_abortLayout,EngineLayout.HostDriveActionSequence,
+            EngineLayout.HostDriveActionRemaining,EngineLayout.HostDriveActionRebuild,out sample);
 
     private static Rc3StepScope? CaptureRc3Step(HostDrive d,nint actor,Vector3 root)
     {
+        if(!_rc3Ready)return null;
+        Rc3Count(Rc3Metric.HostUpdate);
+        static Rc3StepScope? Reject(Rc3Metric why,bool path=false)
+        {
+            Rc3Count(why);
+            Rc3Count(path?Rc3Metric.PathMiss:Rc3Metric.OwnerOrQueueMiss);
+            return null;
+        }
         try
         {
-            if(!_rc3Ready)return null;
-            Rc3Count(Rc3Metric.HostUpdate);
-            if(d.Actor!=actor||!Rc3Owner(d,root)||!Rc3Head(d,out var head))
-            {Rc3Count(Rc3Metric.OwnerOrQueueMiss);return null;}
+            long mutation=Interlocked.Read(ref _releaseHostMutation);
+            var owner=d.Actor!=actor?Rc3Metric.OwnerActor:OwnerStatus(d,root);
+            if(owner!=Rc3Metric.OwnerAccepted)return Reject(owner);
+            Rc3Count(owner);
+            var status=ReadActive(d,out var sample);
+            if(status!=ActiveDriveStatus.Observed)return Reject(status switch
+            {
+                ActiveDriveStatus.ReadFailed=>Rc3Metric.ActiveReadFailed,
+                ActiveDriveStatus.Missing=>Rc3Metric.ActiveMissing,
+                ActiveDriveStatus.Different=>Rc3Metric.ActiveDifferent,
+                ActiveDriveStatus.WrongType=>Rc3Metric.ActiveWrongType,
+                ActiveDriveStatus.BadSequence=>Rc3Metric.ActiveBadSequence,
+                ActiveDriveStatus.BadRemaining=>Rc3Metric.ActiveBadRemaining,
+                ActiveDriveStatus.Rebuilding=>Rc3Metric.ActiveRebuilding,
+                ActiveDriveStatus.Changed=>Rc3Metric.ActiveChanged,
+                _=>Rc3Metric.ActiveInvalid
+            });
             var path=new CNWSCreature(actor).DrivePath;
-            if(path.IsNull||path.WaypointComponents!=2||path.Waypoints==0||path.Sequence!=head.Sequence)
-            {Rc3Count(Rc3Metric.PathMiss);return null;}
+            if(path.IsNull)return Reject(Rc3Metric.PathMissing,true);
+            if(path.WaypointComponents!=2)return Reject(Rc3Metric.PathShape,true);
+            if(path.Waypoints==0)return Reject(Rc3Metric.PathEmpty,true);
+            if(path.Sequence!=sample.Sequence)return Reject(Rc3Metric.PathSequence,true);
+            var scope=new Rc3StepScope(d,root,path.Ptr,path.Waypoints,sample,mutation);
+            if(!Rc3Current(scope))return Reject(Rc3Metric.ScopeChanged);
             Rc3Count(Rc3Metric.StepScope);
-            return new(d,root,path.Ptr,path.Waypoints,head,Interlocked.Read(ref _releaseHostMutation));
+            return scope;
         }
-        catch(Exception){return null;}
+        catch(Exception){Rc3Count(Rc3Metric.CaptureFault);Rc3Count(Rc3Metric.Fault);return null;}
     }
 
     private static bool Rc3Current(Rc3StepScope s)
     {
         var d=s.Drive;
         if(s.Mutation!=Interlocked.Read(ref _releaseHostMutation)||!Rc3Owner(d,s.Root)||
-            !Rc3Head(d,out var head)||head!=s.Head)return false;
+            ReadActive(d,out var sample)!=ActiveDriveStatus.Observed||sample!=s.Sample)return false;
         var path=new CNWSCreature(d.Actor).DrivePath;
         return !path.IsNull&&path.Ptr==s.Path&&path.Waypoints==s.Points&&
-            path.WaypointComponents==2&&path.Sequence==s.Head.Sequence;
+            path.WaypointComponents==2&&path.Sequence==s.Sample.Sequence&&
+            s.Mutation==Interlocked.Read(ref _releaseHostMutation);
     }
 
     // Native XY tile traversal is independent of the original path query.
@@ -164,7 +199,11 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         // Verified ordinary DriveUpdateLocation call shape: flags 1,0,null,0.
         // Consume the first eligible call; recursive native work sees no scope.
         bool candidate=s!=null&&!s.Seen&&s.Drive.Area==area&&s.Path==path&&a==1&&b==0&&blocker==null&&c==0;
-        if(s!=null)s.Seen=true;
+        if(s!=null&&!s.Seen)
+        {
+            s.Seen=true;
+            if(!candidate)Rc3Count(Rc3Metric.LineShapeMiss);
+        }
         _rc3Step=null;
         int native;
         try{native=_rc3Line(area,x,y,endX,endY,path,a,b,blocker,c);}
@@ -195,6 +234,16 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             // Equal thread IDs alone do not attest a live client/server interval.
             if(!Rc3HostSchedule(local.Schedule)){Rc3Count(Rc3Metric.ScheduleMiss);return native;}
             Rc3Count(Rc3Metric.ScheduledLine);
+            if(!Rc3EnforcementQualified)
+            {
+                Rc3Count(Rc3Metric.ShadowLine);
+                if(window==null)Rc3Count(Rc3Metric.ShadowNoWindow);
+                else if(window.Receipt.Root!=s.Root)Rc3Count(Rc3Metric.ShadowRootMismatch);
+                else if(window.Receipt.Facing!=facing)Rc3Count(Rc3Metric.ShadowFacingMismatch);
+                else if(copied)Rc3Count(Rc3Metric.ShadowContact);
+                else Rc3Count(Rc3Metric.ShadowUnmatched);
+                return native;
+            }
             bool liveHost=false;
             Rc3LiveTileProof proof=default;
             if(!ReleaseWallGuard.TryRc3Contact(local.ActorId,local.Id,local.ControllerEpoch,local.Schedule,s.Root,facing,delta,
@@ -269,7 +318,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     // cross-thread DB access, trial movement, path-count change or rewind.
     internal static bool TryReconcileRc3Prediction(nint actor,nint area,Vector3 desired)
     {
-        if(!_rc3Ready||Rc3ClientSchedule<=0||!_rc3Prediction.Valid||!_releasePrediction.Valid)return false;
+        if(!Rc3EnforcementQualified||!_rc3Ready||Rc3ClientSchedule<=0||!_rc3Prediction.Valid||!_releasePrediction.Valid)return false;
         var l=Volatile.Read(ref _area);var v=Volatile.Read(ref _rc3Completion);
         var state=ReleaseWallGuard.Rc3Read();
         bool invoked=false;

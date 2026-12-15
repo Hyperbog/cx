@@ -11,12 +11,14 @@ internal static class HostQueueCopyFixture
         internal readonly Dictionary<ulong,byte> Bytes=new();
         internal readonly Dictionary<(HostQueueCopyKind,ulong),HostLifetimeId> Ids=new();
         internal HostQueueCopyStamp Stamp;
-        internal int Reads,FailAt,ChangeAt,HeaderChangeAt;
+        internal int Reads,FailAt,ChangeAt,HeaderChangeAt,ClearAt,SequenceAt;
         public bool TryStamp(out HostQueueCopyStamp stamp){stamp=Stamp;return true;}
         public bool TryIdentity(HostQueueCopyKind kind,ulong address,out HostLifetimeId id)=>Ids.TryGetValue((kind,address),out id);
         public bool TryCopy(ulong address,Span<byte> destination)
         {
             Reads++;
+            if(Reads==ClearAt)Put(0x10240,0);
+            if(Reads==SequenceAt)Put(0x15050,2,4);
             if(Reads==ChangeAt)Stamp=Stamp with { Mutation=Stamp.Mutation+1 };
             if(Reads==HeaderChangeAt)Put(0x10000+0x240,0x15000);
             if(Reads==FailAt)return false;
@@ -71,6 +73,37 @@ internal static class HostQueueCopyFixture
         Reset();m.Stamp=m.Stamp with { Thread=6 };Reject("foreign thread");
         Reset();m.Stamp=m.Stamp with { Owner=ulong.MaxValue-7 };Reject("invalid address");
         Reset();Expect(HostQueueCopyReader.Capture(m,layout with { Count=0 },out _,out _)==HostQueueCopyStatus.Layout,"overlap layout");
+        void Executing()
+        {
+            Reset();
+            m.Put(0x10240,0x15000);
+            for(ulong offset=4;offset<0x6c;offset+=4)m.Put(0x15000+offset,0,4);
+            m.Put(0x15050,255,4);
+            m.Put(0x15060,1,4);
+        }
+        void Observe(ActiveDriveStatus expected,string why,ulong argument=0x15000)
+        {
+            var status=HostQueueCopyReader.ObserveActive(m,0x10000,argument,layout,out var sample);
+            Expect(status==expected&&sample==(status==ActiveDriveStatus.Observed?
+                new ActiveDriveSample(255,1):default),why);
+        }
+        Executing();Observe(ActiveDriveStatus.Observed,"unrelated pending drive");
+        m.Put(0x10100,0);Observe(ActiveDriveStatus.Observed,"no queue read");
+        Executing();m.Put(0x11000,0);m.Put(0x11008,0);m.Put(0x11010,0,4);
+        Observe(ActiveDriveStatus.Observed,"last queued action detached");
+        Executing();Observe(ActiveDriveStatus.Different,"pending argument rejected",0x13000);
+        Expect(m.Reads==1,"do not inspect mismatched payload");
+        Executing();m.Put(0x10240,0);Observe(ActiveDriveStatus.Missing,"active cleared");
+        Executing();m.Put(0x15000,1,4);Observe(ActiveDriveStatus.WrongType,"not drive");
+        Executing();m.Put(0x15050,256,4);Observe(ActiveDriveStatus.BadSequence,"invalid wire sequence");
+        Executing();m.Put(0x15060,uint.MaxValue,4);Observe(ActiveDriveStatus.BadRemaining,"negative count");
+        Executing();m.Put(0x15068,1,4);Observe(ActiveDriveStatus.Rebuilding,"rebuild still pending");
+        Executing();m.ClearAt=5;Observe(ActiveDriveStatus.Changed,"clear after second copy");
+        Executing();m.SequenceAt=4;Observe(ActiveDriveStatus.Changed,"changed fields");
+        for(int read=1;read<=5;read++)
+        {
+            Executing();m.FailAt=read;Observe(ActiveDriveStatus.ReadFailed,"partial copy");
+        }
         Console.WriteLine($"EFP_HOST_QUEUE_COPY_PASS ({n} assertions, injected bytes only, no native authority)");
     }
 }

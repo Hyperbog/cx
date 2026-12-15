@@ -24,18 +24,24 @@ internal readonly record struct HostQueueCopyStamp(HostQueueKey Key,int Thread,u
 // Source owns actual lifetime, thread and writer guarantees. TryCopy must
 // fill the entire destination or return false; identities are supplied by
 // a separate generation producer, never synthesized from address equality.
-internal interface IHostQueueCopySource
+internal interface IHostFieldSource
+{
+    bool TryCopy(ulong address,Span<byte> destination);
+}
+internal interface IHostQueueCopySource : IHostFieldSource
 {
     bool TryStamp(out HostQueueCopyStamp stamp);
-    bool TryCopy(ulong address,Span<byte> destination);
     bool TryIdentity(HostQueueCopyKind kind,ulong address,out HostLifetimeId id);
 }
 internal enum HostQueueCopyStatus { Unavailable,Observed,Layout,Scope,Read,Inventory,Changed,Fault }
 
+internal enum ActiveDriveStatus { Invalid, ReadFailed, Missing, Different, WrongType, BadSequence, BadRemaining, Rebuilding, Changed, Observed }
+internal readonly record struct ActiveDriveSample(int Sequence,int Remaining);
+
 internal static class HostQueueCopyReader
 {
     private static bool Address(ulong a)=>a>=0x10000&&a<=0x00007fffffffffffUL&&(a&7)==0;
-    private static bool Read(IHostQueueCopySource source,ulong address,int offset,Span<byte> data)
+    private static bool Read(IHostFieldSource source,ulong address,int offset,Span<byte> data)
         =>Address(address)&&offset>=0&&address<=0x00007fffffffffffUL-(ulong)offset-(ulong)(data.Length-1)&&
             source.TryCopy(address+(ulong)offset,data);
     private static bool Ptr(IHostQueueCopySource s,ulong a,int off,out ulong value)
@@ -113,6 +119,61 @@ internal static class HostQueueCopyReader
             read!=(nuint)sizeof(T))return false;
         value=copy;return true;
     }
+    private sealed unsafe class CurrentProcess : IHostFieldSource
+    {
+        internal static readonly CurrentProcess Instance=new();
+        public bool TryCopy(ulong address,Span<byte> destination)
+        {
+            fixed(byte* p=destination)
+                return ReadProcessMemory((nint)(-1),(nint)address,p,(nuint)destination.Length,out var n)!=0&&
+                    n==(nuint)destination.Length;
+        }
+    }
+
+    // 8193.37-17 RunActions removes the wrapper before dispatch. Only the
+    // synchronous AI argument and active field participate here. No pointer
+    // escapes, and repeat reads cannot certify allocation lifetime or ABA.
+    internal static ActiveDriveStatus ObserveActive(nint actor,nint argument,HostQueueCopyLayout layout,
+        int sequence,int remaining,int rebuild,out ActiveDriveSample sample)
+    {
+        sample=default;
+        if(!OperatingSystem.IsWindows()||IntPtr.Size!=8||sequence!=0x50||remaining!=0x60||rebuild!=0x68)
+            return ActiveDriveStatus.Invalid;
+        return ObserveActive(CurrentProcess.Instance,(ulong)actor,(ulong)argument,layout,out sample);
+    }
+
+    internal static ActiveDriveStatus ObserveActive(IHostFieldSource source,ulong actor,ulong argument,
+        HostQueueCopyLayout layout,out ActiveDriveSample sample)
+    {
+        sample=default;
+        if(!layout.Valid||layout.Active!=0x240||layout.Type!=0||!Address(actor)||!Address(argument)||
+            actor==argument)return ActiveDriveStatus.Invalid;
+        Span<byte> pointer=stackalloc byte[8];
+        Span<byte> fields=stackalloc byte[0x6c];
+        ActiveDriveSample first=default;
+        for(int pass=0;pass<2;pass++)
+        {
+            if(!Read(source,actor,layout.Active,pointer))return ActiveDriveStatus.ReadFailed;
+            ulong active=BinaryPrimitives.ReadUInt64LittleEndian(pointer);
+            if(active!=argument)return pass!=0?ActiveDriveStatus.Changed:
+                active==0?ActiveDriveStatus.Missing:ActiveDriveStatus.Different;
+            if(!Read(source,argument,0,fields))return ActiveDriveStatus.ReadFailed;
+            if(BinaryPrimitives.ReadInt32LittleEndian(fields)!=0x33)return ActiveDriveStatus.WrongType;
+            int seq=BinaryPrimitives.ReadInt32LittleEndian(fields[0x50..]);
+            int count=BinaryPrimitives.ReadInt32LittleEndian(fields[0x60..]);
+            if((uint)seq>255)return ActiveDriveStatus.BadSequence;
+            if(count<0)return ActiveDriveStatus.BadRemaining;
+            if(BinaryPrimitives.ReadInt32LittleEndian(fields[0x68..])!=0)return ActiveDriveStatus.Rebuilding;
+            var current=new ActiveDriveSample(seq,count);
+            if(pass!=0&&current!=first)return ActiveDriveStatus.Changed;
+            first=current;
+        }
+        if(!Read(source,actor,layout.Active,pointer))return ActiveDriveStatus.ReadFailed;
+        if(BinaryPrimitives.ReadUInt64LittleEndian(pointer)!=argument)return ActiveDriveStatus.Changed;
+        sample=first;
+        return ActiveDriveStatus.Observed;
+    }
+
     internal static bool TryAbortHead(nint actor,HostQueueCopyLayout l,int sequence,int remaining,int rebuild,
         out ReleaseAbortHead head)
     {

@@ -52,7 +52,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         try
         {
             var local=_receiveClient;
-            if(_queueReady&&observed&&local!=null&&local.Input.Active&&heading==2&&_receive.Calls==1&&
+            if(_queueReady&&observed&&local!=null&&local.Input.Active&&count==2&&_receive.Calls==1&&
                 Volatile.Read(ref _queueAttempts)<8&&Interlocked.Increment(ref _queueAttempts)<=8)
             {call=new(actor,receive,epoch,local);_queueCall=call;}
         }

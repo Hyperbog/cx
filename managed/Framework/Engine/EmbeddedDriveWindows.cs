@@ -149,6 +149,10 @@ internal static unsafe class EmbeddedDriveWindows
         Rc3FloorHeight = null;
         if(!OperatingSystem.IsWindows()||ClientBuilds.Current?.Name!="8193.37-17"||
             DriveUpdate!=EngineLayout.ImageBase+0x3d4750)return false;
+        if(Verified(log,"RC3 RunActions",0x4ac010,0x13b0,
+            "c0cfc0570248fad53b768aa36864aec73ec8397413345b796c3a5ae5e50d2751")==0||
+            Verified(log,"RC3 RemoveHead",0x1692a0,0x8c,
+            "2e0146785a58f4d9a7a7ff71a4e89fa05fd4aca5362450bda6d2005050e72741")==0)return false;
         nint entry=Verified(log,"RC3 host NoCreaturesOnLine",0x36ec90,0x787,
             "d4fe1d7eb43d060a105f82291c3f26ac8226b26311906248a9767a04dc1f00b6");
         nint table=EngineLayout.ImageBase+Rc3HostAreaVtableRva;
