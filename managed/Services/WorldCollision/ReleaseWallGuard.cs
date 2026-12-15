@@ -376,10 +376,10 @@ internal static class ReleaseWallGuard
 
     // The relief proof used every supplied face, not only its bracket.
     // Revalidate the complete *sampled* inventory on the owning thread.
-    private static bool CurrentOverlapFaces(Candidate candidate)
+    private static bool CurrentSampleFaces(Candidate candidate)
     {
         var s=_sample;
-        if(s==null||!candidate.Bracket.ReliefWitness.HasValue||candidate.Desired!=s.Root||!Current(candidate))return false;
+        if(s==null||candidate.Desired!=s.Root||!Current(candidate))return false;
         for(int i=0;i<s.Rows.Length;i++)if(!FaceCurrent(s,i)||
             !JumpTerrainRules.TryWalkable(s.Rows[i].Surface,out bool walkable)||walkable)return false;
         return Current(candidate)&&ReferenceEquals(_sample,s);
@@ -387,13 +387,31 @@ internal static class ReleaseWallGuard
     internal static bool CurrentRc3ClientOverlap(Candidate candidate,long schedule)
     {
         try{return EmbeddedHostDriveTrace.Rc3WindowEnabled&&schedule>0&&
-            EmbeddedHostDriveTrace.Rc3ClientSchedule==schedule&&CurrentOverlapFaces(candidate)&&
+            EmbeddedHostDriveTrace.Rc3ClientSchedule==schedule&&candidate.Bracket.ReliefWitness.HasValue&&CurrentSampleFaces(candidate)&&
             EmbeddedHostDriveTrace.Rc3ClientSchedule==schedule;}
         catch(Exception){return false;}
     }
     internal static bool CurrentRc3OverlapInventory(Candidate candidate,long epoch,long schedule)
-        =>CurrentRc3LiveCandidate(candidate,epoch,schedule)&&CurrentOverlapFaces(candidate)&&
+        =>candidate.Bracket.ReliefWitness.HasValue&&CurrentRc3LiveCandidate(candidate,epoch,schedule)&&CurrentSampleFaces(candidate)&&
             CurrentRc3LiveCandidate(candidate,epoch,schedule);
+
+    internal static bool CurrentRc3Slide(Candidate candidate,long schedule)
+    {
+        try{return EmbeddedHostDriveTrace.Rc3SlideReady&&schedule>0&&
+            EmbeddedHostDriveTrace.Rc3ClientSchedule==schedule&&!candidate.Bracket.ReliefWitness.HasValue&&
+            CurrentSampleFaces(candidate)&&EmbeddedHostDriveTrace.Rc3ClientSchedule==schedule;}
+        catch(Exception){return false;}
+    }
+    internal static bool TryRc3Slide(Candidate candidate,Vector3 root,Vector2 right,Vector2 wireRight,
+        float f,float s,float distance,out GroundInputChoice choice,out Vector2 direction)
+    {
+        choice=default;direction=default;
+        var sample=_sample;long schedule=EmbeddedHostDriveTrace.Rc3ClientSchedule;
+        return sample!=null&&sample.Root==root&&CurrentRc3Slide(candidate,schedule)&&
+            Rc3SlidePolicy.TrySelect(sample.Boxes,sample.Faces,sample.Eye,sample.ClearEye,root,
+                right,wireRight,f,s,distance,candidate.Height,candidate.Bracket,out choice,out direction)&&
+            CurrentRc3Slide(candidate,schedule);
+    }
 
     // Only called after the owning host adapter attests the native bracket.
     internal static bool PublishRc3LiveCandidate(Candidate candidate,long epoch,long schedule,long input,

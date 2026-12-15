@@ -342,6 +342,21 @@ internal static class GroundInputFixture
             "RC3C.2 inward input enters existing stop pipeline");
         Expect(recoveryInput.Select(1,0,Vector2.UnitX,101,recoveryWall)==new GroundInputChoice(1,0,GroundInputKind.Requested),
             "RC3C.2 fresh requested retreat is not latched by inward stop");
+        var diagonalWish=Vector2.Normalize(new Vector2(1,-1));
+        Expect(ReleaseWallPolicy.TryFind(new[]{incidentBox},new[]{incidentFace},incidentRoot,incidentRoot,
+            diagonalWish,.1f,2,out var slideBracket),"RC3D original finite diagonal impact");
+        Expect(Rc3SlidePolicy.TrySelect(new[]{incidentBox},new[]{incidentFace},null,null,incidentRoot,
+            Vector2.UnitX,Vector2.UnitX,-1,1,.1f,2,slideBracket,out var contactSlide,out var tangentDirection)&&
+            contactSlide==new GroundInputChoice(0,1,GroundInputKind.ContactTangent)&&tangentDirection==Vector2.UnitX,
+            "RC3D supported requested tangent selected");
+        Expect(!Rc3SlidePolicy.TrySelect(new[]{penetrated},new[]{incidentFace},null,null,incidentRoot,
+            Vector2.UnitX,Vector2.UnitX,-1,1,.1f,2,slideBracket,out _,out _),"RC3D initial overlap not a slide permit");
+        var skewRight=Vector2.Normalize(new Vector2(1,-.2f));
+        Expect(!Rc3SlidePolicy.TrySelect(new[]{incidentBox},new[]{incidentFace},null,null,incidentRoot,
+            Vector2.UnitX,skewRight,-1,1,.1f,2,slideBracket,out _,out _),"RC3D direction into wall rejected");
+        var sideWall=new MotionTriangle(new(141.70f,43,4.2f),new(141.70f,46,4.2f),new(141.70f,43,7.2f));
+        Expect(!Rc3SlidePolicy.TrySelect(new[]{incidentBox},new[]{incidentFace,sideWall},null,null,incidentRoot,
+            Vector2.UnitX,Vector2.UnitX,-1,1,.1f,2,slideBracket,out _,out _),"RC3D new contact along tangent rejected");
         var tooManyBoxes=new SampleBodyBox[ReleaseWallPolicy.MaxBoxes+1];
         Expect(!ReleaseWallPolicy.TryFind(tooManyBoxes,new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,out _),
             "bounded positive query");

@@ -150,15 +150,31 @@ public sealed unsafe class CameraDriveService : IExtenderService
             GroundInputPolicy.OwnsDrain(stop,_m11StopAt,Environment.TickCount64);
     }
 
-    private readonly record struct M11InputProbe(IntPtr Creature,Vector3 Right):GroundInputPolicy.IProbe
+    private record struct M11InputProbe(IntPtr Creature,Vector3 Right):GroundInputPolicy.IProbe
     {
+#if CX_CAMERA_MOTION_REVIEW
+        private ReleaseWallGuard.Candidate? _wall;
+        public bool TryContactSlide(float f,float s,out GroundInputChoice choice)
+        {
+            choice=default;
+            if(_wall is not { } wall)return false;
+            int tenths=Tenths(Heading(Right.X,Right.Y,1,0));
+            (float sn,float cs)=MathF.SinCos(tenths*.1f*Deg);
+            return StepGuardService.TryRc3SlideInput(Creature,new Vector2(Right.X,Right.Y),
+                new Vector2(sn,-cs),f,s,wall,out choice);
+        }
+#endif
         public GroundProbe Probe(float f,float s)
         {
             Vector2 wish=new(Right.X*s-Right.Y*f,Right.Y*s+Right.X*f);
             float len=wish.LengthSquared();
             if(!float.IsFinite(len)||len<.000001f)return GroundProbe.Unknown;
             wish=Vector2.Normalize(wish);
+#if CX_CAMERA_MOTION_REVIEW
+            var verdict=StepGuardService.M11ProbeInput(Creature,wish,out _wall);
+#else
             var verdict=StepGuardService.M11ProbeInput(Creature,wish);
+#endif
 #if CX_CLEARANCE_PREVIEW && !CX_EMBEDDED_HOST_TRACE
             if(verdict==GroundProbe.Clear&&StepGuardService.PreviewBlocks(Creature,wish))return GroundProbe.Blocked;
 #endif
@@ -168,7 +184,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
     private static GroundInputChoice M11Filter(IntPtr creature, Vector3 right, ref float f, ref float s)
     {
         var choice=_m11Continuity.Select(f,s,new Vector2(right.X,right.Y),Environment.TickCount64,new M11InputProbe(creature,right));
-        if(choice.Kind==GroundInputKind.Axis)_m11Slides++;
+        if(choice.Kind is GroundInputKind.Axis or GroundInputKind.ContactTangent)_m11Slides++;
         f=choice.Forward;s=choice.Side;return choice;
     }
 

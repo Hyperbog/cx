@@ -27,6 +27,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     [ThreadStatic] private static Rc3PredictionStamp _rc3Prediction;
     private static Rc3RefusalReceipt? _rc3Completion;
     internal static bool Rc3WindowEnabled=>_rc3Ready;
+    internal static bool Rc3SlideReady=>_rc3Ready&&WallGuardReady&&Rc3ClientSchedule>0&&SinglePlayer();
     internal static void PublishRc3ClientWindow()
     {
         if(!_rc3Ready)return;

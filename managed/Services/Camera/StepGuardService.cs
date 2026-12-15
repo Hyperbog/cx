@@ -130,8 +130,17 @@ public sealed unsafe class StepGuardService : IExtenderService
     // Native preflight of the exact input heading, not a rendered sphere
     // or a different clear tangent. Unsupported observations pass input
     // through; they cannot manufacture a stop or a new movement permit.
+#if CX_CAMERA_MOTION_REVIEW
     internal static GroundProbe M11ProbeInput(IntPtr creature,Vector2 direction)
+        =>M11ProbeInput(creature,direction,out _);
+    internal static GroundProbe M11ProbeInput(IntPtr creature,Vector2 direction,out ReleaseWallGuard.Candidate? proof)
+#else
+    internal static GroundProbe M11ProbeInput(IntPtr creature,Vector2 direction)
+#endif
     {
+#if CX_CAMERA_MOTION_REVIEW
+        proof=null;
+#endif
         if(!_probeOk||creature==IntPtr.Zero||CameraService.PlayerCreature()!=creature||
             JumpPositionService.AirborneFor(creature))return GroundProbe.Unknown;
         var c=new CNWCCreature(creature);var actor=new CNWCObject(creature);
@@ -205,6 +214,7 @@ public sealed unsafe class StepGuardService : IExtenderService
             if(corroborated)
             {
                 ReleaseWallGuard.NoteStop(wall);
+                if(!wall.Bracket.ReliefWitness.HasValue)proof=wall;
                 verdict=GroundProbe.Blocked;
             }
         }
@@ -214,6 +224,50 @@ public sealed unsafe class StepGuardService : IExtenderService
 #endif
         return verdict;
     }
+
+#if CX_CAMERA_MOTION_REVIEW
+    // Select one already-held key component; never install a new path.
+    internal static bool TryRc3SlideInput(nint player,Vector2 right,Vector2 wireRight,float f,float s,
+        ReleaseWallGuard.Candidate wall,out GroundInputChoice choice)
+    {
+        choice=default;
+        if(!EmbeddedHostDriveTrace.Rc3SlideReady||!_probeOk||player==0||
+            CameraService.PlayerCreature()!=player||JumpPositionService.AirborneFor(player))return false;
+        try
+        {
+            var actor=new CNWCObject(player);var c=new CNWCCreature(player);
+            nint module=CameraService.Module();
+            var area=module==0?default:new CNWCModule(module).CurrentArea;
+            var path=c.Pathfind;Vector3 root=actor.Position,facing=actor.Orientation;
+            if(area.IsNull||path.IsNull||actor.AreaPtr!=area.Ptr||root!=c.DesiredPos||
+                c.PathFromServer!=0||c.CorrectionMs!=0)return false;
+            uint id=actor.Id,aid=area.Id;
+            float radius=path.SpaceArgs[0],height=path.SpaceArgs[1];
+            if(!float.IsFinite(radius)||radius<0||height!=wall.Height)return false;
+            long schedule=EmbeddedHostDriveTrace.Rc3ClientSchedule;
+            float distance=MathF.Min(.25f,WalkProbeDistance(Gait.Rate(actor.Animation,c),c.SpecialWalk,actor.StepMs));
+            bool Live()=>EmbeddedHostDriveTrace.Rc3SlideReady&&EmbeddedHostDriveTrace.Rc3ClientSchedule==schedule&&
+                CameraService.PlayerCreature()==player&&CameraService.Module()==module&&
+                new CNWCModule(module).CurrentArea.Ptr==area.Ptr&&actor.Id==id&&area.Id==aid&&actor.AreaPtr==area.Ptr&&
+                actor.Position==root&&actor.Orientation==facing&&c.DesiredPos==root&&c.PathFromServer==0&&c.CorrectionMs==0&&
+                !JumpPositionService.AirborneFor(player)&&c.Pathfind.Ptr==path.Ptr&&
+                path.SpaceArgs[0]==radius&&path.SpaceArgs[1]==height&&
+                distance==MathF.Min(.25f,WalkProbeDistance(Gait.Rate(actor.Animation,c),c.SpecialWalk,actor.StepMs))&&
+                ReleaseWallGuard.CurrentRc3Slide(wall,schedule);
+            if(!Live()||!ReleaseWallGuard.TryRc3Slide(wall,root,right,wireRight,f,s,distance,
+                out var selected,out var direction)||!Live())return false;
+            EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.SlideCandidate);
+            float length=MathF.Max(M11ProbeDistance,distance);
+            if(TestStep(area,player,root,root+new Vector3(direction*length,0),radius,height,M11CheckCreatures)!=1||
+                !Live())return false;
+            if(length!=M11ProbeDistance&&
+                (TestStep(area,player,root,root+new Vector3(direction*M11ProbeDistance,0),radius,height,M11CheckCreatures)!=1||
+                !Live()))return false;
+            choice=selected;EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.SlideSelected);return true;
+        }
+        catch(Exception){return false;}
+    }
+#endif
 
     private readonly record struct GroundSweep(IntPtr Creature, CNWCArea Area,
                                                CPathfindInformation Path, Vector3 Start,

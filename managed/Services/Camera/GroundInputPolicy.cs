@@ -4,7 +4,7 @@ using System.Numerics;
 namespace CX.Services.Camera;
 
 internal enum GroundProbe { Unknown,Clear,Blocked }
-internal enum GroundInputKind { NativeFallback,Requested,Axis,Stopped }
+internal enum GroundInputKind { NativeFallback,Requested,Axis,Stopped,ContactTangent }
 internal readonly record struct GroundInputChoice(float Forward,float Side,GroundInputKind Kind);
 
 // Continuity never caches a clearance verdict. A retained axis must pass
@@ -49,7 +49,12 @@ internal struct GroundInputContinuity
 // animation write, packet acknowledgement or path lifetime assertion.
 internal static class GroundInputPolicy
 {
-    internal interface IProbe { GroundProbe Probe(float forward,float side); }
+    internal interface IProbe
+    {
+        GroundProbe Probe(float forward,float side);
+        bool TryContactSlide(float forward,float side,out GroundInputChoice choice)
+        {choice=default;return false;}
+    }
     // All three values belong to the INTERNAL client domain. The outer
     // wrapper is resolved separately by the native adapter.
     internal static bool DriveContextMatches(nint callbackInternal,nint capturedInternal,nint currentInternal)
@@ -74,6 +79,10 @@ internal static class GroundInputPolicy
         if(full!=GroundProbe.Blocked)return fallback;
         if(f!=0&&s!=0)
         {
+            // Only an already requested component can be emitted by the
+            // existing digital first-person drive transport.
+            if(probe.TryContactSlide(f,s,out var tangent)&&tangent.Kind==GroundInputKind.ContactTangent&&
+                ((tangent.Forward==f&&tangent.Side==0)||(tangent.Forward==0&&tangent.Side==s)))return tangent;
             var forward=probe.Probe(f,0);
             if(forward==GroundProbe.Clear)return new(f,0,GroundInputKind.Axis);
             var side=probe.Probe(0,s);
