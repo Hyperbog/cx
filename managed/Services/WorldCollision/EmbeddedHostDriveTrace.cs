@@ -257,6 +257,9 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         var obj = new CNWSObject(actor);
         Vector3 start = obj.Position;
 #if CX_CAMERA_MOTION_REVIEW
+        // Every ordinary update needs its own nested veto and readback.
+        // A second update cannot inherit an earlier refusal in the same AI action.
+        _rc3Veto=null;
         if(TryRefuseReleaseStop(scope,actor,start))return EmbeddedDriveWindows.DriveRefused;
 #endif
 #if CX_EMBEDDED_HOST_CLEARANCE
@@ -312,8 +315,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         }
         Vector3 end = obj.Position;
 #if CX_CAMERA_MOTION_REVIEW
-        if(_rc3Veto is { } veto&&veto.HostCall==scope.Sequence&&
-            (result!=EmbeddedDriveWindows.DriveRefused||start!=end))_rc3Veto=null;
+        if(_rc3Veto is { } veto)
+            _rc3Veto=veto.ConfirmUpdate(scope.Sequence,result,EmbeddedDriveWindows.DriveRefused,start,end);
 #endif
 #if CX_CONTACT_CAPTURE && CX_CAMERA_MOTION_REVIEW
         // Include zero-displacement returns. Do not dereference the old path

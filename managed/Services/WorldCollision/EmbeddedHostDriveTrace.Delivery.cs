@@ -48,6 +48,8 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         // Global conservative revocation, including same-ID assignments.
         // No pointer retained or dereferenced after native mutation.
         Interlocked.Increment(ref _controllerChanges);
+        ReleaseWallGuard.RevokeRc3Window();
+        Volatile.Write(ref _rc3Completion,null);
         long begin=Interlocked.Increment(ref _controllerEpoch);
         Volatile.Write(ref _wire,null);
         try{_setPlayer(player,obj);}

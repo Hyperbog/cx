@@ -385,8 +385,8 @@ public sealed unsafe class StepGuardService : IExtenderService
         LocalRedirect redirect;
         bool redirected;
 #if CX_CAMERA_MOTION_REVIEW
-        if(localGround)EmbeddedHostDriveTrace.ObserveRc3Prediction(cre,area.Ptr);
-        if(localGround&&EmbeddedHostDriveTrace.TryCancelReleasePrediction(cre,area.Ptr,before))
+        if(localGround&&(EmbeddedHostDriveTrace.TryReconcileRc3Prediction(cre,area.Ptr,before)||
+            EmbeddedHostDriveTrace.TryCancelReleasePrediction(cre,area.Ptr,before)))
         {redirect=default;redirected=true;}
         else
 #endif

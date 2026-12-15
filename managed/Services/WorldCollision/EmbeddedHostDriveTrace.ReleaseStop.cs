@@ -50,6 +50,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         if(!_releaseStopReady)return;
         Interlocked.Increment(ref _releaseHostMutation);
         Volatile.Write(ref _releaseCompletion,null);
+        Volatile.Write(ref _rc3Completion,null);
         _releaseAbort=default;
     }
     private static bool CurrentStop(ClientArea? local,long token,long epoch,long now)=>

@@ -57,10 +57,14 @@ internal readonly record struct Rc3PredictionStamp(long Input,long Epoch,long Wa
         (Count==1||FiniteWallFace.Finite(Second));
 }
 internal sealed record Rc3RefusalReceipt(long Input,long Epoch,long Mutation,long HostCall,long Tick,
-    uint Actor,uint Area,Vector3 Root,Vector2 Delta,Rc3ContactWindow Contact)
+    uint Actor,uint Area,Vector3 Root,Vector2 Delta,Rc3ContactWindow Contact,bool UpdateConfirmed=false)
 {
+    // The nested native line veto is not itself an update completion.
+    internal Rc3RefusalReceipt? ConfirmUpdate(long call,uint result,uint refusal,Vector3 start,Vector3 end)
+        =>!UpdateConfirmed&&HostCall==call&&result==refusal&&refusal==3&&Root==start&&start==end?
+            this with {UpdateConfirmed=true}:null;
     internal bool Matches(in Rc3PredictionStamp recorded,in Rc3PredictionStamp live,long mutation,long now)
-        =>recorded.Valid&&recorded==live&&Input==live.Input&&Epoch==live.Epoch&&Mutation==mutation&&
+        =>UpdateConfirmed&&recorded.Valid&&recorded==live&&Input==live.Input&&Epoch==live.Epoch&&Mutation==mutation&&
         HostCall>0&&now>=Tick&&unchecked((ulong)now-(ulong)Tick)<100&&Actor==live.Actor&&Area==live.Area&&
         Root==live.Root&&Contact.Matches(Actor,Area,Epoch,Input,now,Root,Contact.Receipt.Facing)&&
         Contact.Impact(Delta,true);
@@ -69,5 +73,12 @@ internal sealed record Rc3RefusalReceipt(long Input,long Epoch,long Mutation,lon
         Vector3 leg=live.First==Root&&live.Count==2?live.Second:live.First;
         return live.Valid&&leg.Z==Root.Z&&Contact.Impact(new(leg.X-Root.X,leg.Y-Root.Y),false);
     }
+    // A same-count install must not discard a distinct second leg (which
+    // might be a native-selected tangent). Limit to one endpoint or its
+    // duplicated/origin-prefixed representation; current proof is separate.
+    internal bool CanReconcile(in Rc3PredictionStamp live)
+        =>UpdateConfirmed&&live.Valid&&live.Root==Root&&live.First.Z==Root.Z&&
+            (live.Count==1||(live.Second.Z==Root.Z&&(live.First==Root||live.Second==live.First)))&&
+            PredictionConflicts(live);
 }
 #endif

@@ -18,7 +18,10 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static bool _rc3Ready;
     private static delegate* unmanaged<nint,float,float,float,float,nint,int,int,uint*,int,int> _rc3Line;
     [ThreadStatic] private static Rc3StepScope? _rc3Step;
-    private static int _rc3Refusals,_rc3CrossThreadCandidates,_rc3PredictionConflicts;
+    private static int _rc3Refusals,_rc3CrossThreadCandidates,_rc3PredictionConflicts,_rc3Reconciled;
+    internal static readonly Knob<bool> Rc3Reconcile=ReleaseMovementGroup.Toggle("hostreconcile",
+        "RC3 confirmed local prediction reconciliation",false,Tier.ChatOnly,Effect.Restart,
+        help:"Restricted same-count native installation after a current host collision refusal. Requires hostwall.");
     [ThreadStatic] private static Rc3RefusalReceipt? _rc3Veto;
     [ThreadStatic] private static Rc3PredictionStamp _rc3Prediction;
     private static Rc3RefusalReceipt? _rc3Completion;
@@ -157,7 +160,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static void CompleteRc3Refusal(HostDrive d,uint result,Vector3 root)
     {
         var v=_rc3Veto;
-        if(v==null||v.HostCall!=d.Sequence||result!=EmbeddedDriveWindows.DriveRefused||v.Root!=root)return;
+        if(v==null||!v.UpdateConfirmed||v.HostCall!=d.Sequence||result!=EmbeddedDriveWindows.DriveRefused||v.Root!=root)return;
         try
         {
             if(v.Mutation==Interlocked.Read(ref _releaseHostMutation)&&Rc3Owner(d,root)&&
@@ -171,25 +174,62 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
     private static Rc3PredictionStamp Rc3Stamp(ClientArea l,ReleaseLocalPrediction p,Vector3 root)
         =>new(l.Input.Serial,l.ControllerEpoch,p.Watch,p.Generation,l.ActorId,l.Id,root,p.First,p.Second,p.Count);
 
-    internal static void ObserveRc3Prediction(nint actor,nint area)
+    // Called only on the local walk owner before the native walk. No
+    // cross-thread DB access, trial movement, path-count change or rewind.
+    internal static bool TryReconcileRc3Prediction(nint actor,nint area,Vector3 desired)
     {
-        if(!_rc3Ready||!_rc3Prediction.Valid)return;
+        if(!_rc3Ready||!_rc3Prediction.Valid||!_releasePrediction.Valid)return false;
         var l=Volatile.Read(ref _area);var v=Volatile.Read(ref _rc3Completion);
+        var state=ReleaseWallGuard.Rc3Read();
+        bool invoked=false;
         try
         {
             if(l==null||v==null||!l.Input.Active||l.Thread!=Environment.CurrentManagedThreadId||
-                l.ControllerEpoch!=StableControllerEpoch()||actor==0||area==0||
+                l.ControllerEpoch!=StableControllerEpoch()||actor==0||area==0||!SinglePlayer()||
                 new CNWCObject(actor).Id!=l.ActorId||new CNWCArea(area).Id!=l.Id||
-                !ReadLocalPrediction(actor,area,CapturePathFence(actor,area),out var live)||
-                new CNWCCreature(actor).WaypointCursor!=live.Buffer)return;
-            var root=new CNWCObject(actor).Position;
-            if(new CNWCCreature(actor).DesiredPos!=root||!v.Matches(_rc3Prediction,Rc3Stamp(l,live,root),
-                Interlocked.Read(ref _releaseHostMutation),Environment.TickCount64)||
-                !ReferenceEquals(Volatile.Read(ref _area),l)||!ReferenceEquals(Volatile.Read(ref _rc3Completion),v))return;
-            if(v.PredictionConflicts(_rc3Prediction)&&Interlocked.Increment(ref _rc3PredictionConflicts)<=16)
-                _log?.Info($"[efp-rc3] confirmed_host_prediction_conflict host={v.HostCall} input={v.Input} generation={live.Generation} native_path_unchanged=true");
+                !CameraDriveService.M11KeyboardPath(actor,area,out bool stopped)||stopped)return false;
+            var obj=new CNWCObject(actor);var c=new CNWCCreature(actor);
+            Vector3 root=obj.Position;
+            var fence=CapturePathFence(actor,area);
+            if(fence.Mutation!=_rc3Prediction.Generation||fence.Busy||
+                !ReadLocalPrediction(actor,area,fence,out var live)||_releasePrediction!=live||
+                c.WaypointCursor!=live.Buffer||root!=desired||c.DesiredPos!=root||
+                !v.Matches(_rc3Prediction,Rc3Stamp(l,live,root),
+                    Interlocked.Read(ref _releaseHostMutation),Environment.TickCount64)||
+                !v.PredictionConflicts(_rc3Prediction))return false;
+            if(Interlocked.Increment(ref _rc3PredictionConflicts)<=16)
+                try{_log?.Info($"[efp-rc3] confirmed_host_prediction_conflict host={v.HostCall} input={v.Input} generation={live.Generation}");}catch(Exception){}
+            if(!Rc3Reconcile.Boot||!v.CanReconcile(_rc3Prediction)||
+                !ReferenceEquals(state.Window,v.Contact))return false;
+
+            // Historical host receipt is insufficient by itself. The source
+            // owner must independently revalidate the exact pose and face now.
+            bool Current()=>ReferenceEquals(Volatile.Read(ref _area),l)&&
+                ReferenceEquals(Volatile.Read(ref _rc3Completion),v)&&
+                ReleaseWallGuard.Rc3Current(state)&&
+                l.ControllerEpoch==StableControllerEpoch()&&
+                v.Mutation==Interlocked.Read(ref _releaseHostMutation)&&
+                CameraService.PlayerCreature()==actor&&obj.Id==l.ActorId&&obj.AreaPtr==area&&
+                new CNWCArea(area).Id==l.Id&&obj.Position==root&&c.DesiredPos==root&&
+                obj.Orientation==v.Contact.Receipt.Facing&&
+                CameraDriveService.M11KeyboardPath(actor,area,out bool stop)&&!stop&&
+                !JumpPositionService.AirborneFor(actor)&&c.PathFromServer==0&&c.CorrectionMs==0&&
+                c.WaypointCursor==live.Buffer&&CapturePathFence(actor,area)==fence&&
+                ReleaseWallGuard.CurrentRc3Contact(v.Contact.Receipt)&&
+                v.Matches(_rc3Prediction,Rc3Stamp(l,live,root),v.Mutation,Environment.TickCount64);
+            if(!Current()||!ReadLocalPrediction(actor,area,fence,out var readback)||readback!=live||!Current())return false;
+            Span<Vector3> points=stackalloc Vector3[2];points.Fill(root);
+            // CAS consumes the confirmed host receipt once. No raw waypoint,
+            // position, cursor, correction, animation or action writes.
+            if(!ReferenceEquals(Interlocked.CompareExchange(ref _rc3Completion,null,v),v))return false;
+            _rc3Prediction=default;_releasePrediction=default;
+            invoked=true;
+            fixed(Vector3* data=points)InstallObservedPath(actor,(ushort)live.Count,data);
+            if(Interlocked.Increment(ref _rc3Reconciled)<=16)
+                try{_log?.Info($"[efp-rc3] native_prediction_reconciled host={v.HostCall} input={v.Input} count={live.Count} root={root}");}catch(Exception){}
+            return true;
         }
-        catch(Exception){/* No path write, including on failure. */}
+        catch(Exception){return invoked;} // never fall back to a second edit after invoking the installer
     }
 }
 #endif

@@ -229,7 +229,13 @@ internal static class GroundInputFixture
         exchange.Revoke();
         Expect(!exchange.Current(published)&&exchange.Read().Window==null,"RC3 stale reader rejected");
         var predictedRc3=new Rc3PredictionStamp(21,5,1,7,3,4,wallRoot,wallRoot+new Vector3(0,-.1f,0),default,1);
-        var refusal=new Rc3RefusalReceipt(21,5,8,9,100,3,4,wallRoot,new(0,-.1f),window);
+        var pendingRc3=new Rc3RefusalReceipt(21,5,8,9,100,3,4,wallRoot,new(0,-.1f),window);
+        Expect(!pendingRc3.Matches(predictedRc3,predictedRc3,8,101)&&!pendingRc3.CanReconcile(predictedRc3),"RC3 nested veto not completion");
+        Expect(pendingRc3.ConfirmUpdate(10,3,3,wallRoot,wallRoot)==null&&
+            pendingRc3.ConfirmUpdate(9,1,3,wallRoot,wallRoot)==null&&
+            pendingRc3.ConfirmUpdate(9,3,3,wallRoot,wallRoot+Vector3.UnitX)==null,"RC3 wrong call result or displacement");
+        var refusal=pendingRc3.ConfirmUpdate(9,3,3,wallRoot,wallRoot)!;
+        Expect(refusal!=null&&refusal.UpdateConfirmed&&refusal.ConfirmUpdate(9,3,3,wallRoot,wallRoot)==null,"RC3 one confirmed native update");
         Expect(refusal.Matches(predictedRc3,predictedRc3,8,101)&&refusal.PredictionConflicts(predictedRc3),
             "RC3 exact confirmed host refusal conflicts with inward prediction");
         Expect(!refusal.Matches(predictedRc3,predictedRc3 with {Generation=8},8,101)&&
@@ -237,6 +243,13 @@ internal static class GroundInputFixture
             !refusal.Matches(predictedRc3,predictedRc3,8,200),"RC3 generation mutation and age fences");
         Expect(!refusal.PredictionConflicts(predictedRc3 with {First=wallRoot+Vector3.UnitX*.1f}),
             "RC3 tangent is not a prediction conflict");
+        Expect(refusal.CanReconcile(predictedRc3),"RC3 single inward endpoint");
+        Expect(refusal.CanReconcile(predictedRc3 with {Count=2,First=wallRoot,Second=predictedRc3.First})&&
+            refusal.CanReconcile(predictedRc3 with {Count=2,Second=predictedRc3.First}),"RC3 origin-prefixed or duplicated endpoint");
+        Expect(!refusal.CanReconcile(predictedRc3 with {Count=2,Second=wallRoot+Vector3.UnitX*.1f})&&
+            !refusal.CanReconcile(predictedRc3 with {Count=2,Second=predictedRc3.First+Vector3.UnitZ*.01f}),"RC3 distinct tangent and different floor preserved");
+        Expect(!refusal.CanReconcile(predictedRc3 with {First=wallRoot+Vector3.UnitY*.1f})&&
+            !refusal.CanReconcile(predictedRc3 with {First=wallRoot}),"RC3 retreat and already stopped unchanged");
         var tooManyBoxes=new SampleBodyBox[ReleaseWallPolicy.MaxBoxes+1];
         Expect(!ReleaseWallPolicy.TryFind(tooManyBoxes,new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,out _),
             "bounded positive query");
