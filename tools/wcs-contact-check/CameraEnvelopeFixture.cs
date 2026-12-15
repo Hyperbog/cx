@@ -12,6 +12,24 @@ internal static class CameraEnvelopeFixture
         Expect(CameraEnvelope.TryCreate(eye, q, out var e), "valid ordered near quad");
         Vector3 a = new(-2,0,-1), b = new(2,0,-1), c = new(0,0,4);
         Vector3 inward = new(0,-2,0);
+        MotionTriangle[] facade=[new(a,b,c)];
+        var free=e.ConstrainFrom(eye,e,facade,512);
+        Expect(free.Kind==EyeConstraint.Desired&&free.Position==eye,"unchanged clear view");
+        Expect(e.TryTranslate(inward,out var across),"desired behind thin wall");
+        var limit=across.ConstrainFrom(eye,e,facade,512);
+        Expect(limit.Kind==EyeConstraint.Limited&&limit.Position.Y>.1f&&limit.Position.Y<.101f,
+            "near plane stops before thin wall even with clear endpoint");
+        Expect(e.TryTranslate(new(0,-.95f,0),out var clipped),"clipped near plane");
+        Expect(clipped.ConstrainFrom(eye,e,facade,512).Kind==EyeConstraint.Limited,
+            "clear eye with near plane through wall");
+        Expect(e.ConstrainFrom(eye,across,facade,512).Kind==EyeConstraint.TransitionBlocked,
+            "previous view on opposite side");
+        Expect(e.ConstrainFrom(new(0,.05f,1),e,facade,512).Kind==EyeConstraint.AnchorContact,
+            "invalid anchor cannot seed clearance");
+        Expect(across.ConstrainFrom(eye,e,facade,3).Kind==EyeConstraint.Unknown,
+            "exhausted budget never clears");
+        Expect(e.ConstrainFrom(eye,e,[],512).Kind==EyeConstraint.Unknown,"absent inventory");
+        Expect(e.ConstrainFrom(eye,e,[new(a,b,a)],512).Kind==EyeConstraint.Unknown,"invalid surface");
         Expect(e.SweepTriangle(a,b,c,inward,out float t) == EnvelopeContact.Impact &&
             MathF.Abs(t - .45f) < 1e-5f, "continuous frontal impact, no tunnelling");
         Expect(e.SweepTriangle(c,b,a,inward,out float reverse) == EnvelopeContact.Impact &&
