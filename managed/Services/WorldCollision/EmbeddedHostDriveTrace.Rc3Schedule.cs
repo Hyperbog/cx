@@ -36,7 +36,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
                 Volatile.Read(ref _rc3ActiveUpdates),client)&&
             Volatile.Read(ref _rc3ActiveLoops)==1&&Interlocked.Read(ref _rc3ScheduleEpoch)==token;
     internal static long Rc3ClientSchedule=>Rc3ScheduleCurrent(_rc3Schedule.Token,true)?_rc3Schedule.Token:0;
-    private static bool Rc3HostSchedule(long token)=>Rc3ScheduleCurrent(token,false);
+    internal static bool Rc3HostSchedule(long token)=>Rc3ScheduleCurrent(token,false);
 
     [UnmanagedCallersOnly]
     private static void OnRc3UpdateLoop(nint data)

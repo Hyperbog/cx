@@ -27,6 +27,22 @@ internal static class Rc3HostStepPolicy
         delta=new(endX-x,endY-y);
         return FiniteWallFace.Finite(root)&&root.X==x&&root.Y==y&&StepLength(delta.Length());
     }
+    // Native tile traversal is XY only. Keep the entire witness in one
+    // strictly interior tile, on one known floor, not across a seam.
+    internal static bool TileBracket(Vector3 root,Vector2 delta,in ReleaseWallBracket b,out int x,out int y)
+    {
+        x=y=0;
+        if(!FiniteWallFace.Finite(root)||!StepLength(delta.Length())||
+            root.Z==-6f||root.X<0||root.Y<0||root.X>1000000||root.Y>1000000||
+            b.Near!=b.DesiredNear||b.Beyond!=b.DesiredBeyond||b.Near==b.Beyond)return false;
+        int tx=(int)(root.X/10),ty=(int)(root.Y/10);
+        bool Interior(Vector3 p)=>FiniteWallFace.Finite(p)&&p.Z==root.Z&&
+            p.X>tx*10+.02f&&p.X<(tx+1)*10-.02f&&p.Y>ty*10+.02f&&p.Y<(ty+1)*10-.02f;
+        if(!Interior(root)||!Interior(root+new Vector3(delta,0))||!Interior(b.Near)||!Interior(b.Beyond))return false;
+        x=tx;y=ty;return true;
+    }
+    internal static bool TileCorroborated(int near,int beyond,int repeat,bool stable,float rootZ,float nearZ)
+        =>stable&&near==1&&beyond==0&&repeat==1&&float.IsFinite(rootZ)&&rootZ!=-6f&&nearZ==rootZ;
     // ComputeHeight returns -6 on missing terrain. Do not accept the sentinel,
     // sloped endpoints, native refusals, unknown results or stale evidence.
     internal static bool Refuse(int native,Vector3 root,float startHeight,float endHeight,

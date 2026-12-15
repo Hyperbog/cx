@@ -47,7 +47,7 @@ internal static class ReleaseWallGuard
     [ThreadStatic] private static Sample? _sample;
     [ThreadStatic] private static long _serial;
     [ThreadStatic] private static int _stops;
-    [ThreadStatic] private static long _attemptFrame, _nextReport;
+    [ThreadStatic] private static long _attemptFrame, _nextReport,_rc3HostCaptureSchedule;
     [ThreadStatic] private static bool _attempted;
     [ThreadStatic] private static string? _captureStatus;
     [ThreadStatic] private static int _attempts, _captures, _stale, _noBracket, _bodySamples, _eyeSamples;
@@ -302,6 +302,79 @@ internal static class ReleaseWallGuard
         try{return s!=null&&s.Serial==candidate.Serial&&SampleCurrent(s)&&FaceCurrent(s,candidate.Bracket.Face);}
         catch(Exception){return false;}
     }
+    // Same owner, inside the observed server phase of the current Update.
+    // Unlike NoteStop this does not require a client-side blocked decision.
+    // No native queries here: first identify positive finite geometry.
+    internal static bool TryRc3LiveCandidate(uint actor,uint area,long epoch,long schedule,
+        Vector3 root,Vector3 facing,Vector2 delta,ExtenderLog? log,out Candidate candidate)
+    {
+        candidate=default;
+        if(log==null||epoch<=0||epoch!=EmbeddedHostDriveTrace.Rc3ContactEpoch||
+            !EmbeddedHostDriveTrace.Rc3HostSchedule(schedule)||!Rc3HostStepPolicy.StepLength(delta.Length()))return false;
+        try
+        {
+            nint player=CameraService.PlayerCreature();
+            if(player==0)return false;
+            var obj=new CNWCObject(player);var c=new CNWCCreature(player);nint localArea=obj.AreaPtr;
+            if(localArea==0||obj.Id!=actor||new CNWCArea(localArea).Id!=area||
+                obj.Position!=root||obj.Orientation!=facing||c.DesiredPos!=root||
+                c.PathFromServer!=0||c.CorrectionMs!=0||JumpPositionService.AirborneFor(player)||
+                !CameraDriveService.M11KeyboardPath(player,localArea,out bool stopped)||stopped)return false;
+            var path=c.Pathfind;
+            if(path.IsNull)return false;
+            float height=path.SpaceArgs[1];
+            var s=_sample;
+            if(s==null||s.Player!=player||s.Area!=localArea||!SampleCurrent(s))
+            {
+                // At most one extra bounded capture per scheduled host phase.
+                if(_rc3HostCaptureSchedule==schedule)return false;
+                _rc3HostCaptureSchedule=schedule;
+                var scope=JumpTerrainRules.Scope(CameraService.Module(),player);
+                if(scope.Area!=localArea||scope.Scene==0)return false;
+                Capture(player,localArea,new DbId(scope.Scene),FirstPersonVisibility.TrackedBody,root,
+                    RenderSnapshot.FrameSeq,log);
+                s=_sample;
+            }
+            if(s==null||s.ActorId!=actor||s.AreaId!=area||s.Root!=root||s.Facing!=facing||!SampleCurrent(s))return false;
+            float length=delta.Length();
+            if(!ReleaseWallPolicy.TryFind(s.Boxes,s.Faces,root,root,delta/length,length,height,out var bracket,
+                s.Eye,s.ClearEye,routeSelection:true))return false;
+            candidate=new(s.Serial,bracket,root,height);
+            return CurrentRc3LiveCandidate(candidate,epoch,schedule);
+        }
+        catch(Exception){return false;}
+    }
+
+    internal static bool CurrentRc3LiveCandidate(Candidate candidate,long epoch,long schedule)
+    {
+        var s=_sample;
+        if(s==null||s.Serial!=candidate.Serial||candidate.Desired!=s.Root||
+            epoch!=EmbeddedHostDriveTrace.Rc3ContactEpoch||!EmbeddedHostDriveTrace.Rc3HostSchedule(schedule)||
+            !Current(candidate))return false;
+        var c=new CNWCCreature(s.Player);var path=c.Pathfind;
+        return !path.IsNull&&path.SpaceArgs[1]==candidate.Height&&c.DesiredPos==s.Root&&
+            CameraDriveService.M11KeyboardPath(s.Player,s.Area,out bool stopped)&&!stopped&&
+            JumpTerrainRules.TryWalkable(s.Rows[candidate.Bracket.Face].Surface,out bool walkable)&&!walkable&&
+            Current(candidate)&&EmbeddedHostDriveTrace.Rc3HostSchedule(schedule);
+    }
+
+    // Only called after the owning host adapter attests the native bracket.
+    internal static bool PublishRc3LiveCandidate(Candidate candidate,long epoch,long schedule,long input,
+        out Rc3ContactReceipt? receipt)
+    {
+        receipt=null;
+        var s=_sample;var ticket=Rc3Exchange.Read();
+        if(s==null||input<=0||!CurrentRc3LiveCandidate(candidate,epoch,schedule))return false;
+        var r=new Rc3ContactReceipt(s.Serial,Environment.CurrentManagedThreadId,s.ActorId,s.AreaId,
+            epoch,s.Tick,s.Root,s.Facing,candidate.Height,candidate.Bracket,schedule);
+        var window=new Rc3ContactWindow(r,input,s.Boxes,s.Faces[candidate.Bracket.Face],s.Eye,s.ClearEye);
+        if(!CurrentRc3LiveCandidate(candidate,epoch,schedule)||!Rc3Exchange.Publish(ticket,window))return false;
+        Volatile.Write(ref _rc3Contact,r);
+        if(!CurrentRc3Contact(r)||!ReferenceEquals(Rc3Exchange.Read().Window,window)||
+            !EmbeddedHostDriveTrace.Rc3HostSchedule(schedule))return false;
+        receipt=r;return true;
+    }
+
     // Both callers have completed native clear-near/blocked-beyond probes.
     // An old receipt may never authorize a different root, direction or pose.
     internal static bool TryRc3Contact(uint actor,uint area,long epoch,long schedule,Vector3 root,Vector3 facing,

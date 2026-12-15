@@ -101,6 +101,43 @@ internal static unsafe class EmbeddedDriveWindows
             "b1e9e7b0ac5ba435186d88f2ac10dafc5f64db31e3d145dc650bd791c68ef2f3");
         return Rc3Update!=0&&Rc3ClientLoop!=0&&Rc3ServerLoop!=0;
     }
+    // Tile-only native walkability, not the full TestDirectLine query.
+    // These calls do not consume the creature's active path object. The
+    // mesh traversal can initialize internal caches; it is not pure.
+    internal static delegate* unmanaged<nint,float,float,float,float,int> Rc3TileLine;
+    private static delegate* unmanaged<nint,int,int,nint> _rc3GetTile;
+    internal static bool BindRc3LiveTile(ExtenderLog log)
+    {
+        Rc3TileLine=null;_rc3GetTile=null;
+        if(!OperatingSystem.IsWindows()||ClientBuilds.Current?.Name!="8193.37-17")return false;
+        var line=Verified(log,"RC3 TestLineWalkable",0x372220,0x24e,
+            "b4d3e327edd6e7e8bb11b4e4f272505c8e4a6f1745e0872c8284137f0c64cdeb");
+        var tile=Verified(log,"RC3 GetTile(int,int)",0x36be10,0x30,
+            "fa8db0d79630e718b3036216ece24f9ee899d2c8bc96d6598e5a69e60cdeca38");
+        if(line==0||tile==0||
+            Verified(log,"RC3 clipped tile walkability",0x4fd480,0x193,
+            "d2884b3e8f2926e9c79f33a7701c4118e67151eb747d7ae68c384568121345ef")==0||
+            Verified(log,"RC3 tile surface traversal",0x2bb580,0x9d6,
+            "bd4588db13dae804636b048ffae7c7c627d03f497efe8e40848d587d827c8a84")==0)return false;
+        _rc3GetTile=(delegate* unmanaged<nint,int,int,nint>)tile;
+        Rc3TileLine=(delegate* unmanaged<nint,float,float,float,float,int>)line;
+        return true;
+    }
+
+    // Only the synchronous, attested host area owner may read this identity.
+    // GetTile bounds-checks x/y but not the area tile-array base.
+    internal static bool Rc3TileIdentity(nint area,int x,int y,out (nint Tile,nint Model,nint Mesh) id)
+    {
+        id=default;
+        if(_rc3GetTile==null||!Rc3HostStepAreaMatches(area)||*(nint*)(area+0x1c8)==0)return false;
+        nint tile=_rc3GetTile(area,x,y);
+        if(tile==0)return false;
+        nint model=*(nint*)(tile+0x30);
+        if(model==0)return false;
+        nint mesh=*(nint*)(model+8);
+        if(mesh==0)return false;
+        id=(tile,model,mesh);return true;
+    }
     internal static nint Rc3HostStepLine { get; private set; }
     private const int Rc3HostAreaVtableRva = 0xddad28;
     internal static delegate* unmanaged<nint, System.Numerics.Vector3*, float> Rc3FloorHeight;

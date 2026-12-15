@@ -264,6 +264,23 @@ internal static class GroundInputFixture
         Expect(!schedule.Enter(true)&&!schedule.Current(12,12,1,true),"RC3 nested client rejected");
         schedule.Begin(13);schedule.Enter(true);schedule.Leave(true);schedule.Enter(false);schedule.Poison();
         Expect(!schedule.Current(13,13,1,false),"RC3 invalidated host interval");
+        var tileRoot=new Vector3(14,44.3f,4.2f);
+        var tileNear=new Vector3(14,44.15f,4.2f);
+        var tileFar=new Vector3(14,43.95f,4.2f);
+        var tileBracket=new ReleaseWallBracket(0,tileNear,tileFar,tileNear,tileFar);
+        Expect(Rc3HostStepPolicy.TileBracket(tileRoot,new(0,-.1f),tileBracket,out int tx,out int ty)&&tx==1&&ty==4,
+            "RC3 same interior tile bracket");
+        Expect(!Rc3HostStepPolicy.TileBracket(tileRoot,new(0,-.1f),tileBracket with {Beyond=new(14,39.95f,4.2f),DesiredBeyond=new(14,39.95f,4.2f)},out _,out _),
+            "RC3 cross tile rejected");
+        Expect(!Rc3HostStepPolicy.TileBracket(tileRoot,new(0,-.1f),tileBracket with {Beyond=new(14,40.01f,4.2f),DesiredBeyond=new(14,40.01f,4.2f)},out _,out _),
+            "RC3 seam rejected");
+        Expect(!Rc3HostStepPolicy.TileBracket(tileRoot,new(0,-.1f),tileBracket with {Beyond=tileFar+Vector3.UnitZ,DesiredBeyond=tileFar+Vector3.UnitZ},out _,out _),
+            "RC3 changed floor rejected");
+        Expect(Rc3HostStepPolicy.TileCorroborated(1,0,1,true,4.2f,4.2f),"RC3 positive native tile bracket");
+        Expect(!Rc3HostStepPolicy.TileCorroborated(1,0,0,true,4.2f,4.2f)&&
+            !Rc3HostStepPolicy.TileCorroborated(1,0,1,false,4.2f,4.2f)&&
+            !Rc3HostStepPolicy.TileCorroborated(1,-1,1,true,4.2f,4.2f)&&
+            !Rc3HostStepPolicy.TileCorroborated(1,0,1,true,4.2f,4.3f),"RC3 ambiguous or stale native tile result");
         var tooManyBoxes=new SampleBodyBox[ReleaseWallPolicy.MaxBoxes+1];
         Expect(!ReleaseWallPolicy.TryFind(tooManyBoxes,new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,out _),
             "bounded positive query");
