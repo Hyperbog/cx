@@ -646,6 +646,16 @@ public static unsafe partial class HitTestCheck
                 eye+new Vector3(.125f,.0625f,-.0625f),eye+new Vector3(.125f,.0625f,.0625f),
                 eye+new Vector3(.125f,-.0625f,.0625f) };
             if(!CameraEnvelope.TryCreate(eye,shortNear,out var shortCamera))return Fail(log,"camera translation projection");
+            var pose=new FrozenActor(revision,sample,Vector2.UnitX);
+            var interval=new DeclaredFiniteScope(revision,actor.Value,0,1);
+            var bodyPlan=world.ReviewFrozenBody(interval,pose,Vector2.UnitX,
+                new(root-Vector3.UnitX,root),scratch,65536);
+            if(bodyPlan.Kind!=FiniteIntervalKind.PotentialContact||bodyPlan.Start!=0||
+                bodyPlan.End!=FiniteContactRole.BodyBarrier)return Fail(log,$"frozen host interval {bodyPlan}");
+            if(!shortCamera.TryTranslate(Vector3.UnitX,out var desired))return Fail(log,"desired eye");
+            var constrained=world.ReviewEye(revision,desired,eye,shortCamera,scratch,65536);
+            if(constrained.Kind!=EyeConstraint.Limited||constrained.Position.X<=eye.X||
+                constrained.Position.X>=root.X+.4f)return Fail(log,$"indexed camera {constrained}");
             var cameraOnly=world.ReviewCameraTranslation(revision,shortCamera,Vector3.Zero,0,scratch,65536);
             var bodyOnly=world.ReviewCompound(revision,actor.Value,sample,shortCamera,new(root,root),scratch,65536);
             if(cameraOnly.Kind!=CameraTranslationKind.Requested||bodyOnly.Contacts!=CompoundContact.Direct||
@@ -695,6 +705,9 @@ public static unsafe partial class HitTestCheck
             if(world.Physical.Observed)return Fail(log,"production stale physical summary");
             if(world.ReviewCompound(fresh,actor.Value,sample,camera,new(root,root),scratch,65536).Kind
                 !=CompoundReviewKind.Unknown)return Fail(log,"production stale compound");
+            if(world.ReviewEye(revision,desired,eye,shortCamera,scratch,65536).Kind!=EyeConstraint.Unknown||
+                world.ReviewFrozenBody(interval,pose,Vector2.UnitX,new(root,root),scratch,65536).Kind!=FiniteIntervalKind.Unknown)
+                return Fail(log,"retired body or eye review");
             if(world.ReviewCameraTranslation(fresh,shortCamera,Vector3.UnitY,0,scratch,65536).Kind
                 !=CameraTranslationKind.Unknown)return Fail(log,"production stale camera translation");
             if(world.ReviewCameraView(fresh,narrow,wide,CameraViewPath.AllAnglesLinearLensScale,0,scratch,65536).Kind

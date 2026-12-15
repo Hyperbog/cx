@@ -35,6 +35,27 @@ internal static class CompoundSweepFixture
         var scratch=new SpatialTriangle[32];
         CompoundSweepResult Run(ActorCompoundSample s,NativeRootChord chord,int budget=65536)=>
             CompoundSweepReference.Review(store,rev,1,s,camera,chord,scratch,budget);
+        var frozen=new FrozenActor(rev,Read(),Vector2.UnitY);
+        var scope=new DeclaredFiniteScope(rev,1,0,1);
+        var host=new NativeRootChord(root+Vector3.UnitY,root-Vector3.UnitY);
+        FiniteIntervalResult Body(FrozenActor pose,NativeRootChord path,int budget=65536)=>
+            FrozenSceneReview.Body(store,scope,pose,Vector2.UnitY,path,scratch,budget);
+        var body=Body(frozen,host);
+        Expect(body.Kind==FiniteIntervalKind.PotentialContact&&body.Start==0&&body.End==0&&
+            body.Swept==(FiniteContactRole.BodyBarrier|FiniteContactRole.EquipmentBarrier)&&
+            body.Work<=65536&&body.Gaps!=0,"host sweep independent of overlapping client origin");
+        Expect(Body(frozen with { Facing=Vector2.UnitX },host).Kind==FiniteIntervalKind.Unknown,"changed facing");
+        Expect(Body(frozen with { Revision=default },host).Kind==FiniteIntervalKind.Unknown,"foreign pose");
+        Expect(Body(frozen,host with { End=root+Vector3.UnitZ }).Kind==FiniteIntervalKind.Unknown,"changed floor");
+        Expect(Body(frozen,host,2).Kind==FiniteIntervalKind.Unknown,"body budget");
+        Expect(camera.TryTranslate(Vector3.UnitY,out var previous),"previous camera");
+        var eyePlan=camera.ReviewEye(store,rev,eye+Vector3.UnitY,previous,scratch,65536);
+        Expect(eyePlan.Kind==EyeConstraint.Limited&&eyePlan.Position.Y>44.14f&&eyePlan.Work<=65536,
+            $"indexed near plane {eyePlan}");
+        Expect(previous.ReviewEye(store,rev,eye+Vector3.UnitY,camera,scratch,65536).Kind==
+            EyeConstraint.TransitionBlocked,"previous-only obstruction");
+        Expect(camera.ReviewEye(store,rev,eye+Vector3.UnitY,previous,scratch.AsSpan(0,1),65536).Kind==
+            EyeConstraint.Unknown,"truncated eye query");
         var retreat=SampledFiniteMovement.Review(store,rev,Read(),camera,root+Vector3.UnitY,
             root+Vector3.UnitY,scratch,65536);
         Expect(retreat.Slide.Kind==DeclaredSlideKind.InitialContact&&
@@ -67,6 +88,7 @@ internal static class CompoundSweepFixture
         Expect(Run(Read(),new(root,root+Vector3.UnitY)).Kind==CompoundReviewKind.Unknown,"wrong final root");
         Expect(Run(Read(),new(root,root),1).Kind==CompoundReviewKind.Unknown,"budget");
         rows[2]=rows[2] with { Bounds=default };
+        Expect(Body(frozen with { Sample=Read() },host).Kind==FiniteIntervalKind.Unknown,"missing attachment");
         var partial=Run(Read(),new(root,root));
         Expect(partial.Kind==CompoundReviewKind.Incomplete&&partial.Missing==1&&
             (partial.Contacts&CompoundContact.Camera)!=0,"partial not clear");
@@ -86,6 +108,8 @@ internal static class CompoundSweepFixture
             advance.Slide.End.Y>root.Y-1&&advance.Recovery==null&&!advance.NativeAuthority,
             "actual compound bounds to finite prevention candidate");
         store.Invalidate();
+        Expect(Body(frozen,host).Kind==FiniteIntervalKind.Unknown&&
+            camera.ReviewEye(store,rev,eye,previous,scratch,65536).Kind==EyeConstraint.Unknown,"retired inventory");
         Expect(SampledFiniteMovement.Review(store,rev,Read(),safeCamera,root,null,scratch,65536)
             .Slide.Kind==DeclaredSlideKind.Unknown,"stale finite world");
         Expect(Run(Read(),new(root,root)).Kind==CompoundReviewKind.Unknown,"stale");

@@ -157,6 +157,32 @@ internal sealed class SceneSpatialReference
         {Refuse();return CompoundSweepResult.Unknown(result.Gaps,result.Work);}
         return result;
     }
+    private bool CurrentForReview(GeometryRevision revision)
+    {
+        if(!OnThread||revision==default||revision!=_store.Revision)return false;
+        if(Live&&_stamp==SceneMutationStamp.Read())return true;
+        Refuse();
+        return false;
+    }
+
+    internal FiniteIntervalResult ReviewFrozenBody(DeclaredFiniteScope scope,FrozenActor pose,
+        Vector2 facing,NativeRootChord path,Span<SpatialTriangle> scratch,int budget)
+    {
+        static FiniteIntervalResult Unknown(int work)=>new(FiniteIntervalKind.Unknown,0,0,0,
+            GeometryGap.Dynamic|GeometryGap.Material|GeometryGap.SceneInventory,0,work);
+        if(!CurrentForReview(scope.World))return Unknown(0);
+        var r=FrozenSceneReview.Body(_store,scope,pose,facing,path,scratch,budget);
+        return CurrentForReview(scope.World)?r:Unknown(r.Work);
+    }
+
+    internal EyeConstraintResult ReviewEye(GeometryRevision revision,CameraEnvelope desired,
+        Vector3 anchor,CameraEnvelope previous,Span<SpatialTriangle> scratch,int budget)
+    {
+        if(!CurrentForReview(revision))return default;
+        var r=desired.ReviewEye(_store,revision,anchor,previous,scratch,budget);
+        return CurrentForReview(revision)?r:new(EyeConstraint.Unknown,default,r.Work);
+    }
+
     internal SampledFinitePlan ReviewSampledFiniteMovement(GeometryRevision revision,ActorCompoundSample sample,
         CameraEnvelope camera,Vector3 target,Vector3? witness,Span<SpatialTriangle> scratch,int budget)
     {

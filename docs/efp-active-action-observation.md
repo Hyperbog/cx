@@ -64,3 +64,33 @@ lifetimes and supported movement ownership before considering enforcement.
 ## ARCH-2A integration provenance
 
 Original uploaded patch SHA-256: ff1f0fd492fa772b4bcc75c8d499a7efa13e1935e372f5fb3c249d847d85c9bd. The seven non-documentation file postimages must match the supplied patch's target blob prefixes. This document alone is edited to clarify the split. No packaging workflow changes or installation authorization. The existing native compile workflow must complete before considering an independently labelled observation package.
+
+## Phase 2 scene review
+
+The cumulative HF1-phase2.patch applies to the base commit above. If the
+active-action patch is already applied, use HF1-phase2-only.patch instead.
+Run git apply --check with the chosen filename before git apply.
+
+ReviewFrozenBody evaluates a declared horizontal host segment at one frozen
+pose. It shifts sampled boxes from the client root to both host endpoints.
+It never treats client prediction error as a swept movement. Body, equipment
+and possible support contacts retain separate start, end and interval flags.
+The caller declares the pose revision and unchanged facing. The adapter
+cannot prove that synchronization or infer animation between samples.
+The four-unit input limits bound this reference case only.
+
+ReviewEye gathers candidates for both the anchor search and arrival from
+the previous view. Supply an independently established same-side anchor.
+Only Desired and Limited contain candidate positions. Neither grants live
+publication. The previous pose transition uses the declared shortest-arc
+interpolation. The extra query margin affects retrieval only.
+
+Both reviews reject empty, stale or truncated candidate sets. Even complete
+observed draws can omit physical barriers or contain non-solid surfaces.
+These managed checks run in the test harness. No game callback consumes
+their output. Live pose synchronization, physical material qualification,
+moving obstacles and Windows in-game verification remain open.
+
+## ARCH-3A and ARCH-3B integration
+
+ARCH-3A camera constraint and fixture integrated unchanged at c013bdbc9f1b5acbfc56299b999f3afcae25ec2a; Windows CI 49472246859 passed, including camera envelope checks in managed and NativeAOT runs. The earlier deferred-camera paragraph records ARCH-2A history. ARCH-3B applies only the four new code-file diffs from HF1-phase2-only.patch; documentation is appended to preserve integration history. The git apply instructions above describe the reviewer's original baseline, not a command to reapply patches to current main. No runtime enforcement, packaging, or installation changes; ARCH-3B CI and live reachability remain pending.
