@@ -5,7 +5,9 @@ using CX.Alloy.Mdl;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Camera;
+#if CX_CONTACT_CAPTURE
 using CX.Services.WorldCollision;
+#endif
 
 namespace CX.Alloy.Db;
 

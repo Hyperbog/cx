@@ -7,6 +7,17 @@ internal enum GroundProbe { Unknown,Clear,Blocked }
 internal enum GroundInputKind { NativeFallback,Requested,Axis,Stopped,ContactTangent }
 internal readonly record struct GroundInputChoice(float Forward,float Side,GroundInputKind Kind);
 
+// Stack-local identity shared by the probes for one input decision only.
+internal readonly record struct GroundProbeScope(nint Module,nint Area,uint AreaId,uint ActorId,
+    nint Path,Vector3 Actual,Vector3 Desired,float Radius,float Height)
+{
+    internal bool Bind(ref GroundProbeScope? first)
+    {
+        first??=this;
+        return first.Value==this;
+    }
+}
+
 // Continuity never caches a clearance verdict. A retained axis must pass
 // a fresh probe before use. Confirm resumption of a held blocked direction.
 internal struct GroundInputContinuity
@@ -23,22 +34,18 @@ internal struct GroundInputContinuity
         bool same=_valid&&f==_f&&s==_s&&now>=_tick&&now-_tick<=150&&
             Vector2.DistanceSquared(heading,_heading)<=.0001f;
         if(!same)Reset();
-        GroundInputChoice next;
-        if(same&&_last.Kind==GroundInputKind.Axis&&now<_until&&
-            probe.Probe(_last.Forward,_last.Side)==GroundProbe.Clear)
-            next=_last;
-        else
+        // Preference only changes the order of the two fallback probes.
+        // Always query the full wish first, including during the hold.
+        bool sideFirst=same&&_last.Kind==GroundInputKind.Axis&&_last.Side!=0&&now<_until;
+        var next=GroundInputPolicy.Select(f,s,probe,sideFirst);
+        if(same&&_last.Kind==GroundInputKind.Stopped&&next.Kind==GroundInputKind.Requested)
         {
-            next=GroundInputPolicy.Select(f,s,probe);
-            if(same&&_last.Kind==GroundInputKind.Stopped&&next.Kind==GroundInputKind.Requested)
-            {
-                if(!_clearOnce){_clearOnce=true;next=_last;}
-                else _clearOnce=false;
-            }
+            if(!_clearOnce){_clearOnce=true;next=_last;}
             else _clearOnce=false;
-            if(next.Kind==GroundInputKind.Axis&&(!same||next!=_last||now>=_until))
-                _until=now+80;
         }
+        else _clearOnce=false;
+        if(next.Kind==GroundInputKind.Axis&&(!same||next!=_last||now>=_until))
+            _until=now+80;
         _valid=next.Kind!=GroundInputKind.NativeFallback&&float.IsFinite(heading.X)&&float.IsFinite(heading.Y);
         _f=f;_s=s;_heading=heading;_last=next;_tick=now;
         return next;
@@ -68,7 +75,7 @@ internal static class GroundInputPolicy
             Vector3.DistanceSquared(a,b)<=.0004f;
     internal static bool OwnsDrain(bool stopped,long stopAt,long now)
         =>!stopped||(stopAt>=0&&now>=stopAt&&unchecked((ulong)now-(ulong)stopAt)<=1500);
-    internal static GroundInputChoice Select<T>(float f,float s,T probe) where T:struct,IProbe
+    internal static GroundInputChoice Select<T>(float f,float s,T probe,bool sideFirst=false) where T:struct,IProbe
     {
         var fallback=new GroundInputChoice(f,s,GroundInputKind.NativeFallback);
         if(!float.IsFinite(f)||!float.IsFinite(s)||Math.Abs(f)>1||Math.Abs(s)>1||(f==0&&s==0))
@@ -83,11 +90,14 @@ internal static class GroundInputPolicy
             // existing digital first-person drive transport.
             if(probe.TryContactSlide(f,s,out var tangent)&&tangent.Kind==GroundInputKind.ContactTangent&&
                 ((tangent.Forward==f&&tangent.Side==0)||(tangent.Forward==0&&tangent.Side==s)))return tangent;
-            var forward=probe.Probe(f,0);
-            if(forward==GroundProbe.Clear)return new(f,0,GroundInputKind.Axis);
-            var side=probe.Probe(0,s);
-            if(side==GroundProbe.Clear)return new(0,s,GroundInputKind.Axis);
-            if(forward!=GroundProbe.Blocked||side!=GroundProbe.Blocked)return fallback;
+            for(int i=0;i<2;i++)
+            {
+                bool side=sideFirst==(i==0);
+                float cf=side?0:f,cs=side?s:0;
+                var component=probe.Probe(cf,cs);
+                if(component==GroundProbe.Clear)return new(cf,cs,GroundInputKind.Axis);
+                if(component!=GroundProbe.Blocked)return fallback;
+            }
         }
         return new(0,0,GroundInputKind.Stopped);
     }

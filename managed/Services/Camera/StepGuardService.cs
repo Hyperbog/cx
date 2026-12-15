@@ -131,11 +131,9 @@ public sealed unsafe class StepGuardService : IExtenderService
     // or a different clear tangent. Unsupported observations pass input
     // through; they cannot manufacture a stop or a new movement permit.
 #if CX_CAMERA_MOTION_REVIEW
-    internal static GroundProbe M11ProbeInput(IntPtr creature,Vector2 direction)
-        =>M11ProbeInput(creature,direction,out _);
-    internal static GroundProbe M11ProbeInput(IntPtr creature,Vector2 direction,out ReleaseWallGuard.Candidate? proof)
+    internal static GroundProbe M11ProbeInput(IntPtr creature,Vector2 direction,ref GroundProbeScope? scope,out ReleaseWallGuard.Candidate? proof)
 #else
-    internal static GroundProbe M11ProbeInput(IntPtr creature,Vector2 direction)
+    internal static GroundProbe M11ProbeInput(IntPtr creature,Vector2 direction,ref GroundProbeScope? scope)
 #endif
     {
 #if CX_CAMERA_MOTION_REVIEW
@@ -154,6 +152,8 @@ public sealed unsafe class StepGuardService : IExtenderService
         if(actorId==0||areaId==0||!GroundInputPolicy.ValidOrigins(actual,desired)||
             !float.IsFinite(radius)||!float.IsFinite(height)||radius<0||height<=0||
             !float.IsFinite(direction.X)||!float.IsFinite(direction.Y))return GroundProbe.Unknown;
+        var observed=new GroundProbeScope(module,area.Ptr,areaId,actorId,path.Ptr,actual,desired,radius,height);
+        if(!observed.Bind(ref scope))return GroundProbe.Unknown;
         Vector3 delta=new(direction*M11ProbeDistance,0);
 #if CX_CONTACT_CAPTURE
         using var capture=NativeContactTrace.Begin(c,area,"keyboard_exact_preflight",true,delta);

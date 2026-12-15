@@ -128,3 +128,39 @@ requires qualified geometry at the earlier camera publication point.
 ## ARCH-3C integration
 
 ARCH-3B at 4ecd978aa187590575d18e32b53a1ee854086afd passed Windows CI 49473388068, including the 31-assertion compound sweep fixture in managed and NativeAOT runs and the full scene review. ARCH-3C integrates the four code-file diffs of HF1-phase3-only.patch unchanged; this document alone is reconciled to retain previous history. The replay is diagnostic, inherits existing capture prerequisites, has no camera publication authority, and contributes to the existing capture_us timing. Separate replay timing, runtime performance and a dedicated opt-in remain matters for package qualification. No installation, runtime authorization or packaging change in this checkpoint.
+
+## Phase 4 grounded input
+
+Apply HF1-phase4.patch to clean HF1 or HF1-phase4-only.patch to the
+cumulative Phase 3 tree. Use one patch. Check with git apply --check
+before applying. Keep a clean copy of the original installation.
+
+This phase changes the existing M11 grounded keyboard filter. During a
+held diagonal slide the filter now tests the full request each update.
+When clear it resumes the diagonal immediately. When blocked, a current
+corroborated contact choice has priority. Otherwise the previous clear
+axis gets first consideration for up to 80 ms, with a fresh check.
+Only held components are candidates. An unknown component ends the
+decision and preserves the original input for native handling. Existing
+two-observation confirmation after a full stop remains in place.
+
+The full and component probes share a local snapshot of module, area,
+actor ID, path, actual and desired positions, radius and height. A mismatch
+returns unknown before another line test. The snapshot expires when input
+selection returns. Probing the full request during a slide can increase
+native query work. Measure frame time and direction changes in game.
+
+For live verification, hold forward and strafe into a straight wall,
+continue past its end without releasing either key, then repeat toward
+an inside corner. Check diagonal resumption on opening, a stable stop
+with both axes blocked and immediate response on reversal. Repeat with
+different equipment and compare client and host motion. This change
+does not authorize host vetoes, resolve an existing penetration or apply
+Phase 3 simulated eye positions to the renderer.
+
+The HF1 scene self-check imported WorldCollision even in builds without
+contact capture. The import now uses the same flag as its dependent tests.
+
+## ARCH-3D integration
+
+ARCH-3C at 981d96c0786e808d2b2865acf9753ddd29616520 passed Windows CI 49562154654, including the camera envelope and replay fixtures in managed and NativeAOT runs, full scene review, startup and native callback checks. ARCH-3D integrates the five code-file diffs of HF1-phase4-only.patch unchanged; this document alone is reconciled to retain integration history. Grounded input behavior changes are intentional, unlike the preceding observation-only stages. Full request first, current contact choice, bounded axis preference, and per-decision probe scope still require game qualification. No packaging or installation change; HF1 remains the protected rollback baseline. Phase 4 CI must pass before combined package qualification. The existing host enforcement gate remains disabled.

@@ -152,6 +152,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
 
     private record struct M11InputProbe(IntPtr Creature,Vector3 Right):GroundInputPolicy.IProbe
     {
+        private GroundProbeScope? _scope;
 #if CX_CAMERA_MOTION_REVIEW
         private ReleaseWallGuard.Candidate? _wall;
         public bool TryContactSlide(float f,float s,out GroundInputChoice choice)
@@ -171,9 +172,9 @@ public sealed unsafe class CameraDriveService : IExtenderService
             if(!float.IsFinite(len)||len<.000001f)return GroundProbe.Unknown;
             wish=Vector2.Normalize(wish);
 #if CX_CAMERA_MOTION_REVIEW
-            var verdict=StepGuardService.M11ProbeInput(Creature,wish,out _wall);
+            var verdict=StepGuardService.M11ProbeInput(Creature,wish,ref _scope,out _wall);
 #else
-            var verdict=StepGuardService.M11ProbeInput(Creature,wish);
+            var verdict=StepGuardService.M11ProbeInput(Creature,wish,ref _scope);
 #endif
 #if CX_CLEARANCE_PREVIEW && !CX_EMBEDDED_HOST_TRACE
             if(verdict==GroundProbe.Clear&&StepGuardService.PreviewBlocks(Creature,wish))return GroundProbe.Blocked;

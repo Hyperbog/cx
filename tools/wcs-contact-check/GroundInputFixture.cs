@@ -9,6 +9,19 @@ internal static class GroundInputFixture
     {
         public GroundProbe Probe(float f,float s)=>f!=0&&s!=0?Full:f!=0?Forward:Side;
     }
+    private record struct OrderedProbe(VerdictProbe Verdict,System.Collections.Generic.List<Vector2> Calls)
+        :GroundInputPolicy.IProbe
+    {
+        private GroundProbeScope? _scope;
+        public GroundProbe Probe(float f,float s)
+        {
+            var state=new GroundProbeScope(1,2,3,4,5,default,default,.3f,2);
+            if(Calls.Count!=0&&_scope==null)throw new InvalidOperationException("lost probe state");
+            if(!state.Bind(ref _scope))return GroundProbe.Unknown;
+            Calls.Add(new(f,s));
+            return Verdict.Probe(f,s);
+        }
+    }
     private readonly record struct Wall(Vector2 Inward,bool Corner=false):GroundInputPolicy.IProbe
     {
         public GroundProbe Probe(float f,float s)=>Vector2.Dot(new(f,s),Inward)>0||(Corner&&s>0)
@@ -54,8 +67,46 @@ internal static class GroundInputFixture
         var continuity=new GroundInputContinuity();
         var axis=continuity.Select(1,1,Vector2.UnitY,100,wall);
         Expect(axis.Kind==GroundInputKind.Axis,"continuity enters tangent");
-        Expect(continuity.Select(1,1,Vector2.UnitY,120,new VerdictProbe(clear,clear,clear))==axis,"hold freshly checked tangent");
-        Expect(continuity.Select(1,1,Vector2.UnitY,181,new VerdictProbe(clear,clear,clear)).Kind==GroundInputKind.Requested,"bounded tangent retention");
+        Expect(continuity.Select(1,1,Vector2.UnitY,120,new VerdictProbe(blocked,clear,clear))==axis,
+            "retain side only while full request is blocked");
+        Expect(continuity.Select(1,1,Vector2.UnitY,181,new VerdictProbe(blocked,clear,clear))==
+            new GroundInputChoice(1,0,GroundInputKind.Axis),"bounded tangent preference");
+        GroundProbeScope? bound=null;
+        var start=new GroundProbeScope(1,2,3,4,5,Vector3.Zero,Vector3.Zero,.4f,2);
+        Expect(start.Bind(ref bound)&&start.Bind(ref bound),"consistent decision");
+        foreach(var changed in new[]{start with {Module=8},start with {Area=8},start with {AreaId=8},
+            start with {ActorId=8},start with {Path=8},start with {Actual=Vector3.UnitX},
+            start with {Desired=Vector3.UnitX},start with {Radius=.5f},start with {Height=3}})
+            Expect(!changed.Bind(ref bound)&&bound==start,"changed input scope refused");
+        var outcomes=new[]{clear,blocked,unknown};
+        foreach(float f in new[]{-1f,1f})
+        foreach(float s in new[]{-1f,1f})
+        foreach(bool preferSide in new[]{true,false})
+        foreach(var full in outcomes)
+        foreach(var forward in outcomes)
+        foreach(var side in outcomes)
+        {
+            continuity.Reset();
+            continuity.Select(f,s,Vector2.UnitY,100,preferSide?new VerdictProbe(blocked,blocked,clear):
+                new VerdictProbe(blocked,clear,blocked));
+            var calls=new System.Collections.Generic.List<Vector2>();
+            var next=continuity.Select(f,s,Vector2.UnitY,110,new OrderedProbe(new(full,forward,side),calls));
+            var first=preferSide?side:forward;
+            var second=preferSide?forward:side;
+            int count=full!=blocked?1:first!=blocked?2:3;
+            Expect(calls.Count==count&&calls[0]==new Vector2(f,s),"full first and bounded probes");
+            var firstAxis=preferSide?new Vector2(0,s):new Vector2(f,0);
+            var secondAxis=new Vector2(f,s)-firstAxis;
+            if(count>=2)Expect(calls[1]==firstAxis,"fresh preferred component");
+            if(count==3)Expect(calls[2]==secondAxis,"alternate checked once");
+            var expected=full==clear?GroundInputKind.Requested:
+                full==unknown||first==unknown?GroundInputKind.NativeFallback:
+                first==clear||second==clear?GroundInputKind.Axis:
+                second==blocked?GroundInputKind.Stopped:GroundInputKind.NativeFallback;
+            var output=expected==GroundInputKind.Axis?(first==clear?firstAxis:secondAxis):
+                expected==GroundInputKind.Stopped?Vector2.Zero:new Vector2(f,s);
+            Expect(next==new GroundInputChoice(output.X,output.Y,expected),"held diagonal decision");
+        }
         continuity.Reset();
         Expect(continuity.Select(1,0,Vector2.UnitY,200,wall).Kind==GroundInputKind.Stopped,"continuity blocked");
         Expect(continuity.Select(1,0,Vector2.UnitY,210,new VerdictProbe(clear,clear,clear)).Kind==GroundInputKind.Stopped,"single clear does not chatter");
