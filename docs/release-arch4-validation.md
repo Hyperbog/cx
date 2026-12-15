@@ -1,0 +1,15 @@
+# RC3 ARCH4 — four-phase diagnostic candidate
+
+Windows x64, 8193.37-17, local single-player. Qualified runtime 62a619a146af340ea3e22d51b617b07216e6795c, tree 66f9b8401a30b4f079760de8e41b915e0cab9f1d. CI 49566021838 and 49566021584 passed. This package repeats startup, managed, NativeAOT, scene and installer checks. Not gameplay qualified.
+
+Active-action observer, offline frozen-scene references, camera replay diagnostics and changed grounded input policy. Host veto and prediction reconciliation hard-disabled; camera replay never publishes real camera position. Existing client wall filtering and release-stop behavior remain. No full collision authority.
+
+Verify the INNER ARCH4 ZIP hash against successful CI and candidate-archive-sha256.txt, extract to a new directory, verify every SHA256SUMS.txt entry before scripts. No security scan or signature attestation. Keep HF1 package. Close NWN/server and back up actual cx.cfg and disposable saves. Use WCS-Install.ps1 -Mode Verify -GameBin with actual bin path. Report current version.dll hash first. Prior published HF1 SHA-256 42d71ee5467f3cfb37e581e4a797f7a41b6cc4d66851663f32098250144dd3f7 must be explicitly authorized via -ExpectedInstalledSha256 when installing from HF1. Never authorize an unknown hash. Installer replaces only version.dll, preserves a source-specific backup and does not edit cfg.
+
+Merge eight keys from RC3-activation.cfg, never replace cfg. hostwall=true observes, hostreconcile=false; enforcement remains hard-disabled. Launch to main menu first and retain startup log. Require no startup faults and expected active-action observation, scheduler and CBMS readiness. Missing prerequisites mean NOT EXERCISED.
+
+One consolidated session: clear walk/run, stop/reverse; original head-on wall and overlap retreat with helmet/equipment; held diagonals past wall end, inside corner and doorway; separately exterior building camera approach/retreat/rotation; standing/moving jumps, look down/slope/landing; clear and near-wall combat; race/stat profiles; third person/free camera/dialogue/reload/area change; frame time and stutter. Record installed hash, character, area, equipment, PASS/FAIL/NOT TESTED/NOT EXERCISED. Stop on crash, persistent trap, severe jitter or lost control.
+
+Retain full cx.log. Run python rc3_qualification.py on the single-session log if available. Inspect ownership, active-action, path, step, scheduled-line and shadow counters; host veto/reconciliation counters must be zero. Compare stable rows because counts are not atomic. Inspect wcs-eye-replay results, work and motion-view capture_us (includes replay; not isolated timing). Unknown is not clearance. No dedicated replay toggle, complete physical geometry, pose synchronization, live camera enforcement, arbitrary-angle slide or generalized overlap recovery.
+
+Rollback with the same verified package: WCS-Install.ps1 -Mode Rollback -GameBin with actual bin path. Verify prior HF1 hash, restore separate cfg backup and keep logs. For Phase 5 supply exact source/tree/hash, CI and full session evidence. No enforcement authorization based on offline checks.
