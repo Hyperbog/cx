@@ -12,17 +12,10 @@ namespace CX.Services.WorldCollision;
 
 public sealed unsafe partial class EmbeddedHostDriveTrace
 {
-    // Isolated restart-only prototype; never changes an installed RC2 config.
-    internal static readonly Knob<bool> Rc3HostWall=ReleaseMovementGroup.Toggle("hostwall",
-        "RC3 prospective host wall veto",false,Tier.ChatOnly,Effect.Restart,
-        help:"Restricted scheduled same-thread single-player positive-contact veto. Requires hoststop and wallstop.");
     private static bool _rc3Ready;
     private static delegate* unmanaged<nint,float,float,float,float,nint,int,int,uint*,int,int> _rc3Line;
     [ThreadStatic] private static Rc3StepScope? _rc3Step;
     private static int _rc3CrossThreadCandidates,_rc3PredictionConflicts;
-    internal static readonly Knob<bool> Rc3Reconcile=ReleaseMovementGroup.Toggle("hostreconcile",
-        "RC3 confirmed local prediction reconciliation",false,Tier.ChatOnly,Effect.Restart,
-        help:"Restricted same-count native installation after a current host collision refusal. Requires hostwall.");
     [ThreadStatic] private static Rc3RefusalReceipt? _rc3Veto;
     [ThreadStatic] private static Rc3PredictionStamp _rc3Prediction;
     private static Rc3RefusalReceipt? _rc3Completion;

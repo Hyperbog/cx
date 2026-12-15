@@ -74,6 +74,7 @@
   <!-- The leg replay console (tools/anim) reads the engine-free leg core and the recording format as internals. -->
   <ItemGroup>
     <InternalsVisibleTo Include="replay" />
+    <InternalsVisibleTo Include="wcs-world-check" />
   </ItemGroup>
 
   <!-- Keep our own assembly whole: the service host discovers services by

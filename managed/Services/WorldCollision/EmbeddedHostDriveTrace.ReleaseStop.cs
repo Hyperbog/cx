@@ -20,6 +20,15 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
         false,Tier.ChatOnly,Effect.Restart,help:"Experimental rigid-body approach guard. Requires hoststop; native recovery and correction retained.");
     internal static readonly Knob<bool> DetailedGeometryReview=ReleaseMovementGroup.Toggle("geometryreview","Detailed diagnostic geometry capture",
         false,Tier.ChatOnly,Effect.Restart,help:"Research-only geometry capture; not required for wall enforcement.");
+    // All group-dependent static initializers must follow their group in
+    // THIS partial declaration. C# does not specify ordering across parts.
+    // Keep RC3 settings here even when their runtime consumers move files.
+    internal static readonly Knob<bool> Rc3HostWall=ReleaseMovementGroup.Toggle("hostwall",
+        "RC3 prospective host wall veto",false,Tier.ChatOnly,Effect.Restart,
+        help:"Restricted scheduled same-thread single-player positive-contact veto. Requires hoststop and wallstop.");
+    internal static readonly Knob<bool> Rc3Reconcile=ReleaseMovementGroup.Toggle("hostreconcile",
+        "RC3 confirmed local prediction reconciliation",false,Tier.ChatOnly,Effect.Restart,
+        help:"Restricted same-count native installation after a current host collision refusal. Requires hostwall.");
     internal static bool WallGuardReady=>_releaseStopReady&&ReleaseWallStop.Boot&&ReviewReady;
     private static bool _releaseStopReady;
     private static delegate* unmanaged<nint,nint,int> _receiveAbort;

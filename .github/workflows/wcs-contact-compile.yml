@@ -59,6 +59,19 @@ jobs:
       - name: Real scene database and motion snapshot checks
         run: dotnet run --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:CXContactCapture=true -p:PublishAot=false -p:RuntimeIdentifier=win-x64
 
+      - name: Actual RC3 startup configuration regression (fresh processes)
+        env:
+          CXClearancePreview: 'true'
+          CXEmbeddedHostTrace: 'true'
+          CXCameraMotionReview: 'true'
+          CXEmbeddedHostClearance: 'false'
+        shell: pwsh
+        run: |
+          dotnet run --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:PublishAot=false -p:RuntimeIdentifier=win-x64 -- --startup-knobs=default
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --no-build --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:PublishAot=false -p:RuntimeIdentifier=win-x64 -- --startup-knobs=enabled
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
 
       - name: Execute off-game NativeAOT qualification

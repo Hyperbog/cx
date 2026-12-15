@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <DefineConstants Condition="'$(CXContactCapture)' == 'true' and '$(CXClearancePreview)' == 'true' and '$(CXEmbeddedHostTrace)' == 'true' and '$(CXCameraMotionReview)' == 'true' and '$(CXEmbeddedHostClearance)' != 'true'">$(DefineConstants);CX_CAMERA_MOTION_REVIEW</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../managed/cx_managed.csproj" />
