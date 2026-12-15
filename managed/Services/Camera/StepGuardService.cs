@@ -169,18 +169,31 @@ public sealed unsafe class StepGuardService : IExtenderService
         if(!Current())return GroundProbe.Unknown;
         var verdict=GroundInputPolicy.Combine(a,b);
 #if CX_CAMERA_MOTION_REVIEW
-        // Only add a stop to a native-clear input. The candidate must be a
-        // new finite body/wall contact AND the same native floor-level
-        // approach must have a clear near point and a blocked far point.
-        // No radius changes, forced positions or native-clear overrides.
-        if(verdict==GroundProbe.Clear&&ReleaseWallGuard.TryFind(creature,area.Ptr,actual,desired,direction,
+        // A native-clear input can gain a physical stop. A native-blocked
+        // input can gain only a corroborated alternate-direction candidate,
+        // never clearance or a synthetic host refusal receipt.
+        bool nativeBlockedSlide=verdict==GroundProbe.Blocked&&actual==desired&&
+            a==0&&b==0&&EmbeddedHostDriveTrace.Rc3SlideReady;
+        if((verdict==GroundProbe.Clear||nativeBlockedSlide)&&ReleaseWallGuard.TryFind(creature,area.Ptr,actual,desired,direction,
             MathF.Min(.25f,WalkProbeDistance(Gait.Rate(actor.Animation,c),c.SpecialWalk,actor.StepMs)),
-            height,_log,out var wall,clientOverlap:true))
+            height,_log,out var wall,clientOverlap:!nativeBlockedSlide))
         {
             int near=TestStep(area,creature,actual,wall.Bracket.Near,0,height,NoCreatures);
-            if(!Current()||!ReleaseWallGuard.Current(wall))return GroundProbe.Unknown;
+            if(!Current())return GroundProbe.Unknown;
+            if(!ReleaseWallGuard.Current(wall))return nativeBlockedSlide?verdict:GroundProbe.Unknown;
             int far=near==1?TestStep(area,creature,actual,wall.Bracket.Beyond,0,height,NoCreatures):-1;
-            if(!Current()||!ReleaseWallGuard.Current(wall))return GroundProbe.Unknown;
+            if(!Current())return GroundProbe.Unknown;
+            if(!ReleaseWallGuard.Current(wall))return nativeBlockedSlide?verdict:GroundProbe.Unknown;
+            if(nativeBlockedSlide)
+            {
+                // This is the same original root and same native refusal;
+                // only a distinct held component may be checked later.
+                long schedule=EmbeddedHostDriveTrace.Rc3ClientSchedule;
+                if(!wall.Bracket.ReliefWitness.HasValue&&Rc3SlidePolicy.NativeBlockedBracket(a,b,near,far,
+                    ReleaseWallGuard.CurrentRc3Slide(wall,schedule)&&Current()))
+                {proof=wall;EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.NativeBlockedSlideBracket);}
+                return verdict;
+            }
             int dn=near,df=far;
             if(near==1&&far==0&&actual!=desired)
             {

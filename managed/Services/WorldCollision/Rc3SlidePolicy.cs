@@ -12,6 +12,10 @@ internal static class Rc3SlidePolicy
 {
     private static Vector2 Wish(Vector2 right,float f,float s)=>new(right.X*s-right.Y*f,right.Y*s+right.X*f);
     private static bool Unit(Vector2 v)=>float.IsFinite(v.LengthSquared())&&MathF.Abs(v.LengthSquared()-1)<.001f;
+    // A known original native refusal may yield an alternate direction
+    // candidate, but it must never be published as an added client veto.
+    internal static bool NativeBlockedBracket(int actual,int desired,int near,int beyond,bool current)
+        =>current&&actual==0&&desired==0&&near==1&&beyond==0;
     internal static bool TrySelect(ReadOnlySpan<SampleBodyBox> boxes,ReadOnlySpan<MotionTriangle> faces,
         CameraEnvelope? eye,CameraEnvelope? clear,Vector3 root,Vector2 right,Vector2 wireRight,
         float f,float s,float distance,float height,in ReleaseWallBracket bracket,
@@ -31,10 +35,8 @@ internal static class Rc3SlidePolicy
         double bx=(double)t.C.X-t.A.X,by=(double)t.C.Y-t.A.Y,bz=(double)t.C.Z-t.A.Z;
         double nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx,nn=nx*nx+ny*ny;
         if(nz!=0||nn<=0||!double.IsFinite(nn))return false;
-        double k=(requested.X*ny-requested.Y*nx)/nn;
-        Vector2 projected=new((float)(k*ny),(float)(-k*nx));
-        if(projected.LengthSquared()<.0001f)return false;
-        projected=Vector2.Normalize(projected);
+        if(!Rc3NativeTangentPolicy.TryProject(requested,nx,ny,out var projection))return false;
+        Vector2 projected=Vector2.Normalize(projection);
         double toward=nx*((double)bracket.Beyond.X-bracket.Near.X)+ny*((double)bracket.Beyond.Y-bracket.Near.Y);
         if(toward==0||!double.IsFinite(toward))return false;
         Vector2 inward=new((float)(nx/Math.Sqrt(nn)*Math.Sign(toward)),(float)(ny/Math.Sqrt(nn)*Math.Sign(toward)));

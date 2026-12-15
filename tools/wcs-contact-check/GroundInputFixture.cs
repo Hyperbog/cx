@@ -357,6 +357,27 @@ internal static class GroundInputFixture
         var sideWall=new MotionTriangle(new(141.70f,43,4.2f),new(141.70f,46,4.2f),new(141.70f,43,7.2f));
         Expect(!Rc3SlidePolicy.TrySelect(new[]{incidentBox},new[]{incidentFace,sideWall},null,null,incidentRoot,
             Vector2.UnitX,Vector2.UnitX,-1,1,.1f,2,slideBracket,out _,out _),"RC3D new contact along tangent rejected");
+        Expect(Rc3SlidePolicy.NativeBlockedBracket(0,0,1,0,true)&&
+            !Rc3SlidePolicy.NativeBlockedBracket(1,0,1,0,true)&&
+            !Rc3SlidePolicy.NativeBlockedBracket(0,0,1,-1,true)&&
+            !Rc3SlidePolicy.NativeBlockedBracket(0,0,1,0,false),"RC3D.2 native refusal alternate candidate only");
+        Expect(Rc3NativeTangentPolicy.TryProject(diagonalWish*.1f,0,1,out var projectedStep)&&
+            MathF.Abs(projectedStep.X-.07071068f)<1e-6f&&projectedStep.Y==0,
+            "RC3D.2 preserve projected length rather than normalize");
+        float[] nativeLengths={.1f,.1f,.1f,.1f,.1f,.1f,.1f,.1f};
+        Expect(Rc3NativeTangentPolicy.Assess(projectedStep,900,nativeLengths)==Rc3VectorFit.DirectionOnly,
+            "RC3D.2 matching direction does not prove matching speed");
+        nativeLengths[2]=projectedStep.Length();
+        Expect(Rc3NativeTangentPolicy.Assess(projectedStep,900,nativeLengths)==Rc3VectorFit.ExactWithinTolerance,
+            "RC3D.2 supplied matching native length and direction");
+        Expect(Rc3NativeTangentPolicy.Assess(projectedStep,600,nativeLengths)==Rc3VectorFit.Unrepresentable,
+            "RC3D.2 arbitrary wall angle not representable with fixed facing");
+        Expect(Rc3NativeTangentPolicy.Assess(Vector2.Zero,900,nativeLengths)==Rc3VectorFit.Hold&&
+            Rc3NativeTangentPolicy.Assess(projectedStep,3600,nativeLengths)==Rc3VectorFit.Invalid&&
+            !Rc3NativeTangentPolicy.TryProject(Vector2.UnitY,0,1,out _),
+            "RC3D.2 head-on hold and invalid heading");
+        Expect(Rc3NativeTangentPolicy.TryProject(diagonalWish*.1f,0,-1,out var reversedProjection)&&
+            reversedProjection==projectedStep,"RC3D.2 winding-independent projected length");
         var tooManyBoxes=new SampleBodyBox[ReleaseWallPolicy.MaxBoxes+1];
         Expect(!ReleaseWallPolicy.TryFind(tooManyBoxes,new[]{face},wallRoot,wallRoot,-Vector2.UnitY,.1f,2,out _),
             "bounded positive query");
