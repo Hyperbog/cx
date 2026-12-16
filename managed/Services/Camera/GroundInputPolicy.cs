@@ -34,10 +34,20 @@ internal struct GroundInputContinuity
         bool same=_valid&&f==_f&&s==_s&&now>=_tick&&now-_tick<=150&&
             Vector2.DistanceSquared(heading,_heading)<=.0001f;
         if(!same)Reset();
-        // Preference only changes the order of the two fallback probes.
-        // Always query the full wish first, including during the hold.
-        bool sideFirst=same&&_last.Kind==GroundInputKind.Axis&&_last.Side!=0&&now<_until;
-        var next=GroundInputPolicy.Select(f,s,probe,sideFirst);
+        // Recover the pre-ARCH4 hold. Keep the original decision scope
+        // across the fresh axis check and any subsequent fallback probes.
+        GroundInputChoice next;
+        if(same&&_last.Kind==GroundInputKind.Axis&&now<_until)
+        {
+            var retained=probe.Probe(_last.Forward,_last.Side);
+            next=retained switch
+            {
+                GroundProbe.Clear=>_last,
+                GroundProbe.Blocked=>GroundInputPolicy.Select(f,s,probe,knownBlocked:_last),
+                _=>new(f,s,GroundInputKind.NativeFallback)
+            };
+        }
+        else next=GroundInputPolicy.Select(f,s,probe);
         if(same&&_last.Kind==GroundInputKind.Stopped&&next.Kind==GroundInputKind.Requested)
         {
             if(!_clearOnce){_clearOnce=true;next=_last;}
@@ -75,7 +85,7 @@ internal static class GroundInputPolicy
             Vector3.DistanceSquared(a,b)<=.0004f;
     internal static bool OwnsDrain(bool stopped,long stopAt,long now)
         =>!stopped||(stopAt>=0&&now>=stopAt&&unchecked((ulong)now-(ulong)stopAt)<=1500);
-    internal static GroundInputChoice Select<T>(float f,float s,T probe,bool sideFirst=false) where T:struct,IProbe
+    internal static GroundInputChoice Select<T>(float f,float s,T probe,GroundInputChoice? knownBlocked=null) where T:struct,IProbe
     {
         var fallback=new GroundInputChoice(f,s,GroundInputKind.NativeFallback);
         if(!float.IsFinite(f)||!float.IsFinite(s)||Math.Abs(f)>1||Math.Abs(s)>1||(f==0&&s==0))
@@ -88,12 +98,13 @@ internal static class GroundInputPolicy
         {
             // Only an already requested component can be emitted by the
             // existing digital first-person drive transport.
-            if(probe.TryContactSlide(f,s,out var tangent)&&tangent.Kind==GroundInputKind.ContactTangent&&
+            if(!knownBlocked.HasValue&&probe.TryContactSlide(f,s,out var tangent)&&tangent.Kind==GroundInputKind.ContactTangent&&
                 ((tangent.Forward==f&&tangent.Side==0)||(tangent.Forward==0&&tangent.Side==s)))return tangent;
             for(int i=0;i<2;i++)
             {
-                bool side=sideFirst==(i==0);
+                bool side=i==1;
                 float cf=side?0:f,cs=side?s:0;
+                if(knownBlocked is { } prior&&prior.Forward==cf&&prior.Side==cs)continue;
                 var component=probe.Probe(cf,cs);
                 if(component==GroundProbe.Clear)return new(cf,cs,GroundInputKind.Axis);
                 if(component!=GroundProbe.Blocked)return fallback;

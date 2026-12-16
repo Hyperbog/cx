@@ -45,6 +45,7 @@ internal static class CameraMotionReview
     private static long _published, _rejected;
     private static string? _lastStatus, _lastHistory;
     private static readonly CameraEyeReplay Replay=new();
+    private static long _nextBridge,_bridges,_rejoined;
     private static long _limited,_desired,_unknown,_blocked;
     private static readonly CameraPoseHistory History = new();
 
@@ -151,7 +152,19 @@ internal static class CameraMotionReview
                 // Replay is isolated from all published witnesses.
                 try
                 {
-                    trial=Replay.Observe(new(identity,s.Camera.Value,s.Body.Value),frame.Index,now,resolved);
+                    var replayOwner=new EyeReplayOwner(identity,s.Camera.Value,s.Body.Value);
+                    trial=Replay.Observe(replayOwner,frame.Index,now,resolved);
+                    if(Replay.NeedsSeed&&now>=_nextBridge&&history=="reference_unverified"&&
+                        History.ReferenceFor(identity) is { } old&&
+                        old.TryBridgeBounds(envelope,out var travelToEye,out var low,out var high,out _)&&
+                        travelToEye.LengthSquared()<=16f)
+                    {
+                        _nextBridge=now+250;
+                        _bridges++;
+                        var padding=Vector3.Max(v.CamPos-low,high-v.CamPos)+new Vector3(.02f);
+                        var bridge=CameraWorldGeometry.Capture(v.Scene,owner,now,envelope,s.Root,padding);
+                        if(bridge!=null&&Replay.Rejoin(replayOwner,frame.Index,now,old,bridge))_rejoined++;
+                    }
                 }
                 catch(Exception) { Replay.Gap(); }
                 switch(trial.Kind)
@@ -175,7 +188,7 @@ internal static class CameraMotionReview
                 _nextLog=now+1000; _lastStatus=status; _lastHistory=history;
                 string candidate=trial.Kind is EyeConstraint.Desired or EyeConstraint.Limited?
                     FormattableString.Invariant($"{trial.Position}"):"none";
-                s.Log.Info($"[wcs-eye-replay] frame={frame.Index} result={trial.Kind} candidate={candidate} work={trial.Work} limited={_limited} desired={_desired} blocked={_blocked} unknown={_unknown}");
+                s.Log.Info($"[wcs-eye-replay] frame={frame.Index} result={trial.Kind} candidate={candidate} work={trial.Work} limited={_limited} desired={_desired} blocked={_blocked} unknown={_unknown} bridges={_bridges} rejoined={_rejoined}");
                 s.Log.Info(FormattableString.Invariant($"[wcs-motion-view] frame={frame.Index} epoch={_epoch} status={status} history={history} reference_frame={referenceFrame} local_contacts={contacts} local_evidence_lost={evidenceLost} published={_published} rejected={_rejected} root={s.Root} eye={s.Eye} capture_us={(Stopwatch.GetTimestamp()-start)*1000000d/Stopwatch.Frequency:F1}"));
             }
         }

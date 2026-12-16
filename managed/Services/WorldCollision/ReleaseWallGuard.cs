@@ -20,7 +20,7 @@ internal static class ReleaseWallGuard
     private readonly record struct FaceRow(DbId Part,DbId Owner,int Index,int Surface,MotionTriangle Triangle);
     private sealed record Sample(long Serial,nint Player,nint Area,uint ActorId,uint AreaId,DbId Scene,DbId Body,
         long Frame,long Tick,Vector3 Root,Vector3 Facing,SceneMutationStamp Marks,TemporalPoseStamp Pose,
-        long Attachment,SampleBodyBox[] Boxes,FaceRow[] Rows,MotionTriangle[] Faces,
+        long Attachment,SampleBodyBox[] Boxes,int Direct,FaceRow[] Rows,MotionTriangle[] Faces,
         CameraEnvelope? Eye,CameraEnvelope? ClearEye,ExtenderLog Log);
     internal readonly record struct Candidate(long Serial,ReleaseWallBracket Bracket,Vector3 Desired,float Height,
         nint Path=0,float Radius=0);
@@ -29,7 +29,11 @@ internal static class ReleaseWallGuard
     private static readonly Rc3ContactExchange Rc3Exchange=new();
     internal static Rc3ContactExchange.State Rc3Read()=>Rc3Exchange.Read();
     internal static bool Rc3Current(Rc3ContactExchange.State state)=>Rc3Exchange.Current(state);
-    internal static void RevokeRc3Window(){if(EmbeddedHostDriveTrace.Rc3WindowEnabled)Rc3Exchange.Revoke();}
+    internal static void RevokeRc3Window(){if(EmbeddedHostDriveTrace.Rc3WindowEnabled)
+        {
+            if(Rc3Exchange.Read().Window!=null)EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.ReceiptRevoked);
+            Rc3Exchange.Revoke();
+        }}
     internal static void PublishRc3Window(uint actor,uint area,long epoch,long input)
     {
         if(!EmbeddedHostDriveTrace.Rc3WindowEnabled||input<=0)return;
@@ -37,11 +41,14 @@ internal static class ReleaseWallGuard
         var r=Volatile.Read(ref _rc3Contact);var s=_sample;
         try
         {
-            if(r==null||s==null||s.Serial!=r.Sample||r.Actor!=actor||r.Area!=area||r.Epoch!=epoch||
+            if(r==null){EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.ReceiptAbsent);return;}
+            if(s==null||s.Serial!=r.Sample||r.Actor!=actor||r.Area!=area||r.Epoch!=epoch||
                 r.Schedule<=0||r.Schedule!=EmbeddedHostDriveTrace.Rc3ClientSchedule||
-                !CurrentRc3Contact(r))return;
+                !CurrentRc3Contact(r)){EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.ReceiptStale);return;}
             var w=new Rc3ContactWindow(r,input,s.Boxes,s.Faces[r.Bracket.Face],s.Eye,s.ClearEye);
-            if(CurrentRc3Contact(r))Rc3Exchange.Publish(ticket,w);
+            if(CurrentRc3Contact(r)&&Rc3Exchange.Publish(ticket,w))
+                EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.ReceiptPublished);
+            else EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.ReceiptStale);
         }
         catch(Exception){/* Never publish an incomplete copy. */}
     }
@@ -138,9 +145,10 @@ internal static class ReleaseWallGuard
     // Numeric witnesses from the effective mesh arena, including validated
     // skin palettes and composed pieces. Bounded rider traversal; never
     // infer a weapon/physics role from a node name or traverse the scene.
-    private static bool ReadBoxes(DbId scene,DbId body,Vector3 root,Span<SampleBodyBox> boxes,out int count)
+    private static bool ReadBoxes(DbId scene,DbId body,Vector3 root,Span<SampleBodyBox> boxes,out int count,out int direct,bool independentOnly=false)
     {
-        count=0;int work=0,links=0,parts=0;
+        direct=count=0;int work=0,links=0,parts=0;
+        int limit=independentOnly?32768:CaptureBudget;
         Span<DbId> owners=stackalloc DbId[32];owners[0]=body;int ownersCount=1;
         Span<Matrix4x4> palette=stackalloc Matrix4x4[64];
         for(int o=0;o<ownersCount;o++)
@@ -151,14 +159,18 @@ internal static class ReleaseWallGuard
                 links++;int child=k-1;
                 if(!SceneDb.Objects.LiveAt(child)||SceneDb.RiderParent(child)!=owner)continue;
                 var id=SceneDb.Objects.IdAt(child);
-                if(ActorAttachmentPolicy.Observe(scene,body,id).Kind!=ActorAttachmentKind.ComposedPiece)continue;
+                var kind=ActorAttachmentPolicy.Observe(scene,body,id).Kind;
+                if(kind!=ActorAttachmentKind.ComposedPiece&&
+                    !(independentOnly&&kind==ActorAttachmentKind.IndependentAttachment))continue;
                 if(ownersCount<owners.Length&&!owners[..ownersCount].Contains(id))owners[ownersCount++]=id;
             }
+            if(independentOnly&&(o==0||ActorAttachmentPolicy.Observe(scene,body,owner).Kind!=
+                ActorAttachmentKind.IndependentAttachment))continue;
             int first=SceneDb.ObjPartFirst[owner.Index],n=SceneDb.ObjPartCount[owner.Index];
             if(first<0||n<=0||n>512||(long)first+n>SceneDb.Parts.High)continue;
             for(int p=first;p<first+n;p++)
             {
-                if(++parts>1024||count==boxes.Length||work>=CaptureBudget)return count>0;
+                if(++parts>1024||count==boxes.Length||work>=limit)return count>0;
                 if(!Enabled(first,p,owner)||SceneDb.PartMerged[p]||
                     SceneDb.PartModel[p] is not { } model||model.Refusals!=0||
                     (uint)SceneDb.PartNode[p]>=(uint)model.Nodes.Length)continue;
@@ -177,7 +189,7 @@ internal static class ReleaseWallGuard
                     !AlloyRenderer.CopyDbSkinPalette(bone,palette)))continue;
                 uint gen=DrawRecipe.Gen(recipe);int range=DrawRecipe.Range(recipe);
                 var world=SceneDb.PartWorld[p];
-                if(!MeshArena.HostNumericBounds(range,skin,palette,world,root,ref work,CaptureBudget,
+                if(!MeshArena.HostNumericBounds(range,skin,palette,world,root,ref work,limit,
                     out _,out int rg,out var lo,out var hi,skipOversized:true))continue;
                 var box=new SampleBodyBox(lo,hi,true);
                 if(!box.Supported||!MeshArena.HostRangeMatches(range,rg)||!DrawRecipe.Held(recipe)||
@@ -186,6 +198,7 @@ internal static class ReleaseWallGuard
                     SceneDb.PartWorld[p]!=world||(skin&&(SceneDb.PartBoneBase[p]!=bone||
                     !AlloyRenderer.DbBoneEvidenceMatches(bone,evidence,palette))))continue;
                 boxes[count++]=box;
+                if(o==0)direct++;
             }
         }
         return count>0;
@@ -213,7 +226,7 @@ internal static class ReleaseWallGuard
             if(!ReadWalls(scene,root,rows,out int faces))return;
             _captureStatus="body_or_eye_inventory";
             Span<SampleBodyBox> boxes=stackalloc SampleBodyBox[ReleaseWallPolicy.MaxBoxes];
-            bool bodyReady=ReadBoxes(scene,body,root,boxes,out int count);
+            bool bodyReady=ReadBoxes(scene,body,root,boxes,out int count,out int direct);
             bool eyeReady=CameraMotionReview.TryWallEye(player,area,scene,body,root,out var eye,out var clearEye);
             if(!bodyReady&&!eyeReady)return;
             _captureStatus="capture_changed";
@@ -221,7 +234,7 @@ internal static class ReleaseWallGuard
                 CameraService.PlayerCreature()!=player||actor.Position!=root||actor.AreaPtr!=area)return;
             var triangles=new MotionTriangle[faces];for(int i=0;i<faces;i++)triangles[i]=rows[i].Triangle;
             _sample=new(++_serial,player,area,actor.Id,new CNWCArea(area).Id,scene,body,frame,Environment.TickCount64,
-                root,actor.Orientation,marks,pose,attachment,boxes[..count].ToArray(),rows[..faces].ToArray(),triangles,
+                root,actor.Orientation,marks,pose,attachment,boxes[..count].ToArray(),direct,rows[..faces].ToArray(),triangles,
                 eyeReady?eye:null,eyeReady?clearEye:null,log);
             _captures++;if(bodyReady)_bodySamples++;if(eyeReady)_eyeSamples++;
             _captureStatus=bodyReady?(eyeReady?"body_and_eye":"body_only"):"eye_only";
@@ -245,6 +258,30 @@ internal static class ReleaseWallGuard
             actor.Position==s.Root&&actor.Orientation==s.Facing&&c.PathFromServer==0&&c.CorrectionMs==0&&
             !JumpPositionService.AirborneFor(s.Player);
     }
+    // Arrays belong to one completed capture and are never mutated.
+    // This record cannot be used by the receipt or reconciliation APIs.
+    internal sealed record Observation(long Tick,Vector3 Root,Vector3 Facing,
+        SampleBodyBox[] Boxes,int Direct,SampleBodyBox[] Independent,MotionTriangle[] Faces,CameraEnvelope? Eye);
+    internal static Observation? ObserveInput(nint player,nint area,uint actorId,uint areaId)
+    {
+        try
+        {
+            var s=_sample;
+            if(s==null||s.Player!=player||s.Area!=area||s.ActorId!=actorId||s.AreaId!=areaId)
+            {EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.InventoryAbsent);return null;}
+            if(!SampleCurrent(s))
+            {EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.InventoryChanged);return null;}
+            // Keep attachments outside the input-veto sample and its work budget.
+            Span<SampleBodyBox> extra=stackalloc SampleBodyBox[8];
+            ReadBoxes(s.Scene,s.Body,s.Root,extra,out int attached,out _,independentOnly:true);
+            if(!SampleCurrent(s))
+            {EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.InventoryChanged);return null;}
+            EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.InventoryCopied);
+            return new(s.Tick,s.Root,s.Facing,s.Boxes,s.Direct,extra[..attached].ToArray(),s.Faces,s.Eye);
+        }
+        catch(Exception){EmbeddedHostDriveTrace.Rc3Count(Rc3Metric.InventoryFault);return null;}
+    }
+
     private static bool FaceCurrent(Sample s,int index)
     {
         if((uint)index>=(uint)s.Rows.Length)return false;

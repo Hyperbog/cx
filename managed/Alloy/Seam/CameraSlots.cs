@@ -459,7 +459,7 @@ internal static unsafe class CameraSlots
             Pick(cam, scene, px, py, from, to, HitKind.None, null, default);
             return 0;
         }
-        HitKind kind = SeamHit.Cast(scene, from, to, at, info, out DbId hit);
+        HitKind kind = SeamHit.Cast(scene, from, to, at, info, out DbId hit, cam);
         Pick(cam, scene, px, py, from, to, kind, at, hit);
         return (int)kind;
     }

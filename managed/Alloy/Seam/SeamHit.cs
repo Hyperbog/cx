@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using CX.Alloy.Db;
 using CX.Engine;
+using CX.Services.Camera;
 using CX.Framework;
 
 namespace CX.Alloy.Seam;
@@ -21,7 +22,7 @@ internal static unsafe class SeamHit
 
     /// <inheritdoc cref="Cast(DbId, Vector3, Vector3, Vec3*, nint)"/>
     /// <param name="obj">The object hit, for the slot that returns one.</param>
-    internal static HitKind Cast(DbId scene, Vector3 from, Vector3 to, Vec3* at, nint info, out DbId obj)
+    internal static HitKind Cast(DbId scene, Vector3 from, Vector3 to, Vec3* at, nint info, out DbId obj, DbId pixelCamera=default)
     {
         obj = default;
         // The ignore list comes from a small STACK of buffers, not one shared static: a cast can re-enter (a
@@ -46,6 +47,19 @@ internal static unsafe class SeamHit
             try { hit = HitTest.Cast(in q, out r); }
             finally { Ignore(info, _ignore[depth], false); }
             if (!hit) return HitKind.None;
+            // Both feedback routines also have a Scene::HitCheck arm
+            // which supplies its own segment instead of a camera handle.
+            if(MouseLookService.FeedbackPick&&r.Kind==HitKind.Object&&q.Objects&&q.BoxOnly)
+            {
+                var cam=CameraService.FeedbackCamera;
+                if((pixelCamera.IsNull||pixelCamera==cam)&&SceneDb.Cameras.Valid(cam)&&
+                SceneDb.Scenes.Valid(scene)&&SceneDb.SceneIsWorld[scene.Index]&&
+                SceneDb.CamScene[cam.Index]==scene&&DbCamera.ViewAngleOf(cam)>0&&
+                SceneDb.Objects.Valid(FirstPersonVisibility.TrackedBody)&&
+                SceneDb.CamFollow[cam.Index]==FirstPersonVisibility.TrackedBody&&
+                CameraService.DrivingWorldPick&&HitTest.WorldPickOccluded(q,r,DbCamera.PosOf(cam)))
+                    return HitKind.None;
+            }
             obj = r.Obj;
             if (at != null) { at->X = r.Point.X; at->Y = r.Point.Y; at->Z = r.Point.Z; }
             if (info != 0) HitTest.Fill(in r, (byte*)info);

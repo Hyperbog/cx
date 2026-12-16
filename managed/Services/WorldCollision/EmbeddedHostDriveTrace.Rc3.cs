@@ -237,6 +237,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
             if(!Rc3EnforcementQualified)
             {
                 Rc3Count(Rc3Metric.ShadowLine);
+                ReviewInventory(local.Inventory,s.Root,facing,delta);
                 if(window==null)Rc3Count(Rc3Metric.ShadowNoWindow);
                 else if(window.Receipt.Root!=s.Root)Rc3Count(Rc3Metric.ShadowRootMismatch);
                 else if(window.Receipt.Facing!=facing)Rc3Count(Rc3Metric.ShadowFacingMismatch);

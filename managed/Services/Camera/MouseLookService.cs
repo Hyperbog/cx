@@ -291,13 +291,28 @@ public sealed unsafe partial class MouseLookService : IExtenderService
         return _walkOrig(appInternal, x, y, z, flags, obj, extra);
     }
 
+    // Inventory drop and panel queries can share the camera slot. Only
+    // the two native feedback callers carry this synchronous scope.
+    [ThreadStatic] private static int _feedbackDepth;
+    internal static bool FeedbackPick=>_feedbackDepth>0;
+
     [UnmanagedCallersOnly]
     private static int OnPickHostile(IntPtr app, IntPtr* obj, IntPtr point, int* p3, int p4)
-        => TargetFire.OverridePick(obj, point, out int v) ? v : HidePlayer(_pickHostileOrig(app, obj, point, p3, p4), obj);
+    {
+        if(TargetFire.OverridePick(obj,point,out int v))return v;
+        ++_feedbackDepth;
+        try{return HidePlayer(_pickHostileOrig(app,obj,point,p3,p4),obj);}
+        finally{--_feedbackDepth;}
+    }
 
     [UnmanagedCallersOnly]
     private static int OnPickNonHostile(IntPtr app, IntPtr* obj, IntPtr point, int* p3, int p4)
-        => TargetFire.OverridePick(obj, point, out int v) ? v : HidePlayer(_pickNonHostileOrig(app, obj, point, p3, p4), obj);
+    {
+        if(TargetFire.OverridePick(obj,point,out int v))return v;
+        ++_feedbackDepth;
+        try{return HidePlayer(_pickNonHostileOrig(app,obj,point,p3,p4),obj);}
+        finally{--_feedbackDepth;}
+    }
 
     /// <summary>Both world picks are hooked (so <see cref="TargetFire"/>'s substitution has a seam to stand on).</summary>
     internal static bool PicksHooked => _pickHostileOrig != null && _pickNonHostileOrig != null;

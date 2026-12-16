@@ -359,6 +359,10 @@ public sealed unsafe class CameraService : IExtenderService
 
     /// <summary>One-shot: the layer had a pose to write and no live camera to write it to (DB mode only).</summary>
     private static bool _noSinkSaid;
+    [ThreadStatic] internal static DbId FeedbackCamera;
+    internal static bool DrivingWorldPick=>Mode==2&&CameraModes.Driving.Enabled.V&&
+        CameraModes.Driving.FirstPersonActive&&MouseLook.ActionEnabled&&!FreeCameraService.Active&&
+        !NpcDialogActive;
 
     // Only the world camera advances jumping; the game must remain the
     // authority for the camera's rotation and follow relationship.
@@ -425,6 +429,7 @@ public sealed unsafe class CameraService : IExtenderService
 #if CX_CONTACT_CAPTURE
         if(g!=Gate.NotWorldCamera)RenderSnapshot.BeginCameraIntent();
 #endif
+        if(g!=Gate.NotWorldCamera)FeedbackCamera=default;
         _gate = g; _mode = mode;
         // The engine changes follow yaw/pitch for NPC dialogue. Lock the player's last
         // first-person look while its conversation UI is visible, including the exit edge.
@@ -590,6 +595,7 @@ public sealed unsafe class CameraService : IExtenderService
                         FirstPersonVisibility.TrackedBody, actor, new CNWCCreature(player).DesiredPos, finalEye);
 #endif
                 c.PublishLegacyEye(final);
+                if(mode==2&&!fpDialog)FeedbackCamera=c.DbCameraId;
 #if CX_CONTACT_CAPTURE
                 if(mode==2&&!fpDialog&&!airborne&&!FreeCameraService.Active&&writeFov)
                     RenderSnapshot.RecordCameraIntent(player,c.DbCameraId,FirstPersonVisibility.TrackedBody,

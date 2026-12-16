@@ -19,6 +19,7 @@ internal sealed class CameraPoseHistory
     private long _referenceFrame=-1,_lastFrame=-1,_lastTick;
     private bool _observed,_gap,_previousConnected;
 
+    internal CameraEnvelope? ReferenceFor(CameraHistoryOwner owner)=>_owner==owner?_reference:null;
     internal void Gap() => _gap=true;
 
     internal CameraHistoryResult Observe(CameraHistoryOwner owner,long frame,long tick,CameraMotionWindow window)

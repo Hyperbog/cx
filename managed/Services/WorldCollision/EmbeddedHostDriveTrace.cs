@@ -33,7 +33,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #endif
 
 #if CX_CAMERA_MOTION_REVIEW
-    private sealed record ClientArea(uint Id,long Tick,uint ActorId,CameraMotionReview.Sample? Motion,DriveInputAssociation Input,int Thread,bool FilteredStop,long ControllerEpoch,long StopToken,long Schedule);
+    private sealed record ClientArea(uint Id,long Tick,uint ActorId,CameraMotionReview.Sample? Motion,DriveInputAssociation Input,int Thread,bool FilteredStop,long ControllerEpoch,long StopToken,long Schedule,ReleaseWallGuard.Observation? Inventory);
     internal readonly record struct ClientDrive(nint Actor,nint Area,CameraMotionReview.Sample? Motion,DriveInputAssociation Input);
     private readonly record struct HostDrive(nint Actor,nint Area,long Sequence,CameraMotionReview.Sample? Motion,DriveInputAssociation Input,ReleaseStopScope Stop,
         ClientArea Local,nint Action,nint Controller);
@@ -56,6 +56,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 
     internal static void NoteClientReturn(long before,long after)
     {
+        TraceReturn(before!=after);
         SampleCoordinatedClient();
         if(_client.Input.Serial>0&&AuditAvailable)
             Audit($"event=client_return input={_client.Input.Serial} send_before={before} send_after={after}");
@@ -125,8 +126,11 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         uint actorId = new CNWCObject(player).Id, areaId = new CNWCArea(areaPtr).Id;
         var motion = CameraMotionReview.Current(player,areaPtr,actorId,areaId);
         var input=new DriveInputAssociation(Interlocked.Increment(ref _inputSerial),held,releaseGrace);
-        Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion,input,Environment.CurrentManagedThreadId,filteredStop&&!held,StableControllerEpoch(),CameraDriveService.M11StopToken,Rc3ClientSchedule));
+        var inventory=_rc3Ready&&input.Active&&Rc3ClientSchedule>0?
+            ReleaseWallGuard.ObserveInput(player,areaPtr,actorId,areaId):null;
+        Volatile.Write(ref _area,new ClientArea(areaId,Environment.TickCount64,actorId,motion,input,Environment.CurrentManagedThreadId,filteredStop&&!held,StableControllerEpoch(),CameraDriveService.M11StopToken,Rc3ClientSchedule,inventory));
         _client = new(player,areaPtr,motion,input);
+        TraceDecision(input.Serial,player,legacyInput);
         WatchLifetime(player,areaPtr,input.Active,input.ReleaseGrace);
         PublishRc3ClientWindow();
         BeginCoordinated(player,areaPtr,actorId,areaId,input,filteredStop,legacyInput);
@@ -297,6 +301,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
 #endif
 #if CX_CAMERA_MOTION_REVIEW
         _rc3Step=CaptureRc3Step(scope,actor,start);
+        var predictionReview=BeginPredictionReview(_rc3Step);
 #endif
         // Preserve the legacy scope suppression. The independent prospective
         // scope is valid only for this synchronous native update.
@@ -315,6 +320,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace : IExtenderService
         }
         Vector3 end = obj.Position;
 #if CX_CAMERA_MOTION_REVIEW
+        FinishPredictionReview(predictionReview,scope,start,end,result);
         if(_rc3Veto is { } veto)
         {
             _rc3Veto=veto.ConfirmUpdate(scope.Sequence,result,EmbeddedDriveWindows.DriveRefused,start,end);

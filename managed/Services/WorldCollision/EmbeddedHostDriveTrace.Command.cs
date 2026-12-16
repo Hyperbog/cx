@@ -58,6 +58,7 @@ public sealed unsafe partial class EmbeddedHostDriveTrace
 
     private static void ObserveCommandAttempt(uint area,ushort heading,byte sequence,byte flags)
     {
+        TraceWire(heading,sequence,flags);
         long token=_commandBoundary.Token;
         if(token<=0)return;
         try

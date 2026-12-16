@@ -57,6 +57,11 @@ internal sealed class Rc3ContactExchange
 internal readonly record struct Rc3PredictionStamp(long Input,long Epoch,long Watch,long Generation,
     uint Actor,uint Area,Vector3 Root,Vector3 First,Vector3 Second,int Count)
 {
+    internal bool SingleEndpoint(out Vector3 goal)
+    {
+        goal=Count==2&&First==Root?Second:First;
+        return Valid&&goal.Z==Root.Z&&(Count==1||First==Root||Second==First);
+    }
     internal bool Valid=>Input>0&&Epoch>0&&Watch>0&&Generation>0&&Actor!=0&&Area!=0&&
         Count is 1 or 2&&FiniteWallFace.Finite(Root)&&FiniteWallFace.Finite(First)&&
         (Count==1||FiniteWallFace.Finite(Second));
@@ -76,14 +81,13 @@ internal sealed record Rc3RefusalReceipt(long Input,long Epoch,long Mutation,lon
     internal bool PredictionConflicts(in Rc3PredictionStamp live)
     {
         Vector3 leg=live.First==Root&&live.Count==2?live.Second:live.First;
-        return live.Valid&&leg.Z==Root.Z&&Contact.Impact(new(leg.X-Root.X,leg.Y-Root.Y),false);
+        return live.Valid&&live.Input==Input&&live.Epoch==Epoch&&live.Actor==Actor&&
+            live.Area==Area&&live.Root==Root&&leg.Z==Root.Z&&Contact.Impact(new(leg.X-Root.X,leg.Y-Root.Y),false);
     }
     // A same-count install must not discard a distinct second leg (which
     // might be a native-selected tangent). Limit to one endpoint or its
     // duplicated/origin-prefixed representation; current proof is separate.
     internal bool CanReconcile(in Rc3PredictionStamp live)
-        =>UpdateConfirmed&&live.Valid&&live.Root==Root&&live.First.Z==Root.Z&&
-            (live.Count==1||(live.Second.Z==Root.Z&&(live.First==Root||live.Second==live.First)))&&
-            PredictionConflicts(live);
+        =>UpdateConfirmed&&live.SingleEndpoint(out _)&&PredictionConflicts(live);
 }
 #endif

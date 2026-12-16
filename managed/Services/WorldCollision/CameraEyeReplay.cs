@@ -46,10 +46,23 @@ internal readonly record struct EyeReplayOwner(CameraHistoryOwner World,uint Cam
 internal sealed class CameraEyeReplay
 {
     private EyeReplayOwner _owner;
-    private CameraEnvelope? _last;
+    private CameraEnvelope? _last,_observed;
     private long _frame,_tick;
     private readonly MotionTriangle[] _scratch=new MotionTriangle[128];
-    internal void Gap()=>_last=default;
+    internal void Gap(){_last=null;_observed=null;}
+    internal bool NeedsSeed=>!_last.HasValue;
+
+    // Rejoin the simulation only after a fresh, nonempty, fully covered
+    // sweep from the retained reference. Never change real pose history.
+    internal bool Rejoin(EyeReplayOwner owner,long frame,long tick,CameraEnvelope reference,
+        CameraMotionWindow bridge)
+    {
+        if(!NeedsSeed||_observed is not { } observed||!observed.Equals(bridge.Pose)||_owner!=owner||_frame!=frame||_tick!=tick||
+            !bridge.MatchesReplay(owner.World,tick)||!bridge.IsClear(reference)||
+            !bridge.IsClear(bridge.Pose)||bridge.BridgeFailure(reference)!=null)return false;
+        _last=bridge.Pose;
+        return true;
+    }
 
     internal EyeConstraintResult Observe(EyeReplayOwner owner,long frame,long tick,CameraHistoryResult history)
     {
@@ -60,7 +73,7 @@ internal sealed class CameraEyeReplay
             window==null||!window.MatchesReplay(owner.World,tick))return default;
         bool adjacent=previous.HasValue&&owner==_owner&&frame==_frame+1&&tick>=_tick&&
             tick-_tick<CameraMotionWindow.LifetimeMs;
-        _owner=owner;_frame=frame;_tick=tick;
+        _owner=owner;_frame=frame;_tick=tick;_observed=window.Pose;
         if(!adjacent)
         {
             // Start only from a clear observed frame. Never infer a path

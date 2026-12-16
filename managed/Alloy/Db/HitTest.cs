@@ -386,6 +386,65 @@ public static class HitTest
         GroundHits++;
     }
 
+    // A second, visibility-only test after a first-person pixel box hit.
+    // Never turn a building's bounding box into a solid doorway.
+    internal static bool WorldPickOccluded(in HitQuery q,in HitResult hit,Vector3 eye)
+    {
+        if(!q.BoxOnly||!q.Objects||hit.Kind!=HitKind.Object||!SceneDb.Scenes.Valid(q.Scene)||
+            !SceneDb.SceneIsWorld[q.Scene.Index]||!SceneDb.Objects.Valid(hit.Obj)||
+            SceneDb.ObjScene[hit.Obj.Index]!=q.Scene||!float.IsFinite(eye.LengthSquared()))return false;
+        Vector3 end=hit.Point;
+        // A pick margin can project in front of a thin obstruction. Retest
+        // the winning part without expansion along the same pixel ray.
+        int target=hit.Part;
+        if((uint)target<(uint)SceneDb.Parts.High&&SceneDb.Parts.LiveAt(target)&&
+            Matrix4x4.Invert(SceneDb.PartWorld[target],out var inverse))
+        {
+            var a=Vector3.Transform(q.From,inverse);
+            var b=Vector3.Transform(q.To,inverse);
+            var lo=SceneDb.HitPartBMin[target];var hi=SceneDb.HitPartBMax[target];
+            int face=BoxFace(a,ref b,lo,hi,out _);
+            if(face>0)end=Vector3.Transform(b,SceneDb.PartWorld[target]);
+            else if(face==0&&q.BoxExpand!=Vector3.Zero)
+            {
+                var closest=Vector3.Clamp(Vector3.Transform(hit.Point,inverse),lo,hi);
+                end=Vector3.Transform(closest,SceneDb.PartWorld[target]);
+            }
+        }
+        if(!float.IsFinite(end.LengthSquared())||eye==end||Vector3.Dot(end-eye,q.To-eye)<=0)return false;
+        var candidates=Candidates;
+        int count=HitGrid.Query(eye,end,candidates);
+        for(int k=0;k<count;k++)
+        {
+            int o=candidates[k];
+            if(!SceneDb.Objects.LiveAt(o)||SceneDb.ObjScene[o]!=q.Scene||
+                !SceneDb.HitObjStatic[o]||!SceneDb.ObjVisible[o]||SceneDb.HitObjAlpha[o]<1f||
+                SceneDb.HitObjFadeAlpha[o]<1f||(SceneDb.HitObjClass[o]&(ClassCharacter|ClassEffect|ClassDoor))!=0||
+                !BoxHit(eye,end,SceneDb.HitObjBMin[o],SceneDb.HitObjBMax[o]))continue;
+            int first=SceneDb.ObjPartFirst[o],n=SceneDb.ObjPartCount[o];
+            if(first<0||n<=0||(long)first+n>SceneDb.Parts.High)continue;
+            for(int p=first;p<first+n;p++)
+            {
+                if(!SceneDb.Parts.LiveAt(p)||SceneDb.PartObj[p]!=SceneDb.Objects.IdAt(o)||
+                    SceneDb.PartMerged[p]||!SubtreeEnabled(first,p)||SceneDb.PartAlpha[p]<1f||IsWater(p)||
+                    SceneDb.PartModel[p] is not { } model||(uint)SceneDb.PartNode[p]>=(uint)model.Nodes.Length)continue;
+                var node=model.Nodes[SceneDb.PartNode[p]];
+                if(node.Kind!=NodeKind.TriMesh||node.Mesh==null)continue;
+                var mesh=HitBounds.Geometry(p,node.Mesh);
+                if(!mesh.Render||mesh.WalkMesh||mesh.TransparencyHint!=0||
+                    !Matrix4x4.Invert(SceneDb.PartWorld[p],out var inv))continue;
+                var a=Vector3.Transform(eye,inv);
+                var b=Vector3.Transform(end,inv);
+                if(!BoxHit(a,b,SceneDb.HitPartBMin[p],SceneDb.HitPartBMax[p]))continue;
+                var forward=b;var reverse=a;
+                // PolyHit is one-sided. Only a strict interior crossing hides a target.
+                if(MeshBvh.CastMesh(mesh,a,ref forward,1f,HitQuery.All,out _)>=0&&forward!=b&&forward!=a||
+                    MeshBvh.CastMesh(mesh,b,ref reverse,1f,HitQuery.All,out _)>=0&&reverse!=a&&reverse!=b)return true;
+            }
+        }
+        return false;
+    }
+
     /// <summary>A world scene's pass: its static set, or its objects. Both walk the same grid and the same
     /// per-object test; which records they admit is the only difference, which is why the engine's two
     /// quite different walks (a BSP recursion and a gob-list loop) collapse into one here.</summary>

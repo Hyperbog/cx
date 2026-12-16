@@ -93,15 +93,15 @@ internal static class GroundInputFixture
             var next=continuity.Select(f,s,Vector2.UnitY,110,new OrderedProbe(new(full,forward,side),calls));
             var first=preferSide?side:forward;
             var second=preferSide?forward:side;
-            int count=full!=blocked?1:first!=blocked?2:3;
-            Expect(calls.Count==count&&calls[0]==new Vector2(f,s),"full first and bounded probes");
+            int count=first!=blocked?1:full!=blocked?2:3;
             var firstAxis=preferSide?new Vector2(0,s):new Vector2(f,0);
             var secondAxis=new Vector2(f,s)-firstAxis;
-            if(count>=2)Expect(calls[1]==firstAxis,"fresh preferred component");
-            if(count==3)Expect(calls[2]==secondAxis,"alternate checked once");
-            var expected=full==clear?GroundInputKind.Requested:
-                full==unknown||first==unknown?GroundInputKind.NativeFallback:
-                first==clear||second==clear?GroundInputKind.Axis:
+            Expect(calls.Count==count&&calls[0]==firstAxis,"fresh retained component");
+            if(count>=2)Expect(calls[1]==new Vector2(f,s),"blocked axis rechecks request");
+            if(count==3)Expect(calls[2]==secondAxis,"no duplicate blocked axis");
+            var expected=first==clear?GroundInputKind.Axis:first==unknown?GroundInputKind.NativeFallback:
+                full==clear?GroundInputKind.Requested:full==unknown?GroundInputKind.NativeFallback:
+                second==clear?GroundInputKind.Axis:
                 second==blocked?GroundInputKind.Stopped:GroundInputKind.NativeFallback;
             var output=expected==GroundInputKind.Axis?(first==clear?firstAxis:secondAxis):
                 expected==GroundInputKind.Stopped?Vector2.Zero:new Vector2(f,s);
@@ -111,6 +111,16 @@ internal static class GroundInputFixture
         Expect(continuity.Select(1,0,Vector2.UnitY,200,wall).Kind==GroundInputKind.Stopped,"continuity blocked");
         Expect(continuity.Select(1,0,Vector2.UnitY,210,new VerdictProbe(clear,clear,clear)).Kind==GroundInputKind.Stopped,"single clear does not chatter");
         Expect(continuity.Select(1,0,Vector2.UnitY,220,new VerdictProbe(clear,clear,clear)).Kind==GroundInputKind.Requested,"confirmed clear resumes");
+        continuity.Reset();
+        for(int frame=0;frame<10;frame++)
+        {
+            var verdict=new VerdictProbe(frame%2==0?blocked:clear,blocked,clear);
+            Expect(continuity.Select(1,1,Vector2.UnitY,1000+frame*8,verdict)==axis,"alternating full verdict");
+        }
+        Expect(continuity.Select(1,1,Vector2.UnitY,1080,new VerdictProbe(clear,clear,clear)).Kind==
+            GroundInputKind.Requested,"open edge releases at deadline");
+        continuity.Select(1,1,Vector2.UnitY,1090,wall);
+        Expect(continuity.Select(-1,-1,Vector2.UnitY,1091,wall).Kind==GroundInputKind.Requested,"no retained reverse");
         continuity.Reset();
         continuity.Select(1,0,Vector2.UnitY,230,wall);
         Expect(continuity.Select(-1,0,Vector2.UnitY,240,wall).Kind==GroundInputKind.Requested,"reverse immediate");
@@ -301,6 +311,36 @@ internal static class GroundInputFixture
             !refusal.CanReconcile(predictedRc3 with {Count=2,Second=predictedRc3.First+Vector3.UnitZ*.01f}),"RC3 distinct tangent and different floor preserved");
         Expect(!refusal.CanReconcile(predictedRc3 with {First=wallRoot+Vector3.UnitY*.1f})&&
             !refusal.CanReconcile(predictedRc3 with {First=wallRoot}),"RC3 retreat and already stopped unchanged");
+        foreach(var foreign in new[]{predictedRc3 with {Input=22},predictedRc3 with {Actor=5},
+            predictedRc3 with {Area=6},predictedRc3 with {Epoch=6},predictedRc3 with {Root=wallRoot+Vector3.UnitX}})
+            Expect(!refusal.PredictionConflicts(foreign)&&!refusal.CanReconcile(foreign),"foreign prediction ignored");
+        var plan=predictedRc3 with {Root=Vector3.Zero,First=Vector3.UnitX};
+        var lease=new NativePathFence(1,5,7,false);
+        PredictionOutcome Compare(Rc3PredictionStamp p,Vector3 end,bool refused=false)=>
+            Rc3PredictionReview.Compare(p,p,lease,lease,21,5,3,4,Vector3.Zero,end,refused);
+        foreach(var p in new[]{plan,plan with {Count=2,Second=plan.First},
+            plan with {Count=2,First=plan.Root,Second=plan.First}})
+        {
+            Expect(Compare(p,plan.First)==PredictionOutcome.Endpoint,"exact endpoint");
+            Expect(Compare(p,plan.First*.5f)==PredictionOutcome.Partial,"short host step");
+            Expect(Compare(p,plan.First*2)==PredictionOutcome.Beyond,"host beyond waypoint");
+            Expect(Compare(p,Vector3.UnitY)==PredictionOutcome.Redirected,"turned");
+            Expect(Compare(p,-plan.First)==PredictionOutcome.Redirected,"opposite");
+            Expect(Compare(p,Vector3.Zero)==PredictionOutcome.NoTravel,"stationary host");
+            Expect(Compare(p,Vector3.Zero,true)==PredictionOutcome.Refused,"native refusal");
+            Expect(Compare(p,plan.First,true)==PredictionOutcome.MovedOnRefusal,"moved despite refusal");
+        }
+        Expect(Compare(plan with {Count=2,Second=Vector3.UnitY},plan.First)==PredictionOutcome.MultipleLegs,"keep tangent");
+        Expect(Compare(plan with {First=plan.Root},plan.Root)==PredictionOutcome.StationaryPlan,"zero intent");
+        Expect(Compare(plan with {Root=new(float.Epsilon,0,0)},plan.First)==PredictionOutcome.DifferentRoot,"no snapping");
+        Expect(Compare(plan,Vector3.UnitZ)==PredictionOutcome.DifferentFloor,"host floor changed");
+        Expect(Compare(plan,new(float.NaN))==PredictionOutcome.Invalid,"bad host readback");
+        Expect(Compare(default,plan.First)==PredictionOutcome.Missing,"no captured plan");
+        foreach(var changed in new[]{lease with {Watch=2},lease with {Epoch=6},lease with {Mutation=8},lease with {Busy=true}})
+            Expect(Rc3PredictionReview.Compare(plan,plan,lease,changed,21,5,3,4,plan.Root,plan.First,false)==
+                PredictionOutcome.Stale,"invalidated while native ran");
+        Expect(Rc3PredictionReview.Compare(plan,plan with {Generation=8},lease,lease,21,5,3,4,plan.Root,plan.First,false)==
+            PredictionOutcome.Stale,"replaced prediction");
         var schedule=new Rc3ScheduleState();
         schedule.Begin(10);
         Expect(!schedule.Current(10,10,1,false)&&schedule.Enter(true)&&schedule.Current(10,10,1,true),"RC3 client before host");

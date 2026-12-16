@@ -108,6 +108,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
     internal static long M11StopToken=>_m11Stopped?_m11StopSerial:0;
     private static int _m11Blocks, _m11Slides;
     private static GroundInputContinuity _m11Continuity;
+    [ThreadStatic] internal static Vector2 RequestedAxes;
     private static long _m11NextStopLog, _m11NextBlockLog;
 
     private static bool M11Scope => _probeOk && CameraService.Mode == 2 &&
@@ -184,6 +185,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
     }
     private static GroundInputChoice M11Filter(IntPtr creature, Vector3 right, ref float f, ref float s)
     {
+        RequestedAxes=new(f,s);
         var choice=_m11Continuity.Select(f,s,new Vector2(right.X,right.Y),Environment.TickCount64,new M11InputProbe(creature,right));
         if(choice.Kind is GroundInputKind.Axis or GroundInputKind.ContactTangent)_m11Slides++;
         f=choice.Forward;s=choice.Side;return choice;

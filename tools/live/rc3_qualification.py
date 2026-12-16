@@ -44,6 +44,15 @@ def report(rows, counts):
     residual = counts["HostUpdate"] - sum(counts[k] for k in (
         "OwnerOrQueueMiss", "PathMiss", "StepScope", "CaptureFault"))
     print(f"Capture balance residual={residual}")
+    if "ReviewStarted" in counts:
+        outcomes = ("Missing", "Stale", "DifferentFloor", "DifferentRoot", "MultipleLegs",
+                    "StationaryPlan", "Refused", "NoTravel", "MovedOnRefusal", "Endpoint",
+                    "Partial", "Beyond", "Redirected", "Invalid", "Interrupted")
+        total = sum(counts["Review" + name] for name in outcomes)
+        print(f"Prediction comparison balance residual={counts['ReviewStarted'] - total}")
+        print(f"Different starting roots={counts['ReviewDifferentRoot']}")
+        print(f"Stationary native refusals with predicted travel={counts['ReviewRefused']}")
+        print("Comparisons describe individual host updates. Command delivery is unverified.")
     if not counts["ScheduledLine"]:
         print("No scheduled native-clear observation. Inspect first rejection counters.")
     else:

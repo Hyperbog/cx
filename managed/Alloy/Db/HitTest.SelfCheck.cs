@@ -78,7 +78,7 @@ public static unsafe partial class HitTestCheck
     public static bool RunCameraGeometryReview()
     {
         var log = new ExtenderLog { Tap = Console.WriteLine };
-        return Empty(log, "CameraGeometryReview") && DbSceneSelfCheck.RunPublicationEvidence(log) && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log) && ActorPoseCoverage(log) && PosedSkinCoverage(log) && DbAnim.IntegratedTemporalCheck(log) && DbAnim.ExecutedRigidCheck(log) && DbAnim.ExecutedGraftCheck(log) && DbAnim.NamedStitchedInfluenceCheck(log) && CommonAnchorCoverage(log) && SceneMutationCoverage(log) && ProductionFoundationCoverage(log);
+        return Empty(log, "CameraGeometryReview") && DbSceneSelfCheck.RunPublicationEvidence(log) && CameraGeometry(log) && CameraDrawCoverage(log) && CameraObstacleCoverage(log) && CameraIntegratedCoverage(log) && CameraInventoryCoverage(log) && CameraRuntimeCoverage(log) && CameraSpatialCoverage(log) && CameraSpatialUpdateCoverage(log) && ActorPoseCoverage(log) && PosedSkinCoverage(log) && DbAnim.IntegratedTemporalCheck(log) && DbAnim.ExecutedRigidCheck(log) && DbAnim.ExecutedGraftCheck(log) && DbAnim.NamedStitchedInfluenceCheck(log) && CommonAnchorCoverage(log) && SceneMutationCoverage(log) && ProductionFoundationCoverage(log) && FirstPersonPicks(log);
     }
 
     // Real table lifecycle and draw scan; native pointers below are inert
@@ -594,6 +594,48 @@ public static unsafe partial class HitTestCheck
 
     // Real scene DB, real recipe/arena, synthetic geometry. No native
     // executable, no renderer submission and no assertion of runtime solidity.
+    private static bool FirstPersonPicks(ExtenderLog log)
+    {
+        var scene=Fixture.NewScene();
+        try
+        {
+            Vector3 eye=new(600,0,1);
+            var target=Fixture.CameraWall(scene,eye+4*Vector3.UnitX,true,HitTest.ClassCharacter,false);
+            var wall=Fixture.CameraWall(scene,eye+2*Vector3.UnitX,true);
+            var q=HitQuery.Pick(scene,eye+.1f*Vector3.UnitX,eye+6*Vector3.UnitX);
+            if(!HitTest.Cast(q,out var hit)||hit.Obj!=target||!HitTest.WorldPickOccluded(q,hit,eye))
+                return Fail(log,"ordinary box pick should pass through the static render mesh, pixel visibility should block");
+            q.BoxExpand=new Vector3(2.5f);
+            if(!HitTest.Cast(q,out hit)||hit.Obj!=target||!HitTest.WorldPickOccluded(q,hit,eye))
+                return Fail(log,"expanded box crossing wall");
+            q.BoxOnly=false;
+            if(HitTest.WorldPickOccluded(q,hit,eye))return Fail(log,"unrelated triangle test");
+            q.BoxOnly=true;q.BoxExpand=default;
+            SceneDb.HitObjClass[target.Index]=0;
+            q.From=eye+3*Vector3.UnitX;
+            if(!HitTest.Cast(q,out hit)||!HitTest.WorldPickOccluded(q,hit,eye))
+                return Fail(log,"obstruction before near plane");
+            if(HitTest.WorldPickOccluded(q,hit,q.From))return Fail(log,"visible prop");
+            Fixture.Move(wall,eye+2*Vector3.UnitX+Vector3.UnitY);
+            Fixture.CameraWall(scene,eye+2*Vector3.UnitX-Vector3.UnitY,true);
+            if(HitTest.WorldPickOccluded(q,hit,eye))return Fail(log,"open doorway");
+            Fixture.Move(wall,eye+2*Vector3.UnitX);
+            SceneDb.PartAlpha[SceneDb.ObjPartFirst[wall.Index]]=0;
+            if(HitTest.WorldPickOccluded(q,hit,eye))return Fail(log,"invisible wall");
+            // Eye inside a closed mesh sees only the back of the exit
+            // face. A single forward PolyHit misses it.
+            int part=SceneDb.ObjPartFirst[wall.Index];
+            SceneDb.PartAlpha[part]=1;
+            Fixture.Move(wall,eye);
+            if(!HitTest.WorldPickOccluded(q,hit,eye))return Fail(log,"reverse-facing wall");
+            Fixture.Move(wall,eye+5*Vector3.UnitX);
+            if(HitTest.WorldPickOccluded(q,hit,eye))return Fail(log,"wall behind prop");
+            log.Info("FIRST_PERSON_PIXEL_OCCLUSION_PASS");
+            return true;
+        }
+        finally { Fixture.Tear(); }
+    }
+
     private static bool ProductionFoundationCoverage(ExtenderLog log)
     {
         var scene=Fixture.NewScene();DbId tile=default;

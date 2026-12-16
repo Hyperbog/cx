@@ -47,6 +47,17 @@ internal static class CameraHistoryFixture
             new(-1,-2,-1),new(1,-.5f,2),ReadOnlySpan<MotionTriangle>.Empty,true)!;
         var lost=h.Observe(identity,13,230,remoteWindow);
         Expect(lost.Status=="reference_unverified" && lost.ReferenceFrame==12,"lost reference coverage");
+        var sim=new CameraEyeReplay();
+        var key=new EyeReplayOwner(identity,4,5);
+        sim.Observe(key,13,230,lost with {Window=At(beyond,230)});
+        var saved=h.ReferenceFor(identity)!.Value;
+        Expect(!sim.Rejoin(key,13,230,saved,At(beyond,230)),"rejoin cannot cross wall");
+        Expect(!sim.Rejoin(key,13,230,saved,remoteWindow),"empty coverage");
+        Expect(!sim.Rejoin(key,13,231,saved,At(approach,230)),"stale bridge");
+        Expect(!sim.Rejoin(key,13,230,saved,At(approach,230)),"substituted eye rejected");
+        sim.Observe(key,14,240,lost with {Window=At(approach,240)});
+        Expect(sim.Rejoin(key,14,240,saved,At(approach,240))&&h.ReferenceFor(identity)!.Value.Equals(saved),
+            "same side simulation only");
         Expect(h.Observe(identity with { Scene=31 },14,240,At(beyond,240)).Status=="bootstrap_clear","new scene identity");
         var cold=new CameraPoseHistory();
         Expect(cold.Observe(identity,1,100,At(overlap,100)).Status=="no_clear_reference","cold overlap");
