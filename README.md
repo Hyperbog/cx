@@ -1,3 +1,40 @@
+# Neverwinter Nights: Enhanced Edition in first person
+
+[Hyperbog/cx](https://github.com/Hyperbog/cx) builds on [NWNCX:EE](https://github.com/nwncxee/cx)
+to put the camera at the character's eyes while keeping the animated body visible
+and using the game's movement and combat systems.
+
+**Current test build · RC3 ARCH5 · Windows x64 · NWN:EE 8193.37-17 · Local single-player**
+
+ARCH5 passed [Windows build and packaging checks](https://github.com/Hyperbog/cx/actions/runs/49702455520).
+In-game verification is still open for sliding along walls, body and equipment
+clipping, camera clearance and names appearing through buildings. Back up your
+saves and configuration before testing.
+
+## Test ARCH5
+
+1. Get the [original Windows artifact](https://github.com/Hyperbog/cx/actions/runs/49702455520/artifacts/16955797409)
+   while available. GitHub may require sign-in. Match the build and verify its hashes
+   using the [candidate record](docs/first-person/testing.md) before running scripts.
+2. Follow the [installation and rollback guide](docs/release-arch5-validation.md).
+   Keep the extracted package and backup. Merge the eight activation keys into your existing
+   `cx.cfg`. The installer backs up and replaces `version.dll`.
+3. Run the [same-save comparisons](docs/first-person/testing.md#gameplay-checks).
+   Keep a separate complete `cx.log` for each launch.
+
+## Develop on main
+
+- [Current architecture and safety boundaries](docs/first-person/architecture.md)
+- [Open issues and acceptance criteria](docs/first-person/issues.md)
+- [Build history, rollback baselines and research index](docs/first-person/history.md)
+- [Source build prerequisites](BUILDING.md) and [ARCH5 Windows workflow](.github/workflows/wcs-arch5-candidate.yml)
+
+The upstream release links and platform instructions below apply to the base
+client extender. They do not distribute this fork's first-person candidate.
+
+<details>
+<summary>Upstream NWNCX:EE features, downloads, installation and credits</summary>
+
 ![NWNCX:EE: Neverwinter Nights: Enhanced Edition Client Extender](media/banner.webp)
 
 # NWNCX:EE (CX)
@@ -162,3 +199,5 @@ Michał Piasecki: mpiasecki720@protonmail.com
 ## License
 
 MIT; see `LICENSE`. Third-party notices ship in each release as `LICENSES.txt`.
+
+</details>

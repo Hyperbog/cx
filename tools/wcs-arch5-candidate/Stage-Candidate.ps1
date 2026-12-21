@@ -4,14 +4,27 @@ $tree=(git rev-parse 'HEAD^{tree}').Trim()
 if($source -ne $env:GITHUB_SHA -or $tree -notmatch '^[0-9a-f]{40}$'){throw 'Source mismatch'}
 git diff --exit-code HEAD
 if($LASTEXITCODE -ne 0){throw 'Tracked source changed'}
-# Packaging-only checkpoint: no runtime or build source changes relative
-# to the exact RC3 startup hotfix source that passed Windows qualification.
+# Allow only enumerated packaging, validation workflow and documentation files.
+# Runtime and build inputs must still match the qualified ARCH5 source.
 $runtimeSource='ee70dba3be3df493181086bf2f2c40a46ea8ccf0'
 $runtimeTree=(git rev-parse "$runtimeSource^{tree}").Trim()
 if($runtimeTree -ne '2fa6aae137383a9b0c57eb62a17294b8625a27ac'){throw 'Qualified runtime tree mismatch'}
-$changed=@(git diff --name-only $runtimeSource HEAD)
+$changed=@(git diff --no-renames --name-only $runtimeSource HEAD)
 if($LASTEXITCODE -ne 0){throw 'Unable to compare qualified source'}
-$allowed=@('.github/workflows/wcs-arch5-candidate.yml','tools/wcs-arch5-candidate/Stage-Candidate.ps1','tools/wcs-arch5-candidate/WCS-Install.ps1','tools/wcs-arch5-candidate/Test-Installer.ps1','tools/wcs-arch5-candidate/RC3-activation.cfg','docs/release-arch5-validation.md')
+$allowed=@(
+    '.github/workflows/wcs-arch5-candidate.yml',
+    'tools/wcs-arch5-candidate/Stage-Candidate.ps1',
+    'tools/wcs-arch5-candidate/WCS-Install.ps1',
+    'tools/wcs-arch5-candidate/Test-Installer.ps1',
+    'tools/wcs-arch5-candidate/RC3-activation.cfg',
+    'docs/release-arch5-validation.md',
+    'README.md',
+    '.github/workflows/wcs-contact-compile.yml',
+    'docs/first-person/architecture.md',
+    'docs/first-person/history.md',
+    'docs/first-person/issues.md',
+    'docs/first-person/testing.md'
+)
 foreach($p in $changed){if($p -cnotin $allowed){throw "Unexpected runtime/source change: $p"}}
 $expected=[ordered]@{
     'cx_openal.dll'='3963b06e319180700be0bcc0d027336664bb3a4975876b4a5442f10746fab5b4'
