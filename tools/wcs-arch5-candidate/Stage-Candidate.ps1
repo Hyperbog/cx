@@ -9,7 +9,7 @@ if($LASTEXITCODE -ne 0){throw 'Tracked source changed'}
 $runtimeSource='ee70dba3be3df493181086bf2f2c40a46ea8ccf0'
 $runtimeTree=(git rev-parse "$runtimeSource^{tree}").Trim()
 if($runtimeTree -ne '2fa6aae137383a9b0c57eb62a17294b8625a27ac'){throw 'Qualified runtime tree mismatch'}
-$changed=@(git diff --no-renames --name-only $runtimeSource HEAD)
+$changed=@(git diff --no-renames --name-status $runtimeSource HEAD)
 if($LASTEXITCODE -ne 0){throw 'Unable to compare qualified source'}
 $allowed=@(
     '.github/workflows/wcs-arch5-candidate.yml',
@@ -23,33 +23,39 @@ $allowed=@(
     'docs/first-person/architecture.md',
     'docs/first-person/history.md',
     'docs/first-person/issues.md',
-    'docs/first-person/testing.md'
+    'docs/first-person/testing.md',
+    '.github/actions/wcs-windows/action.yml',
+    '.github/workflows/wcs-diagnostics.yml',
+    'tools/wcs-packaging/Test-Payload.ps1'
 )
-foreach($p in $changed){if($p -cnotin $allowed){throw "Unexpected runtime/source change: $p"}}
-$expected=[ordered]@{
-    'cx_openal.dll'='3963b06e319180700be0bcc0d027336664bb3a4975876b4a5442f10746fab5b4'
-    'phonon.dll'='ca3dbc01dbc24492717011e80f6a51404ca143ae344ca660971d2c983f1e058d'
-    'shaderc_shared.dll'='8e13592eac48b94755e4aa4c41552b210b41ca906d0bfe35b0a6d47a97d0b7c6'
-    'vma.dll'='504da73d9a8bb5acca40d8b563d8898c536329de07a1638f8cd9dbe1126d661e'
+# These exact paths may only disappear from the qualified runtime tree.
+$retired=@(
+    '.github/workflows/wcs-accelerated-candidate.yml',
+    '.github/workflows/wcs-arch4-candidate.yml',
+    '.github/workflows/wcs-camera-motion-package.yml',
+    '.github/workflows/wcs-contact-package.yml',
+    '.github/workflows/wcs-rc3-candidate.yml',
+    'tools/wcs-arch4-candidate/RC3-activation.cfg',
+    'tools/wcs-arch4-candidate/Stage-Candidate.ps1',
+    'tools/wcs-arch4-candidate/Test-Installer.ps1',
+    'tools/wcs-arch4-candidate/WCS-Install.ps1',
+    'tools/wcs-candidate/Stage-Candidate.ps1',
+    'tools/wcs-rc3-candidate/RC3-activation.cfg',
+    'tools/wcs-rc3-candidate/Stage-Candidate.ps1',
+    'tools/wcs-rc3-candidate/Test-Installer.ps1',
+    'tools/wcs-rc3-candidate/WCS-Install.ps1'
+)
+foreach ($row in $changed) {
+    $status, $path = $row -split "`t", 2
+    if ($status -ceq 'D' -and $path -cin $retired) { continue }
+    if ($status -cnotin @('A','M') -or $path -cnotin $allowed) {
+        throw "Unexpected runtime/source change: $row"
+    }
 }
-foreach($name in $expected.Keys){
-    $h=(Get-FileHash -LiteralPath (Join-Path 'cx-windows-x64' $name)).Hash.ToLowerInvariant()
-    if($h -ne $expected[$name]){throw "Companion mismatch: $name"}
-    Write-Host "COMPANION_MATCH $name $h"
-}
-$dll='cx-windows-x64/version.dll'
-$f=[IO.File]::OpenRead((Resolve-Path -LiteralPath $dll).Path)
-try{
-    $r=[IO.BinaryReader]::new($f)
-    if($r.ReadUInt16() -ne 0x5a4d){throw 'Invalid MZ signature'}
-    $f.Position=0x3c;$pe=$r.ReadInt32()
-    if($pe -lt 64 -or $pe -gt $f.Length-26){throw 'Invalid PE offset'}
-    $f.Position=$pe
-    if($r.ReadUInt32() -ne 0x4550 -or $r.ReadUInt16() -ne 0x8664){throw 'Not x64 PE'}
-    $f.Position=$pe+24
-    if($r.ReadUInt16() -ne 0x20b){throw 'Not PE32+'}
-}finally{$f.Dispose()}
-$hash=(Get-FileHash -LiteralPath $dll).Hash.ToLowerInvariant()
+$payload = & ./tools/wcs-packaging/Test-Payload.ps1
+$dll = $payload.Dll
+$hash = $payload.Hash
+$expected = $payload.Companions
 $m=[ordered]@{
     schema=5;release='1.0-rc3-arch5';purpose='Experimental integrated single-player gameplay qualification candidate'
     qualified_runtime_source=$runtimeSource;qualified_runtime_tree=$runtimeTree;qualified_runtime_ci=49698619755;qualified_runtime_gameplay_build_ci=49698619674

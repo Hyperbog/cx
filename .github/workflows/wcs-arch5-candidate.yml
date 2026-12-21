@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/wcs-windows/action.yml'
+      - 'tools/wcs-packaging/Test-Payload.ps1'
       - '.github/workflows/wcs-arch5-candidate.yml'
       - 'tools/wcs-arch5-candidate/**'
       - 'docs/release-arch5-validation.md'
@@ -34,34 +36,7 @@ jobs:
       - name: Installer preflight on disposable files
         shell: pwsh
         run: ./tools/wcs-arch5-candidate/Test-Installer.ps1 -Package 'tools/wcs-arch5-candidate'
-      - name: Off-game policy and reference checks
-        run: dotnet run --project tools/wcs-contact-check/wcs-contact-check.csproj -c Release
-      - name: Full scene database regression
-        run: dotnet run --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:CXContactCapture=true -p:PublishAot=false -p:RuntimeIdentifier=win-x64
-      - name: Actual RC3 startup configuration regression (fresh processes)
-        shell: pwsh
-        run: |
-          dotnet run --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:PublishAot=false -p:RuntimeIdentifier=win-x64 -- --startup-knobs=default
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet run --no-build --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:PublishAot=false -p:RuntimeIdentifier=win-x64 -- --startup-knobs=enabled
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
-      - name: Execute off-game NativeAOT qualification
-        shell: pwsh
-        run: |
-          dotnet publish tools/wcs-contact-check/wcs-contact-check.csproj -c Release -r win-x64 -p:PublishAot=true -o "${{ runner.temp }}/wcs-aot"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "${{ runner.temp }}/wcs-aot/wcs-contact-check.exe"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Compile gameplay candidate
-        shell: bash
-        run: ./build-win-native.sh
-      - name: Controlled native trampoline qualification
-        shell: pwsh
-        run: ./tools/wcs-trampoline-check/run.ps1
-      - name: Controlled NativeAOT callback qualification
-        shell: pwsh
-        run: ./tools/wcs-trampoline-check/run-aot.ps1
+      - uses: ./.github/actions/wcs-windows
       - name: Verify stage and exercise installer
         shell: pwsh
         run: |

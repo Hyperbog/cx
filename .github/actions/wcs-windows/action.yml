@@ -1,0 +1,52 @@
+name: First-person Windows checks
+description: Run managed, scene, startup, NativeAOT, native build and callback checks
+runs:
+  using: composite
+  steps:
+    - name: Off-game observer checks
+      shell: pwsh
+      run: dotnet run --project tools/wcs-contact-check/wcs-contact-check.csproj -c Release
+
+    - name: Real scene database and motion snapshot checks
+      shell: pwsh
+      run: dotnet run --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:CXContactCapture=true -p:PublishAot=false -p:RuntimeIdentifier=win-x64
+
+    - name: Actual RC3 startup configuration regression (fresh processes)
+      env:
+        CXClearancePreview: 'true'
+        CXEmbeddedHostTrace: 'true'
+        CXCameraMotionReview: 'true'
+        CXEmbeddedHostClearance: 'false'
+      shell: pwsh
+      run: |
+        dotnet run --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:PublishAot=false -p:RuntimeIdentifier=win-x64 -- --startup-knobs=default
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        dotnet run --no-build --project tools/wcs-world-check/wcs-world-check.csproj -c Release -p:PublishAot=false -p:RuntimeIdentifier=win-x64 -- --startup-knobs=enabled
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+
+    - name: Execute off-game NativeAOT qualification
+      shell: pwsh
+      run: |
+        dotnet publish tools/wcs-contact-check/wcs-contact-check.csproj -c Release -r win-x64 -p:PublishAot=true -o "${{ runner.temp }}/wcs-aot"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & "${{ runner.temp }}/wcs-aot/wcs-contact-check.exe"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Compile camera motion observer
+      env:
+        CXClearancePreview: 'true'
+        CXEmbeddedHostTrace: 'true'
+        CXCameraMotionReview: 'true'
+        CXEmbeddedHostClearance: 'false'
+      shell: bash
+      run: ./build-win-native.sh
+
+    - name: Controlled native trampoline qualification
+      shell: pwsh
+      run: ./tools/wcs-trampoline-check/run.ps1
+
+    - name: Controlled NativeAOT callback detour qualification
+      shell: pwsh
+      run: ./tools/wcs-trampoline-check/run-aot.ps1

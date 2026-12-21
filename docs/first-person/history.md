@@ -1,7 +1,7 @@
 # First-person history and rollback
 
 Use the [current candidate record](testing.md) for testing. Older notes describe
-their own checkpoints. Historical paths stay in place for script references,
+their own checkpoints. Historical documents stay in place for script references,
 links and reproducible source comparisons.
 
 ## Build lineage on main
@@ -32,3 +32,22 @@ authorizing a replacement. Never use an unknown installed hash as approval.
 For the full file list run `git ls-files 'docs/efp-*' 'docs/release-*'`
 from the repository root. Use the pinned commits above for historical packaging
 logic. Old staging scripts can reject current source by design.
+
+## Packaging after Phase 1
+
+| Entry point | When to use it |
+| --- | --- |
+| [Windows validation](../../.github/workflows/wcs-contact-compile.yml) | Check changes to native contact, camera, feedback or related code. No candidate is published. |
+| [ARCH5 packaging](../../.github/workflows/wcs-arch5-candidate.yml) | Build the current diagnostic candidate on main. This runs the [shared Windows checks](../../.github/actions/wcs-windows/action.yml), installer tests, source gate and ZIP round trip. |
+| [Historical diagnostics](../../.github/workflows/wcs-diagnostics.yml) | Manually select a pinned observer from main. The default camera profile uses c731a7df. The historical host-clearance profile uses 523d405f with legacy host clearance enabled. Keep these artifacts separate from ARCH5. |
+
+ARCH5 and both observers use the same [Windows payload checks](../../tools/wcs-packaging/Test-Payload.ps1).
+A rebuild has its own commit and digest. Only use the original hashes for the
+original package. Preserve the source-specific backup made by the installer.
+
+The RC2, HF1 and ARCH4 packaging jobs have retired. Current source must never
+be packaged under those labels. The [pre-consolidation tree](https://github.com/Hyperbog/cx/tree/2cd3a2cf0c173d55282af66f2d1c4da3df76451d/tools)
+preserves their scripts for inspection. Recover an original release's installer
+and configuration from its verified archive. For historical checks use the
+corresponding source checkpoint above. The RC2 installer and its disposable
+test remain in tools/wcs-candidate because EFP-5D still calls them.
