@@ -22,6 +22,7 @@ $allowed=@(
     '.github/workflows/wcs-contact-compile.yml',
     'docs/first-person/architecture.md',
     'docs/first-person/history.md',
+    'docs/first-person/claude-handoff.md',
     'docs/first-person/issues.md',
     'docs/first-person/testing.md',
     '.github/actions/wcs-windows/action.yml',

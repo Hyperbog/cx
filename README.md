@@ -24,6 +24,8 @@ saves and configuration before testing.
 
 ## Develop on main
 
+Start with the [Phase 2 engineering handoff](docs/first-person/claude-handoff.md) for build history, runtime evidence and the gameplay test plan.
+
 - [Current architecture and safety boundaries](docs/first-person/architecture.md)
 - [Open issues and acceptance criteria](docs/first-person/issues.md)
 - [Build history, rollback baselines and research index](docs/first-person/history.md)
