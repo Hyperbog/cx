@@ -78,3 +78,23 @@ uploaded, released, installed or provided to the player. Compilation
 does not constitute execution of the managed self-check or native symbol
 qualification. Native witnesses and the first camera consumer remain
 a separate checkpoint requiring review and explicit approval.
+
+## Checkpoint 2.1: Windows-only development mandate
+
+As of 2026-12-26, the exclusive target until EFP completion is Windows x64.
+All earlier cross-platform qualification language above is historical, not a
+current requirement. Do not add Linux-specific EFP code, run Linux builds
+or tests, or schedule Linux qualification. Keep inherited upstream Linux
+code and workflows intact; do not remove unrelated upstream functionality.
+The EFP branch workflow uses Windows runners only. Documentation-only
+changes no longer trigger compilation. Do not change game installations
+or enable gameplay without a separately approved checkpoint.
+
+Windows evidence for checkpoint 2.0, commit f7556f950d3a81e1ac7450aa2b1c6a35e0c9aae1,
+Actions run 51913559736: release library check passed; 1836 core unit tests,
+8 EFP integration tests, 5 additional upstream tests and 1 targeted FFI test
+passed. NativeAOT Windows extender compiled and linked. The native symbol
+check was skipped because nwmain.exe was unavailable on CI. No managed
+runtime self-check or gameplay validation is claimed. The workflow-only
+change at 8d9aeaa5e4a8a78034e923ab43615646604b2143 does not alter executable
+source.
