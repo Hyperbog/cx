@@ -1,9 +1,31 @@
-//! EFP pure compatibility foundation. No host callers, hooks, engine memory or settings.
+//! EFP pure compatibility foundation. No gameplay callers, hooks or engine memory.
 //! Historical math: Hyperbog/cx@5ef22ebd, Camera/JumpPhysics/CbmsProfile.cs.
 //! Eligibility inputs are witnesses supplied by a future adapter, not native verification.
 //! This module grants no authority to publish a camera or submit a game action.
 
 use crate::math::{atan2_f32, sqrt_f32, tan_f32};
+
+// This is registration readiness, not the per-frame Scope below.
+// Checkpoint 2.0 has no Ready variant: a preference is never authority.
+// The next runtime checkpoint must explicitly qualify and extend this contract.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Registration {
+    Off = 0,
+    UnsupportedPlatform = 1,
+    NativeUnqualified = 2,
+}
+
+pub const fn registration(requested: bool, windows_x64: bool) -> Registration {
+    if !requested {
+        Registration::Off
+    } else if !windows_x64 {
+        Registration::UnsupportedPlatform
+    } else {
+        Registration::NativeUnqualified
+    }
+}
+
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Profile {
