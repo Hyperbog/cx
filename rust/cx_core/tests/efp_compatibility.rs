@@ -156,3 +156,16 @@ fn cache_identity_and_expiry_invalidate() {
     cache.clear();
     assert!(cache.current(READY, OWNER, 101).is_none());
 }
+
+#[test]
+fn registration_never_arms_gameplay() {
+    use cx_core::efp::{Registration, registration};
+    assert_eq!(registration(false, false), Registration::Off);
+    assert_eq!(registration(false, true), Registration::Off);
+    assert_eq!(registration(true, false), Registration::UnsupportedPlatform);
+    assert_eq!(registration(true, true), Registration::NativeUnqualified);
+    // Stable FFI values; none is a grant of runtime authority.
+    assert_eq!(Registration::Off as u8, 0);
+    assert_eq!(Registration::UnsupportedPlatform as u8, 1);
+    assert_eq!(Registration::NativeUnqualified as u8, 2);
+}
