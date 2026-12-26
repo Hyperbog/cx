@@ -136,6 +136,13 @@ internal struct RustInteractInitResult
 
 public static unsafe partial class RustHost
 {
+    // EFP checkpoint 2.0: diagnostic-only query, never activation.
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_efp_registration(byte requested);
+
+    internal static byte EfpRegistration(bool requested)
+        => cxrs_efp_registration(requested ? (byte)1 : (byte)0);
+
     // ---- Bridge ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
