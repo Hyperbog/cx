@@ -10,6 +10,7 @@ internal static class CameraKnobs
     internal static void Declare()
     {
         _ = CameraModes.ByMode; _ = PhotoMode.G; _ = ActionCam.G; _ = TabTarget.G;
+        _ = EfpKnobs.G;
     }
 
     internal const float FovMin = 10f, FovMax = 120f;
@@ -123,6 +124,7 @@ internal static class CameraKnobs
           "actioncam.hidehudcursor is a User toggle defaulting on that syncs cursor visibility on change");
         check.Expect(KnobGroup.Find("walk.enabled") == null, "the step guard has no off switch: it is not a preference");
         log.Info(check.Ok ? "CameraKnobs.SelfCheck: passed" : "CameraKnobs.SelfCheck: FAILED");
+        EfpKnobs.SelfCheck(log);
     }
 }
 
