@@ -5,6 +5,11 @@ on:
       - port/efp-compatibility
     paths:
       - 'rust/cx_core/**'
+      - 'rust/cx_ffi/**'
+      - 'rust/cx_host/**'
+      - 'managed/**'
+      - 'docs/efp-compatibility.md'
+      - 'build-win-native.sh'
       - 'rust/Cargo.toml'
       - 'rust/Cargo.lock'
       - '.github/workflows/efp-compatibility.yml'
@@ -31,3 +36,27 @@ jobs:
         run: cargo +1.95.0 check --manifest-path rust/Cargo.toml --locked -p cx_core --lib --release
       - name: Run core regression and compatibility tests
         run: cargo +1.95.0 test --manifest-path rust/Cargo.toml --locked -p cx_core
+      - name: Test read-only EFP ABI
+        run: cargo +1.95.0 test --manifest-path rust/Cargo.toml --locked -p cx_ffi --lib efp_registration_ffi_never_grants_authority
+  windows-extender:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.401
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+      - name: Pin Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          rustup default 1.95.0
+      - name: Compile and link Windows extender (no artifact upload)
+        shell: bash
+        run: ./build-win-native.sh
