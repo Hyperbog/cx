@@ -5,6 +5,7 @@ extern crate alloc;
 pub mod alloy;
 pub mod anim;
 pub mod camera;
+pub mod efp;
 pub mod formats;
 pub mod framework;
 pub mod graphics;
