@@ -1,13 +1,9 @@
-//! EFP compatibility checkpoint 1: test-only reference models, no runtime integration.
-//! Source pins: U 37f4c08f1912fd407c70563e30290b49d00329ce;
-//! F 5ef22ebd3976d40d2293524a857cdcf4de852f7d.
-//! Historical reference: F managed/Services/Camera/JumpPhysics/CbmsProfile.cs
-//! and managed/Services/WorldCollision/EmbeddedHostDriveTrace.Cbms.cs.
-//! Only the axis tests exercise current upstream production code.
-//! The other models define proposed contracts; they do not qualify live hooks,
-//! native layouts, actor-id normalization, projection publication, or collision.
+//! Checkpoint 1.2: fixed independent vectors exercise the pure EFP core.
+//! Source pins: upstream 37f4c08f; historical fork 5ef22ebd.
+//! No engine access: these tests do not qualify native layout or runtime ownership.
 
 use cx_core::camera::drive::{key_axes, resolve_face_mode};
+use cx_core::efp::{Owner, Profile, ProfileCache, Scope, sample_usable, vertical_fov};
 
 #[test]
 fn upstream_axes_and_action_lock() {
@@ -33,43 +29,6 @@ fn upstream_axes_and_action_lock() {
     assert!(!resolve_face_mode(true,false,true,1,0,0,0));
 }
 
-#[derive(Clone, Copy)]
-struct Profile {
-    race: i32, str_: i32, dex: i32, con: i32,
-    barbarian: i32, monk: i32, levels: i32,
-}
-
-impl Profile {
-    fn valid(self) -> bool {
-        (0..=6).contains(&self.race)
-            && [self.str_,self.dex,self.con].iter().all(|v| (1..=100).contains(v))
-            && (1..=255).contains(&self.levels)
-            && self.barbarian >= 0 && self.monk >= 0
-            && i64::from(self.barbarian) + i64::from(self.monk) <= i64::from(self.levels)
-    }
-    fn ability(v: i32) -> f32 { ((v - 10) as f32 * 0.5).floor() }
-    fn race_scale(self) -> f32 { if matches!(self.race,0|2|3) { 2.0/3.0 } else { 1.0 } }
-    fn ground(self, run: bool) -> f32 {
-        if !self.valid() { return 1.0; }
-        let (s,d,c) = (Self::ability(self.str_),Self::ability(self.dex),Self::ability(self.con));
-        let factor = if run { 1.0+0.035*s+0.025*d+0.015*c } else { 1.0+0.025*d+0.01*c };
-        self.race_scale() * factor.clamp(0.8,1.2)
-    }
-    fn rate(self, native: f32, run: bool) -> f32 {
-        if native.is_finite() && native > 0.0 && native <= 50000.0 {
-            native * self.ground(run)
-        } else { native }
-    }
-    fn impulse(self) -> f32 {
-        if !self.valid() { return 5.0; }
-        let training = (if self.barbarian > 0 {0.04_f32} else {0.0})
-            .max((self.monk as f32 * 0.008).min(0.12));
-        let factor = 1.0+0.025*Self::ability(self.str_)+0.015*Self::ability(self.dex)
-            +0.01*Self::ability(self.con)+training;
-        5.0 * self.race_scale().sqrt() * factor.clamp(0.8,1.2)
-    }
-    fn rise(self) -> f32 { let r = self.impulse()/5.0; 1.15*r*r }
-}
 const BASE: Profile = Profile {race:6,str_:10,dex:10,con:10,barbarian:0,monk:0,levels:1};
 fn near(actual: f32, expected: f32) {
     assert!((actual-expected).abs() < 0.0001, "actual {actual}, expected {expected}");
@@ -120,33 +79,15 @@ fn cbms_invalid_and_native_rate_passthrough() {
     assert!(p.rate(f32::NAN,true).is_nan());
 }
 
-fn vertical_fov(horizontal_deg: f64, aspect: f64) -> Option<f64> {
-    if !horizontal_deg.is_finite() || horizontal_deg <= 0.0 || horizontal_deg >= 180.0
-        || !aspect.is_finite() || aspect <= 0.0 { return None; }
-    let v = 2.0 * ((horizontal_deg.to_radians()*0.5).tan()/aspect).atan();
-    Some(v.to_degrees())
-}
-
 #[test]
 fn lens_reference_vectors() {
     for (h,a,expected) in [(90.0,16.0/9.0,58.715507),(90.0,4.0/3.0,73.739795),
                             (90.0,1.0,90.0)] {
         assert!((vertical_fov(h,a).unwrap()-expected).abs()<0.0001);
     }
-    for (h,a) in [(0.0,1.0),(180.0,1.0),(90.0,0.0),(f64::NAN,1.0),(90.0,f64::INFINITY)] {
+    for (h,a) in [(0.0,1.0),(180.0,1.0),(90.0,0.0),(f32::NAN,1.0),(90.0,f32::INFINITY)] {
         assert!(vertical_fov(h,a).is_none());
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Owner { actor: u32, area: u32, epoch: i64 }
-
-// Identity inputs are already normalized; this is not a native owner resolver.
-fn sample_usable(ready: bool, single_player: bool, sample: Owner, current: Owner,
-                 captured_ms: i64, now_ms: i64) -> bool {
-    ready && single_player && sample == current && current.actor != 0
-        && current.area != 0 && current.epoch > 0
-        && now_ms.checked_sub(captured_ms).is_some_and(|age| (0..2000).contains(&age))
 }
 
 #[test]
@@ -161,4 +102,57 @@ fn lifetime_scope_and_age_contract() {
     assert!(!sample_usable(false,true,owner,owner,100,100));
     assert!(!sample_usable(true,false,owner,owner,100,100));
     assert!(!sample_usable(true,true,owner,owner,i64::MIN,i64::MAX));
+}
+
+const READY: Scope = Scope {
+    opted_in: true, build_verified: true, local_single_player: true,
+    policy_allows: true, driving_mode: true, upstream_action_active: true,
+    world_input_owned: true, identity_verified: true,
+};
+const OWNER: Owner = Owner { actor: 1, area: 2, epoch: 3 };
+
+#[test]
+fn disabled_scope_passthrough_and_no_jump() {
+    let denied = [
+        Scope::default(), Scope { opted_in:false,..READY },
+        Scope { build_verified:false,..READY }, Scope { local_single_player:false,..READY },
+        Scope { policy_allows:false,..READY }, Scope { driving_mode:false,..READY },
+        Scope { upstream_action_active:false,..READY }, Scope { world_input_owned:false,..READY },
+        Scope { identity_verified:false,..READY },
+    ];
+    assert!(READY.eligible());
+    for scope in denied {
+        assert!(!scope.eligible());
+        let mut cache = ProfileCache::default();
+        for bits in [4.0_f32.to_bits(), 0x80000000, 0x7fc01234, f32::INFINITY.to_bits()] {
+            cache.observe(READY, OWNER, 100, Profile {race:0,..BASE});
+            assert_eq!(cache.rate(scope, OWNER, 101, f32::from_bits(bits), true).to_bits(), bits);
+            assert!(cache.jump(READY, OWNER, 101).is_none(), "old sample must not revive");
+        }
+        cache.observe(scope, OWNER, 100, BASE);
+        assert!(cache.jump(READY, OWNER, 101).is_none());
+    }
+}
+
+#[test]
+fn cache_identity_and_expiry_invalidate() {
+    let mut cache = ProfileCache::default();
+    let p = Profile { race:0,..BASE };
+    cache.observe(READY, OWNER, 100, p);
+    near(cache.rate(READY, OWNER, 101, 6.0, true), 4.0);
+    near(cache.jump(READY, OWNER, 2099).unwrap().0, 4.082483);
+    for (owner, now) in [(OWNER,2100),(OWNER,99),(Owner {actor:2,..OWNER},101),
+                         (Owner {area:3,..OWNER},101),(Owner {epoch:4,..OWNER},101)] {
+        cache.observe(READY, OWNER, 100, p);
+        assert!(cache.current(READY, owner, now).is_none());
+        assert!(cache.current(READY, OWNER, 101).is_none());
+    }
+    cache.observe(READY, OWNER, 100, p);
+    cache.observe(READY, OWNER, 101, Profile {race:-1,..BASE});
+    assert!(cache.current(READY, OWNER, 102).is_none());
+    cache.observe(READY, Owner::default(), 100, p);
+    assert!(cache.current(READY, Owner::default(), 101).is_none());
+    cache.observe(READY, OWNER, 100, p);
+    cache.clear();
+    assert!(cache.current(READY, OWNER, 101).is_none());
 }
