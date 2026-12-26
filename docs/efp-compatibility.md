@@ -41,3 +41,40 @@ cargo test -p cx_core using the locked workspace and Rust 1.95.0. This does
 not build the Windows extender, run Verus/Miri or qualify native game symbols.
 A successful core run is required before reviewing the next checkpoint.
 No packaging, install or gameplay activation is authorized here.
+
+## Checkpoint 2.0: registration only
+
+The 1.2 section above records the earlier implementation, not current
+registration state. CameraKnobs now declares one additional settings group
+(`efp`, Camera / Enhanced First Person) using the existing KnobGroup system.
+The `efp.enabled` preference defaults false, has no change callback or
+server hold permission, and its settings row is disabled. The preference is
+only a request: even a pre-existing true value or chat/config edit cannot
+enable gameplay. No other preferences are migrated or changed.
+
+The only new ABI query, cxrs_efp_registration, takes a byte and returns a
+read-only Rust registration verdict: 0 off, 1 unsupported platform, 2 native
+unqualified. Every nonzero request is treated as a request and is refused;
+there is no Ready code in this checkpoint. An unknown response is displayed
+as unavailable. The platform predicate is compiled for Windows x64; it
+does not assert that the game build or EFP-specific symbols have passed
+validation. The existing ServiceHost build gate is left intact.
+
+CameraKnobs.SelfCheck checks registration metadata and calls the ABI with
+both requested and unrequested values without writing settings. Rust core
+and FFI tests check refusal states. No new service, hook, frame callback,
+engine memory access, camera publication, movement submission, renderer
+filter or gameplay consumer exists.
+
+The Mod & Asset Manager continues to manage resources only. EFP appears in
+the existing Camera settings, not as a mountable asset package; a future
+built-in feature surface may expose its status, separately from resource
+priority and native code. No manifest or dummy asset package is added.
+
+CI qualifies the core on both platforms, adds targeted FFI tests, and
+compiles the Windows extender with the pinned baseline build procedure.
+The build script stages a zip on the ephemeral runner; no package is
+uploaded, released, installed or provided to the player. Compilation
+does not constitute execution of the managed self-check or native symbol
+qualification. Native witnesses and the first camera consumer remain
+a separate checkpoint requiring review and explicit approval.
