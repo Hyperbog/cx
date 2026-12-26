@@ -1,0 +1,24 @@
+name: EFP compatibility
+on:
+  push:
+    branches:
+      - port/efp-compatibility
+    paths:
+      - 'rust/cx_core/**'
+      - 'rust/Cargo.toml'
+      - 'rust/Cargo.lock'
+      - '.github/workflows/efp-compatibility.yml'
+permissions:
+  contents: read
+jobs:
+  reference-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install audited Rust toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal --no-self-update
+      - name: Run compatibility reference tests
+        run: cargo +1.95.0 test --manifest-path rust/Cargo.toml --locked -p cx_core --test efp_compatibility
