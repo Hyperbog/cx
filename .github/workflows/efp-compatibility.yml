@@ -8,7 +8,6 @@ on:
       - 'rust/cx_ffi/**'
       - 'rust/cx_host/**'
       - 'managed/**'
-      - 'docs/efp-compatibility.md'
       - 'build-win-native.sh'
       - 'rust/Cargo.toml'
       - 'rust/Cargo.lock'
@@ -20,11 +19,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   core-tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025-vs2026]
-    runs-on: ${{ matrix.os }}
+    # EFP qualification is Windows x64 only until completion.
+    runs-on: windows-2025-vs2026
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
