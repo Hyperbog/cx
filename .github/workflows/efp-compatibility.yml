@@ -10,15 +10,24 @@ on:
       - '.github/workflows/efp-compatibility.yml'
 permissions:
   contents: read
+concurrency:
+  group: efp-compatibility-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  reference-tests:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  core-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025-vs2026]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Install audited Rust toolchain
         run: rustup toolchain install 1.95.0 --profile minimal --no-self-update
-      - name: Run compatibility reference tests
-        run: cargo +1.95.0 test --manifest-path rust/Cargo.toml --locked -p cx_core --test efp_compatibility
+      - name: Check no_std release library
+        run: cargo +1.95.0 check --manifest-path rust/Cargo.toml --locked -p cx_core --lib --release
+      - name: Run core regression and compatibility tests
+        run: cargo +1.95.0 test --manifest-path rust/Cargo.toml --locked -p cx_core
